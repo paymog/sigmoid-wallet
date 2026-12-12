@@ -13,11 +13,14 @@ SCHNORR = bytes.fromhex('80afb51771fdcdaee64da7fd6de38d3c234ac1efcd7a3f9c670d703
 SIGN = ['btc', 'sign', '--network', 'signet']
 
 
-def run(args, psbt=PSBT, phrase=PHRASE):
-    env = dict(os.environ, SIGMOID_MNEMONIC=phrase)
-    env.pop('SIGMOID_PASSPHRASE', None)
-    return subprocess.run([BINARY, *args], env=env, input=base64.b64encode(psbt) + b'\n',
+def invoke(args, data=b'', phrase=PHRASE, passphrase=''):
+    env = dict(os.environ, SIGMOID_MNEMONIC=phrase, SIGMOID_PASSPHRASE=passphrase)
+    return subprocess.run([BINARY, *args], env=env, input=data,
                           capture_output=True, timeout=15)
+
+
+def run(args, psbt=PSBT, phrase=PHRASE):
+    return invoke(args, base64.b64encode(psbt) + b'\n', phrase)
 
 
 class Signer(unittest.TestCase):
@@ -50,7 +53,7 @@ class Signer(unittest.TestCase):
                 self.assertNotIn(PHRASE.encode(), result.stderr)
 
     def test_routing(self):
-        for chain in ['eth', 'sol', 'ada', 'unknown']:
+        for chain in ['ada', 'unknown']:
             with self.subTest(chain):
                 result = run([chain, *SIGN[1:]])
                 self.assertEqual(result.returncode, 2)
@@ -58,6 +61,36 @@ class Signer(unittest.TestCase):
         for args in [SIGN[:-1] + ['mainnet'], ['btc', 'address', '--network', 'signet', '--path', "m/44'/60'/0'/0/0"]]:
             self.assertEqual(run(args).returncode, 1)
         self.assertEqual(run(SIGN, phrase='abandon ' * 11 + 'abandon').returncode, 1)
+
+
+class AccountChains(unittest.TestCase):
+    def test_eip55(self):
+        # eth-account 0.13.7 with the public BIP39 test phrase.
+        for chain, net in [('eth', 'sepolia'), ('hype', 'testnet')]:
+            args = [chain, 'address', '--network', net]
+            for path, password, expected in [
+                ([], '', b'0x9858EfFD232B4033E47d90003D41EC34EcaEda94'),
+                (['--path', "m/44'/60'/1'/0/7"], 'TREZOR', b'0x5bd4109971d86D8919745DcC3029BbDd3732005e'),
+            ]:
+                with self.subTest(chain=chain, path=path):
+                    result = invoke(args + path, passphrase=password)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), expected)
+
+    def test_rejects_wrong_network_path_and_mnemonic(self):
+        for chain, net in [('eth', 'sepolia'), ('hype', 'testnet'), ('sol', 'devnet')]:
+            args = [chain, 'address', '--network', net]
+            for argv, phrase in [
+                (args[:-1] + ['mainnet'], PHRASE),
+                (args + ['--path', "m/84'/1'/0'/0/0"], PHRASE),
+                (args + ['--path', "m/44'/60'/0'/0/2147483648"], PHRASE),
+                (args, 'abandon ' * 11 + 'abandon'),
+            ]:
+                with self.subTest(argv=argv):
+                    result = invoke(argv, phrase=phrase)
+                    self.assertGreater(result.returncode, 0)
+                    self.assertFalse(result.stdout)
+                    self.assertNotIn(phrase.encode(), result.stderr)
 
 
 if __name__ == '__main__':

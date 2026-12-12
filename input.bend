@@ -43,3 +43,15 @@ def stdin() -> IO(String):
     f : File <- IO.try(File, File.open("/dev/stdin", "r"))
     r : File & Result<&1, &1, U32 & String, String> <- File.read(f, 1048577)
     finish(r)
+
+def bounded(parts: List<&2, String>) -> Bool:
+  match parts:
+    case Nil{}:
+      True{}
+    case Con{part, rest}:
+      Bool.and(Nat.is_le(String.length(part), 11n), bounded(rest))
+
+def bound_path(+path: String) -> IO(Unit):
+  do IO<Unit>:
+    check(Nat.is_le(String.length(path), 40n), "Path too long")
+    check(bounded(String.split(path, '/')), "Path index too long")

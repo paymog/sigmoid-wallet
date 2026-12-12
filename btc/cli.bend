@@ -1,7 +1,6 @@
 import Base
 import ../input.bend as Input
-import ./english.bend as English
-import bend-kit-bitcoin@0.1.8.0/bip39.bend as Words
+import ../keys.bend as Keys
 import ./path.bend as Path
 import ./review.bend as Review
 import ./sign.bend as Sign
@@ -11,17 +10,6 @@ import bend-kit-bitcoin@0.1.8.0/bip32.bend as Bip
 import bend-kit-bitcoin@0.1.8.0/psbt.bend as P
 import bend-kit-bitcoin@0.1.8.0/tx.bend as Tx
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
-
-def master(pair: String & String, net: Addr.Network) -> IO(Bip.Ext):
-  (+phrase, pass) = pair
-  do IO<Bip.Ext>:
-    +words : List<&2, String> = Words.split(phrase)
-    Input.check(String.eq(Words.phrase(words), phrase), "Invalid mnemonic spacing")
-    indices : Maybe<&2, List<&2, Nat>> = Words.indices(Words.split(English.text()), words)
-    checked : Maybe<&2, List<&2, Nat>> <- Btc.mnemonic.verify(Btc.mnemonic.split(indices))
-    entropy : List<&2, Nat> <- Input.require(List<&2, Nat>, checked, "Invalid English BIP39 mnemonic")
-    seed : Bytes.Bytes <- IO.try(Bytes.Bytes, Btc.mnemonic.seed(phrase, pass))
-    IO.try(Bip.Ext, Btc.master(net, Tx.of_bytes(seed)))
 
 def pubkey(key: Bip.Ext) -> IO(List<&2, Nat>):
   match key:
@@ -60,24 +48,16 @@ def show(account: Bool, tap: Bool, net: Addr.Network, path: String, root: Bip.Ex
         a : String <- IO.try(String, Btc.address(net, s))
         IO.print(a)
 
-def bounded(parts: List<&2, String>) -> Bool:
-  match parts:
-    case Nil{}:
-      True{}
-    case Con{part, rest}:
-      Bool.and(Nat.is_le(String.length(part), 11n), bounded(rest))
-
 def derive(+cmd: String, +net: Addr.Network, +path: String) -> IO(Unit):
   +account = String.eq(cmd, "xpub")
   do IO<Unit>:
     Input.check(Bool.or(account, String.eq(cmd, "address")), "Expected xpub or address")
-    Input.check(Nat.is_le(String.length(path), 40n), "Path too long")
-    Input.check(bounded(String.split(path, '/')), "Path index too long")
+    Input.bound_path(path)
     +steps : List<&2, Bip.Step> <- Input.require(List<&2, Bip.Step>, Bip.path.read(path), "Invalid path")
     tap : Bool <- Input.require(Bool, Path.kind(steps, account), "Expected a BIP84 or BIP86 test network path")
     Input.check(String.eq(path, Bip.path.show(steps)), "Noncanonical path")
-    pair : String & String <- Input.secrets()
-    +root : Bip.Ext <- master(pair, net)
+    seed : List<&2, Nat> <- Keys.seed()
+    +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
     child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
     key : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(child))
     show(account, tap, net, path, root, key)
@@ -88,8 +68,8 @@ def sign(+net: Addr.Network) -> IO(Unit):
     +p : P.Psbt <- Input.require(P.Psbt, P.parse.base64(text), "Invalid base64 PSBT v0")
     +tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(p), "Missing unsigned transaction")
     prevs : List<&2, Tx.TxOut> <- Review.review(p, tx, net)
-    pair : String & String <- Input.secrets()
-    +root : Bip.Ext <- master(pair, net)
+    seed : List<&2, Nat> <- Keys.seed()
+    +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
     fp : List<&2, Nat> <- fingerprint(root)
     result : Maybe<&2, P.Psbt> <- Sign.sign(root, fp, p, tx, prevs)
     signed : P.Psbt <- Input.require(P.Psbt, result, "No matching input or unsafe signing request")

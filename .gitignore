@@ -3,3 +3,4 @@
 .env*
 *.psbt
 *.seed
+__pycache__/
