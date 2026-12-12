@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage:
+  CORE_BIN=/path/to/core/bin ./core-test.sh [regtest|private-signet]
+  CORE_BIN=/path/to/core/bin CORE_SIGNET_DATADIR=/path/to/data \
+    ./core-test.sh signet WPKH_WALLET [TR_WALLET]
+
+Local modes mine on an isolated node and delete its temporary wallets on exit.
+Signet mode needs a running local Core node (CORE_SIGNET_RPCPORT defaults to 38332).
+Load an existing descriptor wallet with private keys disabled. Fund the first
+receive addresses at m/84'/1'/0'/0/0 and m/86'/1'/0'/0/0 for the public fixture.
+Each address needs a confirmed UTXO of at least 2,000 sats. If you use one wallet
+for both ranges, pass its name once. This mode does not import, mine or broadcast.
+
+Requires jq and a built sigmoid binary next to this script. Local modes also
+require python3. Omit CORE_BIN to use the Bitcoin Core binaries on PATH.
+EOF
+}
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+mode=${1:-regtest}
+case "$mode" in
+    -h|--help) usage; exit 0 ;;
+    regtest|private-signet) [ "$#" -le 1 ] || { usage >&2; exit 2; } ;;
+    signet) [ "$#" -ge 2 ] && [ "$#" -le 3 ] || { usage >&2; exit 2; } ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+[ -x ./sigmoid ] || die 'Build the sigmoid binary first.'
+command -v jq >/dev/null || die 'Install jq first.'
+cli=${CORE_BIN:+"$CORE_BIN/"}bitcoin-cli
+command -v "$cli" >/dev/null || die 'Set CORE_BIN to the Bitcoin Core bin directory.'
+unset SIGMOID_MNEMONIC SIGMOID_PASSPHRASE
+fixture='abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+signer() {
+    local command=$1
+    shift
+    SIGMOID_MNEMONIC="$fixture" ./sigmoid btc "$command" --network "$network" "$@"
+}
+
+network=$mode
+wallet84=${2:-sigmoid-watch}
+wallet86=${3:-$wallet84}
+if [ "$mode" = signet ]; then
+    : "${CORE_SIGNET_DATADIR:?Set CORE_SIGNET_DATADIR to the running signet node data directory.}"
+    rpc_args=(-signet -datadir="$CORE_SIGNET_DATADIR" -conf=/dev/null -rpcconnect=127.0.0.1 -rpcport="${CORE_SIGNET_RPCPORT:-38332}")
+else
+    daemon=${CORE_BIN:+"$CORE_BIN/"}bitcoind
+    command -v "$daemon" >/dev/null || die 'Set CORE_BIN to the Bitcoin Core bin directory.'
+    port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    node_dir=$(mktemp -d "${TMPDIR:-/tmp}/sigmoid-core.XXXXXX")
+    cleanup() {
+        status=$?
+        if [ -n "${node_pid:-}" ]; then
+            "$cli" "${rpc_args[@]}" stop >/dev/null 2>&1 || true
+            wait "$node_pid" 2>/dev/null || true
+        fi
+        if [ "$status" -ne 0 ]; then
+            tail -n 20 "$node_dir/node.log" >&2
+        fi
+        rm -rf -- "$node_dir"
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    challenge=()
+    if [ "$mode" = private-signet ]; then
+        network=signet
+        challenge=(-signetchallenge=51)
+    fi
+    rpc_args=("-$network" -datadir="$node_dir" -conf=/dev/null -rpcport="$port")
+    "$daemon" "${rpc_args[@]}" ${challenge[@]+"${challenge[@]}"} -server=1 -networkactive=0 \
+        -listen=0 -dnsseed=0 -fixedseeds=0 -printtoconsole=1 >"$node_dir/node.log" 2>&1 &
+    node_pid=$!
+    "$cli" "${rpc_args[@]}" -rpcwait -rpcwaittimeout=10 getblockcount >/dev/null
+fi
+
+rpc() { "$cli" "${rpc_args[@]}" "$@"; }
+wallet_rpc() { local wallet=$1; shift; rpc "-rpcwallet=$wallet" "$@"; }
+require_watch_wallet() {
+    wallet_rpc "$1" getwalletinfo | jq -e '.descriptors and (.private_keys_enabled == false)' >/dev/null ||
+        die "Wallet '$1' must be a loaded descriptor wallet with private keys disabled."
+}
+
+if [ "$mode" != signet ]; then
+    rpc -named createwallet wallet_name="$wallet84" disable_private_keys=true blank=true >/dev/null
+    rpc createwallet sigmoid-miner >/dev/null
+    miner=$(wallet_rpc sigmoid-miner getnewaddress)
+fi
+require_watch_wallet "$wallet84"
+if [ "$wallet86" != "$wallet84" ]; then
+    require_watch_wallet "$wallet86"
+fi
+
+account() {
+    local purpose=$1 kind=$2 path desc
+    path="m/$purpose'/1'/0'"
+    desc=$(signer xpub --path "$path" | awk -v kind="$kind" '
+        NR == 1 && /^tpub[[:alnum:]]+$/ { xpub = $0 }
+        NR == 2 && xpub && index($0, kind "(") == 1 && index($0, xpub "/") { print }
+    ')
+    [ -n "$desc" ] || die "sigmoid did not print a tpub and its $kind descriptor."
+    rpc getdescriptorinfo "$desc" | jq -er '.descriptor'
+}
+
+first_address() {
+    local purpose=$1 desc=$2 address expected
+    address=$(signer address --path "m/$purpose'/1'/0'/0/0")
+    expected=$(rpc deriveaddresses "$desc" '[0,0]' | jq -er '.[0]')
+    [ "$address" = "$expected" ] || die "sigmoid and Core derived different BIP$purpose receive addresses."
+    printf '%s\n' "$address"
+}
+
+wpkh=$(account 84 wpkh)
+tr=$(account 86 tr)
+wpkh_address=$(first_address 84 "$wpkh")
+tr_address=$(first_address 86 "$tr")
+
+if [ "$mode" != signet ]; then
+    imports=$(jq -nc --arg wpkh "$wpkh" --arg tr "$tr" \
+        '[$wpkh, $tr] | map({desc: ., timestamp: "now", active: true, range: [0, 1]})')
+    wallet_rpc "$wallet84" importdescriptors "$imports" |
+        jq -e 'all(.[]; .success or error(.error.message))' >/dev/null
+    mine() {
+        rpc -rpcclienttimeout=180 generatetoaddress "$1" "$2" 2000000000 |
+            jq -e --argjson count "$1" 'length == $count' >/dev/null || die "Could not mine $1 blocks."
+    }
+    mine 1 "$wpkh_address"
+    mine 1 "$tr_address"
+    mine 100 "$miner"
+fi
+
+check_spend() {
+    local kind=$1 wallet=$2 change=$3 inputs destination outputs options psbt signed raw result
+    inputs=$(wallet_rpc "$wallet" listunspent 1 9999999 "[\"$change\"]" false '{"minimumAmount":0.00002}' |
+        jq -ce 'max_by(.amount) // empty | [{txid, vout}]') ||
+        die "No confirmed $kind coin found in '$wallet' at $change."
+    destination=$change
+    if [ "$mode" != signet ]; then
+        destination=$miner
+    fi
+    outputs=$(jq -nc --arg address "$destination" '[{($address): 0.00001}]')
+    # Use the same owned address for change to avoid reserving an address in the signet wallet.
+    options=$(jq -nc --arg address "$change" '{add_inputs: false, fee_rate: 2, change_address: $address}')
+    psbt=$(wallet_rpc "$wallet" walletcreatefundedpsbt "$inputs" "$outputs" 0 "$options" true | jq -er '.psbt')
+    signed=$(printf '%s\n' "$psbt" | signer sign)
+    raw=$(printf '%s\n' "$signed" | rpc -stdin finalizepsbt |
+        jq -er 'if .complete then .hex else error("Core could not finalize the signed PSBT") end')
+    result=$(jq -nc --arg raw "$raw" '[$raw]' | rpc -stdin testmempoolaccept)
+    jq -e '.[0].allowed == true' <<<"$result" >/dev/null || die "$kind: Core rejected the spend: $result"
+    printf '%s %s: testmempoolaccept allowed the signed transaction\n' "$mode" "$kind"
+}
+
+check_spend P2WPKH "$wallet84" "$wpkh_address"
+check_spend P2TR "$wallet86" "$tr_address"
