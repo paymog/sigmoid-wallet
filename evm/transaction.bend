@@ -6,6 +6,7 @@ import ../policy.bend as Policy
 import ./wire.bend as Wire
 import ./intent.bend as Intent
 import ./review.bend as Review
+import ./address.bend as Address
 
 def Octets() -> Data:
   Wire.Octets
@@ -39,5 +40,6 @@ def sign(mode: Policy.Mode, signer: String, key: Octets, network: Intent.Network
     Input.check(Nat.is_le(String.length(text), 354n), "EIP-1559 transaction exceeds native transfer size limit")
     raw : Octets <- Keys.unhex(String.drop(text, 2n))
     +plan : Intent.Plan <- require_plan(Intent.prepare(raw, network))
-    display(Review.lines(Keys.hex, plan))
+    lines : List<&2, String> <- Input.require(List<&2, String>, Address.review(Keys.hex, plan), "EVM recipient address did not round trip")
+    display(lines)
     Approval.authorize(mode, Review.scope(plan), signer, text, _ => sign_approved(key, plan))

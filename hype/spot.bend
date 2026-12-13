@@ -1,5 +1,6 @@
 import Base
 import ./intent.bend as Intent
+import ./address.bend as Address
 import ../input.bend as Input
 import ../keys.bend as Keys
 import ../policy.bend as Policy
@@ -142,13 +143,10 @@ def sign(mode: Policy.Mode, signer: String, key: List<&2, Nat>, +text: String) -
     asset : String <- field(xs, "token")
     Input.check(String.eq(asset, Intent.token()), "Expected the HyperCore testnet HYPE token")
     +dest : String <- field(xs, "destination")
-    Input.check(Bool.and(Nat.is_eq(String.length(dest), 42n), String.starts_with(dest, "0x")), "Invalid spotSend destination")
-    address : List<&2, Nat> <- Keys.unhex(String.drop(dest, 2n))
-    Input.check(String.eq(dest, "0x" ++ Keys.hex(address)), "Expected a lowercase hexadecimal destination")
     +amount : String <- field(xs, "amount")
     amount_check(String.split(amount, '.'))
     +time : String <- field(xs, "time")
     Input.check(digits(time), "Expected a positive integer timestamp in milliseconds")
-    +a : Intent.Action <- IO.pass(Intent.Action, Intent.from_wire(dest, amount, time))
+    +a : Intent.Action <- IO.pass(Intent.Action, Address.prepare(dest, amount, time))
     IO.print_err(Intent.review(a))
     Approval.authorize(mode, "hypercore:testnet:spotSend", signer, text, u => submit(key, a))

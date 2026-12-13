@@ -48,7 +48,7 @@ def review.and.sign(-raw: List<&2, Nat>, +payer: List<&2, Nat>, -signature: List
     case Done{message}:
       reviewed(raw, message, payer, signature, M.prepare(message, payer))
 
-# The complete reviewed packet is the Ed25519 input and the exact signed suffix.
+# The reviewed addresses decode to the message accounts, and signing preserves the message.
 law reviewed_signature_replacement:
   for +raw: List<&2, Nat>
   for payer: List<&2, Nat>

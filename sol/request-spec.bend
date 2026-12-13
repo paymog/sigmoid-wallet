@@ -2,6 +2,7 @@ import Base
 import ./message.bend as M
 import ./intent.bend as I
 import ./account-proof.bend as A
+import ./address.bend as Address
 import bend-kit-int@0.2.0.0/int.bend as Int
 
 def holds(P: List<&2, M.Transfer> -> Type, result: Result<&2, &2, String, List<&2, M.Transfer>>) -> Type:
@@ -51,8 +52,10 @@ def rendered(rows: List<&2, M.Transfer>, -lines: List<&2, String>) -> Type:
     case Nil{}:
       {lines == [] : List<&2, String>}
     case Con{M.Transfer{key, amount}, rest}:
-      &tail: List<&2, String> ->
-        {lines == (M.address(key) ++ "  " ++ Int.U64.show(M.amount.word(amount)) ++ " lamports") <> tail : List<&2, String>} &
+      &text: String -> &tail: List<&2, String> ->
+        {lines == (text ++ "  " ++ Int.U64.show(M.amount.word(amount)) ++ " lamports") <> tail : List<&2, String>} &
+        {text == M.address(key) : String} &
+        {Address.decode(text) == Some{key} : Maybe<&2, List<&2, Nat>>} &
         rendered(rest, tail)
 
 def prepared(-wire: List<&2, Nat>, -payer: List<&2, Nat>, result: Result<&2, &2, String, M.Request>) -> Type:
@@ -63,4 +66,5 @@ def prepared(-wire: List<&2, Nat>, -payer: List<&2, Nat>, result: Result<&2, &2,
       &rows: List<&2, M.Transfer> ->
       {wire == preimage : List<&2, Nat>} &
       {signer == M.address(payer) : String} &
+      {Address.decode(signer) == Some{payer} : Maybe<&2, List<&2, Nat>>} &
       rendered(rows, lines) & message(preimage, payer, rows)
