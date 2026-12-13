@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 
-from check import command, invoke
+from check import check_substitution, command, invoke
 
 SEPOLIA = ['eth', 'sign', '--network', 'sepolia']
 HYPEREVM = ['hype', 'sign', '--network', 'testnet']
@@ -61,6 +61,11 @@ class EvmSigner(unittest.TestCase):
                 result = command(args, data)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(result.stdout)
+
+    def test_destination_substitution(self):
+        for args, raw in [(SEPOLIA, envelope(FIELDS)), (HYPEREVM, HYPEREVM_UNSIGNED)]:
+            with self.subTest(args=args):
+                check_substitution(self, args, text(raw), text(raw.replace(TO, bytes.fromhex('ab' * 20))))
 
     def test_sign(self):
         for args, unsigned, signed, amount, gas, tip, cap in (

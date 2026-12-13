@@ -1,6 +1,11 @@
 import Base
 import ./LAWS.bend as Laws
 import ./wire.bend as Wire
+import ./intent.bend as Intent
+import ./parse-proof.bend as P
+import ./frame-proof.bend as Framing
+import ./transfer-proof.bend as Transfer
+import ./review.bend as Review
 
 def append_size(+xs: Wire.Octets, +ys: Wire.Octets) -> {Laws.size(xs, ys) == List.length(&2, Nat, List.append(&2, Nat, xs, ys)) : Nat}:
   match xs:
@@ -63,9 +68,47 @@ def frame(+short: Bool, +n: Nat, +payload: Wire.Octets, +sig: Wire.Octets) ->
     case False{}:
       split_frame([2n, 248n, n], payload, sig)
 
-def Laws.adds_signature(payload, sig, fits):
+def signed_prefix(+payload: Wire.Octets, +sig: Wire.Octets) ->
+  {Laws.observe(List.length(&2, Nat, Laws.header(Nat.is_lt(Laws.size(payload, sig), 56n), Laws.size(payload, sig))), List.length(&2, Nat, payload), Wire.signed_packet(payload, sig)) == (Laws.header(Nat.is_lt(Laws.size(payload, sig), 56n), Laws.size(payload, sig)), (payload, sig)) : Wire.Octets & (Wire.Octets & Wire.Octets)}:
   +n = Laws.size(payload, sig)
   +header = Laws.header(Nat.is_lt(n, 56n), n)
   %append_size(payload, sig) :
     {Laws.observe(List.length(&2, Nat, header), List.length(&2, Nat, payload), Wire.list_packet(Nat.is_lt(_, 56n), _, List.append(&2, Nat, payload, sig))) == (header, (payload, sig)) : Wire.Octets & (Wire.Octets & Wire.Octets)}
   frame(Nat.is_lt(n, 56n), n, payload, sig)
+
+def Laws.adds_signature(payload, sig, fits):
+  signed_prefix(payload, sig)
+
+def scope_matches(+raw: Wire.Octets, +payload: Wire.Octets, +network: Intent.Network, t: Intent.Transfer) -> {Review.scope(Intent.Plan{raw, payload, network, t}) == Laws.expected_scope(network) : String}:
+  match network:
+    case Intent.Sepolia{}:
+      {==}
+    case Intent.HyperEVM{}:
+      {==}
+
+def chain_matches(+network: Intent.Network) -> {Intent.chain(network) == Laws.expected_chain(network) : Wire.Octets}:
+  match network:
+    case Intent.Sepolia{}:
+      {==}
+    case Intent.HyperEVM{}:
+      {==}
+
+def displayed(+raw: Wire.Octets, +payload: Wire.Octets, +network: Intent.Network, -hex: Wire.Octets -> String, +t: Intent.Transfer) -> {Review.lines(hex, Intent.Plan{raw, payload, network, t}) == Laws.expected_lines(hex, network, t) : List<&2, String>}:
+  match network t:
+    case Intent.Sepolia{} Intent.Transfer{_, _, _, _, _, _, _}:
+      {==}
+    case Intent.HyperEVM{} Intent.Transfer{_, _, _, _, _, _, _}:
+      {==}
+
+def agreement(+raw: Wire.Octets, +payload: Wire.Octets, +signature: Wire.Octets, +network: Intent.Network, -hex: Wire.Octets -> String, +t: Intent.Transfer, framed: Framing.Framed(raw, payload), decoded: Transfer.Decoded(payload, network, t)) -> Laws.agreement(raw, network, signature, hex, Intent.Plan{raw, payload, network, t}):
+  (+encoded, chain) = decoded
+  +fields = Transfer.fields(t)
+  exact : {Wire.packet(fields) == raw : Wire.Octets} = (%Equal.sym(Wire.Octets, fields, payload, encoded) : {Wire.packet(_) == raw : Wire.Octets}; framed)
+  %encoded : Laws.agreement(raw, network, signature, hex, Intent.Plan{raw, _, network, t})
+  (Equal.trans(Wire.Octets, Transfer.chain_id(t), Intent.chain(network), Laws.expected_chain(network), chain, chain_matches(network)), (scope_matches(raw, fields, network, t), (displayed(raw, fields, network, hex, t), ({==}, (exact, signed_prefix(fields, signature))))))
+
+def prepared_body(+raw: Wire.Octets, +network: Intent.Network, +signature: Wire.Octets, -hex: Wire.Octets -> String, +payload: Wire.Octets, framed: Framing.Framed(raw, payload)) -> Laws.accepted(raw, network, signature, hex, Result.bind(&2, &2, String, Intent.Transfer, Intent.Plan, Intent.decode(payload, network), t => Done{Intent.Plan{raw, payload, network, t}})):
+  P.bind(Intent.Transfer, Intent.Plan, t => Transfer.Decoded(payload, network, t), plan => Laws.agreement(raw, network, signature, hex, plan), Intent.decode(payload, network), t => Done{Intent.Plan{raw, payload, network, t}}, Transfer.decode(payload, network), +t => decoded => agreement(raw, payload, signature, network, hex, t, framed, decoded))
+
+def Laws.review_matches_preimage(raw, network, signature, hex):
+  P.bind(Intent.Octets, Intent.Plan, payload => Framing.Framed(raw, payload), plan => Laws.agreement(raw, network, signature, hex, plan), Intent.body(raw), payload => Intent.prepare_body(raw, payload, network), Framing.body(raw), +payload => framed => prepared_body(raw, network, signature, hex, payload, framed))
