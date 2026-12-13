@@ -42,3 +42,33 @@ def encodable(+r: Request) -> Bool:
 def header(r: Request) -> String:
   Request{scope, signer, _} = r
   "Review: " ++ scope ++ "  signer: " ++ signer
+
+def ascii(s: String) -> Bool:
+  match s:
+    case SNil{}:
+      True{}
+    case SCon{Chr{c}, rest}:
+      Bool.and(U32.is_lt(c, 128), ascii(rest))
+
+def valid_input(+r: Request) -> Bool:
+  Request{_, _, text} = r
+  Bool.and(ascii(text), encodable(r))
+
+def dispatch(-A: Type, ok: Bool, mode: Mode, code: String, reject: String -> A, publish: String -> A, send: Unit -> A) -> A:
+  match ok mode:
+    case True{} _:
+      send(Unit{})
+    case False{} Review{}:
+      publish(code)
+    case False{} Sign{_}:
+      reject("Approval mismatch. Review this request again.")
+
+def start(-A: Type, valid: Bool, +r: Request, +mode: Mode, hash: Bytes.Bytes -> (String -> A) -> A, reject: String -> A, publish: String -> A, send: Unit -> A) -> A:
+  match valid:
+    case False{}:
+      reject("Invalid review frame")
+    case True{}:
+      hash(packed(r), +code => dispatch(A, permits(mode, code), mode, code, reject, publish, send))
+
+def authorize(-A: Type, +r: Request, mode: Mode, hash: Bytes.Bytes -> (String -> A) -> A, reject: String -> A, publish: String -> A, send: Unit -> A) -> A:
+  start(A, valid_input(r), r, mode, hash, reject, publish, send)
