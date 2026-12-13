@@ -62,6 +62,19 @@ class Signer(unittest.TestCase):
         self.assertIn(b'29700 sat', result.stderr)
         self.assertIn(b'300 sat', result.stderr)
 
+    def test_matching_code_cannot_override_validation(self):
+        prefix = (b'sigmoid-review-v1\nbtc:signet\n'
+                  b'03d902f35f560e0470c63313c7369168d9d7df2d49bf295fd9fb7cb109ccee0494\n')
+        valid = base64.b64encode(PSBT)
+        review = command(['btc', 'review', *SIGN[2:]], valid)
+        self.assertEqual(review.stdout.strip().decode(), hashlib.sha256(prefix + valid).hexdigest())
+        invalid = base64.b64encode(PSBT.replace(b'\x04\x74\x00', b'\x04\x76\x00'))
+        code = hashlib.sha256(prefix + invalid).hexdigest()
+        signed = command([*SIGN, '--approve', code], invalid)
+        self.assertEqual(signed.returncode, 1)
+        self.assertIn(b'Outputs exceed inputs', signed.stderr)
+        self.assertFalse(signed.stdout)
+
     def test_amount_substitution(self):
         cheaper = PSBT.replace(bytes.fromhex('0474000000000000'), bytes.fromhex('0374000000000000'), 1)
         check_substitution(self, SIGN, base64.b64encode(PSBT), base64.b64encode(cheaper))

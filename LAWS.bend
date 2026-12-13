@@ -41,3 +41,23 @@ law packed_substitution:
   for changed: {a == b : Policy.Request} -> Empty
   for yes: {Policy.permits(Policy.Sign{digest(Policy.packed(a))}, digest(Policy.packed(b))) == True{} : Bool}
   ({Policy.octets(a) == Policy.octets(b) : String} -> Empty) & {digest(Policy.packed(a)) == digest(Policy.packed(b)) : String}
+
+def outcome(-A: Type, valid: Bool, mode: Policy.Mode, +expected: String, reject: String -> A, publish: String -> A, send: Unit -> A) -> A:
+  match valid mode:
+    case False{} _:
+      reject("Invalid review frame")
+    case True{} Policy.Review{}:
+      publish(expected)
+    case True{} Policy.Sign{code}:
+      Bool.pick(Unit -> A, String.eq(code, expected), send, _ => reject("Approval mismatch. Review this request again."))(Unit{})
+
+law signing_gate:
+  for ~digest: Bytes.Bytes -> String
+  for -A: Type
+  for +r: Policy.Request
+  for +mode: Policy.Mode
+  for -reject: String -> A
+  for -publish: String -> A
+  for -send: Unit -> A
+  {Policy.authorize(A, r, mode, b => next => next(digest(b)), reject, publish, send) ==
+    outcome(A, Policy.valid_input(r), mode, digest(Policy.packed(r)), reject, publish, send) : A}

@@ -131,7 +131,7 @@ def submit(key: List<&2, Nat>, +a: Intent.Action) -> IO(Unit):
 def sign(mode: Policy.Mode, signer: String, key: List<&2, Nat>, +text: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(Nat.is_le(String.length(text), 4096n), "spotSend JSON exceeds 4096 characters")
-    Input.check(Approval.ascii(text), "Expected ASCII spotSend JSON")
+    Input.check(Policy.ascii(text), "Expected ASCII spotSend JSON")
     +xs : List<&2, Field> <- action(Json.parse.strict.bytes(Bytes.from_string(text), 1))
     kind : String <- field(xs, "type")
     Input.check(String.eq(kind, Intent.action_kind()), "Expected spotSend action")
