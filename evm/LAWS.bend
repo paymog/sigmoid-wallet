@@ -1,5 +1,9 @@
 import Base
 import ./wire.bend as Wire
+import ./intent.bend as Intent
+import ./review.bend as Review
+import ./transfer-proof.bend as Transfer
+import ./parse-proof.bend as P
 
 def size(+payload: Wire.Octets, +sig: Wire.Octets) -> Nat:
   Nat.add(List.length(&2, Nat, payload), List.length(&2, Nat, sig))
@@ -21,3 +25,56 @@ law adds_signature:
   for +sig: Wire.Octets
   for -fits: {Nat.is_lt(size(payload, sig), 256n) == True{} : Bool}
   {observe(List.length(&2, Nat, header(Nat.is_lt(size(payload, sig), 56n), size(payload, sig))), List.length(&2, Nat, payload), Wire.signed_packet(payload, sig)) == (header(Nat.is_lt(size(payload, sig), 56n), size(payload, sig)), (payload, sig)) : Wire.Octets & (Wire.Octets & Wire.Octets)}
+
+def expected_chain(network: Intent.Network) -> Wire.Octets:
+  match network:
+    case Intent.Sepolia{}:
+      [170n, 54n, 167n]
+    case Intent.HyperEVM{}:
+      [3n, 230n]
+
+def expected_scope(network: Intent.Network) -> String:
+  match network:
+    case Intent.Sepolia{}:
+      "ETH:11155111"
+    case Intent.HyperEVM{}:
+      "HYPE:998"
+
+def expected_symbol(network: Intent.Network) -> String:
+  match network:
+    case Intent.Sepolia{}:
+      "ETH"
+    case Intent.HyperEVM{}:
+      "HYPE"
+
+def expected_lines(hex: Wire.Octets -> String, network: Intent.Network, t: Intent.Transfer) -> List<&2, String>:
+  Intent.Transfer{_, nonce, priority, maximum, gas, to, amount} = t
+  ["Destination: 0x" ++ hex(to),
+   "Amount (" ++ expected_symbol(network) ++ "): " ++ Review.decimal(amount) ++ " wei",
+   "Nonce: " ++ Review.decimal(nonce),
+   "Gas limit: " ++ Review.decimal(gas),
+   "Max priority fee: " ++ Review.decimal(priority) ++ " wei/gas",
+   "Max fee: " ++ Review.decimal(maximum) ++ " wei/gas"]
+
+def agreement(+raw: Wire.Octets, +network: Intent.Network, +signature: Wire.Octets, hex: Wire.Octets -> String, +plan: Intent.Plan) -> Type:
+  Intent.Plan{_, _, _, +t} = plan
+  +payload = Transfer.fields(t)
+  +n = size(payload, signature)
+  +framing = header(Nat.is_lt(n, 56n), n)
+  {Transfer.chain_id(t) == expected_chain(network) : Wire.Octets} &
+  {Review.scope(plan) == expected_scope(network) : String} &
+  {Review.lines(hex, plan) == expected_lines(hex, network, t) : List<&2, String>} &
+  {Intent.preimage(plan) == raw : Wire.Octets} &
+  {Wire.packet(payload) == raw : Wire.Octets} &
+  {observe(List.length(&2, Nat, framing), List.length(&2, Nat, payload), Intent.signed(plan, signature)) == (framing, (payload, signature)) : Wire.Octets & (Wire.Octets & Wire.Octets)}
+
+def accepted(+raw: Wire.Octets, +network: Intent.Network, +signature: Wire.Octets, hex: Wire.Octets -> String, result: Intent.Parse(Intent.Plan)) -> Type:
+  P.OnDone(Intent.Plan, result, plan => agreement(raw, network, signature, hex, plan))
+
+# For each accepted packet, the RLP fields in the signed prefix reconstruct the original hash input and supply the review in their protocol roles.
+law review_matches_preimage:
+  for +raw: Wire.Octets
+  for +network: Intent.Network
+  for +signature: Wire.Octets
+  for -hex: Wire.Octets -> String
+  accepted(raw, network, signature, hex, Intent.prepare(raw, network))

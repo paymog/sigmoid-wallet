@@ -4,175 +4,40 @@ import ../input.bend as Input
 import ../keys.bend as Keys
 import ../policy.bend as Policy
 import ./wire.bend as Wire
+import ./intent.bend as Intent
+import ./review.bend as Review
 
 def Octets() -> Data:
-  List<&2, Nat>
+  Wire.Octets
 
-type Field is Data:
-  Field{value: Octets, rest: Octets}
+def require_plan(result: Intent.Parse(Intent.Plan)) -> IO(Intent.Plan):
+  match result:
+    case Done{plan}:
+      IO.pure(Intent.Plan, plan)
+    case Fail{error}:
+      IO.die(Intent.Plan, 1, error)
 
-def value(field: Field) -> Octets:
-  Field{x, _} = field
-  x
-
-def rest(field: Field) -> Octets:
-  Field{_, xs} = field
-  xs
-
-type Transfer is Data:
-  Transfer{to: Octets, value: Octets, nonce: Octets, gas: Octets, tip: Octets, cap: Octets}
-
-def body(raw: Octets) -> IO(Octets):
-  match raw:
-    case Con{2n, Con{248n, Con{+size, +payload}}}:
-      do IO<Octets>:
-        Input.check(Nat.is_ge(size, 56n) && Nat.is_eq(List.length(&2, Nat, payload), size), "Invalid EIP-1559 list length")
-        return payload
-    case Con{2n, Con{tag, +payload}}:
-      do IO<Octets>:
-        +size : Nat = List.length(&2, Nat, payload)
-        Input.check(Nat.is_lt(size, 56n) && Nat.is_eq(tag, 192n+size), "Invalid EIP-1559 list length")
-        return payload
-    case _:
-      IO.die(Octets, 1, "Expected an unsigned EIP-1559 type 2 transaction")
-
-def head_ge(xs: Octets, n: Nat) -> Bool:
-  match xs:
-    case Con{b, _}:
-      Nat.is_ge(b, n)
+def display(lines: List<&2, String>) -> IO(Unit):
+  match lines:
     case Nil{}:
-      False{}
-
-def integer(xs: Octets, width: Nat) -> IO(Field):
-  match xs:
-    case Con{128n, rest}:
-      IO.pure(Field, Field{[], rest})
-    case Con{129n+len, +rest}:
-      do IO<Field>:
-        +size : Nat = 1n+len
-        Input.check(Nat.is_le(size, width), "EIP-1559 integer exceeds field width")
-        +value : Octets = List.take(&2, Nat, rest, size)
-        min : Nat = Bool.pick(Nat, Nat.is_eq(size, 1n), 128n, 1n)
-        Input.check(Nat.is_eq(List.length(&2, Nat, value), size) && head_ge(value, min), "Noncanonical or truncated EIP-1559 integer")
-        return Field{value, List.drop(&2, Nat, rest, size)}
-    case Con{+b, rest}:
-      do IO<Field>:
-        Input.check(Nat.is_ne(b, 0n), "Noncanonical EIP-1559 zero")
-        return Field{[b], rest}
-    case Nil{}:
-      IO.die(Field, 1, "Missing EIP-1559 integer")
-
-def address(xs: Octets) -> IO(Field):
-  match xs:
-    case Con{148n, +rest}:
-      do IO<Field>:
-        +to : Octets = List.take(&2, Nat, rest, 20n)
-        Input.check(Nat.is_eq(List.length(&2, Nat, to), 20n), "Truncated destination address")
-        return Field{to, List.drop(&2, Nat, rest, 20n)}
-    case _:
-      IO.die(Field, 1, "Expected a 20-byte destination address")
-
-def native_only(xs: Octets) -> IO(Unit):
-  match xs:
-    case Con{128n, Con{192n, Nil{}}}:
       IO.pure(Unit, Unit{})
-    case _:
-      IO.die(Unit, 1, "Expected empty calldata and access list for a native transfer")
+    case Con{line, tail}:
+      do IO<Unit>:
+        IO.print_err(line)
+        display(tail)
 
-def chain_is(rev: Octets, +id: Nat) -> Bool:
-  match rev:
-    case Nil{}:
-      Nat.is_eq(id, 0n)
-    case Con{b, tail}:
-      Nat.is_eq(b, Nat.mod(id, 256n)) && chain_is(tail, Nat.div(id, 256n))
-
-def ordered_lex(a: Octets, b: Octets) -> Bool:
-  match a b:
-    case Con{+x, xs} Con{+y, ys}:
-      Nat.is_lt(x, y) || (Nat.is_eq(x, y) && ordered_lex(xs, ys))
-    case _ _:
-      True{}
-
-def ordered(+a: Octets, +b: Octets) -> Bool:
-  +an = List.length(&2, Nat, a)
-  +bn = List.length(&2, Nat, b)
-  Nat.is_lt(an, bn) || (Nat.is_eq(an, bn) && ordered_lex(a, b))
-
-def decode(payload: Octets, chain: Nat) -> IO(Transfer):
-  do IO<Transfer>:
-    +chain_field : Field <- integer(payload, 32n)
-    Input.check(chain_is(List.reverse(&2, Nat, value(chain_field)), chain), "Transaction chain ID does not match the network")
-    +nonce_field : Field <- integer(rest(chain_field), 8n)
-    Input.check(ordered(value(nonce_field), [255n, 255n, 255n, 255n, 255n, 255n, 255n, 254n]), "Nonce exceeds EIP-2681 limit")
-    +tip_field : Field <- integer(rest(nonce_field), 32n)
-    +cap_field : Field <- integer(rest(tip_field), 32n)
-    +tip : Octets = value(tip_field)
-    +cap : Octets = value(cap_field)
-    Input.check(ordered(tip, cap), "Priority fee exceeds max fee")
-    +gas_field : Field <- integer(rest(cap_field), 8n)
-    +gas : Octets = value(gas_field)
-    Input.check(ordered([82n, 8n], gas), "Gas limit is below intrinsic cost")
-    +to_field : Field <- address(rest(gas_field))
-    +value_field : Field <- integer(rest(to_field), 32n)
-    native_only(rest(value_field))
-    return Transfer{value(to_field), value(value_field), value(nonce_field), gas, tip, cap}
-
-# Convert exact amounts to decimal without storing a 256-bit value in Nat.
-def carry_digits(fuel: Nat, +carry: Nat) -> Octets:
-  match fuel carry:
-    case 1n+f 1n+_:
-      Nat.mod(carry, 10n) <> carry_digits(f, Nat.div(carry, 10n))
-    case _ _:
-      []
-
-def multiply_digits(digits: Octets, carry: Nat) -> Octets:
-  match digits:
-    case Con{d, rest}:
-      +x = (d * 256n + carry : Nat)
-      Nat.mod(x, 10n) <> multiply_digits(rest, Nat.div(x, 10n))
-    case Nil{}:
-      carry_digits(3n, carry)
-
-def decimal_digits(xs: Octets, digits: Octets) -> Octets:
-  match xs:
-    case Con{b, rest}:
-      decimal_digits(rest, multiply_digits(digits, b))
-    case Nil{}:
-      digits
-
-def decimal_string(digits: Octets, acc: String) -> String:
-  match digits:
-    case Con{d, rest}:
-      decimal_string(rest, SCon{Chr{U32.from_nat(48n+d)}, acc})
-    case Nil{}:
-      acc
-
-def decimal(xs: Octets) -> String:
-  decimal_string(decimal_digits(xs, [0n]), "")
-
-def review(t: Transfer, symbol: String) -> IO(Unit):
-  Transfer{to, value, nonce, gas, tip, cap} = t
+def sign_approved(key: Octets, +plan: Intent.Plan) -> IO(Unit):
   do IO<Unit>:
-    IO.print_err("Destination: 0x" ++ Keys.hex(to))
-    IO.print_err("Amount (" ++ symbol ++ "): " ++ decimal(value) ++ " wei")
-    IO.print_err("Nonce: " ++ decimal(nonce))
-    IO.print_err("Gas limit: " ++ decimal(gas))
-    IO.print_err("Max priority fee: " ++ decimal(tip) ++ " wei/gas")
-    IO.print_err("Max fee: " ++ decimal(cap) ++ " wei/gas")
-
-def sign_approved(key: Octets, raw: Octets, payload: Octets) -> IO(Unit):
-  do IO<Unit>:
-    digest : Octets <- Keys.keccak(raw)
+    digest : Octets <- Keys.keccak(Intent.preimage(plan))
     rs : Octets <- Keys.recoverable(key, digest)
     sig : Octets <- Input.require(Octets, Wire.signature(rs), "Invalid recoverable signature")
-    IO.print("0x" ++ Keys.hex(Wire.signed_packet(payload, sig)))
+    IO.print("0x" ++ Keys.hex(Intent.signed(plan, sig)))
 
-def sign(mode: Policy.Mode, signer: String, key: List<&2, Nat>, +chain: Nat, +symbol: String, +text: String) -> IO(Unit):
+def sign(mode: Policy.Mode, signer: String, key: Octets, network: Intent.Network, +text: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(String.eq(String.take(text, 2n), "0x"), "Expected 0x-prefixed transaction hex")
     Input.check(Nat.is_le(String.length(text), 354n), "EIP-1559 transaction exceeds native transfer size limit")
-    +raw : Octets <- Keys.unhex(String.drop(text, 2n))
-    +payload : Octets <- body(raw)
-    t : Transfer <- decode(payload, chain)
-    review(t, symbol)
-    Approval.authorize(mode, symbol ++ ":" ++ Nat.show(chain), signer, text, _ => sign_approved(key, raw, payload))
+    raw : Octets <- Keys.unhex(String.drop(text, 2n))
+    +plan : Intent.Plan <- require_plan(Intent.prepare(raw, network))
+    display(Review.lines(Keys.hex, plan))
+    Approval.authorize(mode, Review.scope(plan), signer, text, _ => sign_approved(key, plan))

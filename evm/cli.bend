@@ -1,5 +1,6 @@
 import Base
 import ./account.bend as Account
+import ./intent.bend as Intent
 import ./transaction.bend as Transaction
 import ../hype/spot.bend as Spot
 import ../input.bend as Input
@@ -10,9 +11,9 @@ def transfer(hype: Bool, json: Bool, mode: Policy.Mode, signer: String, key: Lis
     case True{} True{}:
       Spot.sign(mode, signer, key, text)
     case True{} False{}:
-      Transaction.sign(mode, signer, key, 998n, "HYPE", text)
+      Transaction.sign(mode, signer, key, Intent.HyperEVM{}, text)
     case False{} _:
-      Transaction.sign(mode, signer, key, 11155111n, "ETH", text)
+      Transaction.sign(mode, signer, key, Intent.Sepolia{}, text)
 
 def execute(action: Maybe<&2, Policy.Mode>, hype: Bool, +key: List<&2, Nat>) -> IO(Unit):
   match action:
