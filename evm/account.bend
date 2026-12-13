@@ -4,7 +4,7 @@ import ../keys.bend as Keys
 import ../bitcoin/bip32.bend as Bip
 import ../bitcoin/bitcoin.bend as Btc
 import ../bitcoin/address.bend as Addr
-import ../bitcoin/tx.bend as Tx
+import ../derivation-key.bend as Key
 
 def valid(path: List<&2, Bip.Step>) -> Bool:
   match path:
@@ -13,33 +13,20 @@ def valid(path: List<&2, Bip.Step>) -> Bool:
     case _:
       False{}
 
-def private(e: Bip.Ext) -> IO(List<&2, Nat>):
-  match e:
-    case Bip.Ext{_, _, _, _, _, Bip.Private{k}}:
-      IO.pure(List<&2, Nat>, k)
-    case _:
-      IO.die(List<&2, Nat>, 1, "Expected a private key")
-
 def key(+path: String) -> IO(List<&2, Nat>):
   do IO<List<&2, Nat>>:
     +steps : List<&2, Bip.Step> <- Input.require(List<&2, Bip.Step>, Bip.path.read(path), "Invalid derivation path")
     Input.check(valid(steps) && String.eq(path, Bip.path.show(steps)), "Use m/44'/60'/account'/0/index")
     seed : List<&2, Nat> <- Keys.seed()
-    root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(Addr.Main{}, seed))
-    child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
-    private(child)
+    child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive.seed(Addr.Main{}, seed, steps))
+    Input.require(List<&2, Nat>, Bip.secret(child), "Expected a private key")
 
-def checksum(s: String, hash: String) -> String:
-  match s hash:
-    case SCon{+c, rest} SCon{Chr{+digit}, more}:
-      SCon{Bool.pick(Char, U32.is_ge(digit, 56), Char.to_upper(c), c), checksum(rest, more)}
-    case _ _:
-      SNil{}
+def signer.ask(q: Key.Request) -> IO(List<&2, Nat>):
+  match q:
+    case Key.Uncompressed{k}:
+      Keys.point(k)
+    case Key.Keccak{m}:
+      Keys.keccak(m)
 
-def address(k: List<&2, Nat>) -> IO(String):
-  do IO<String>:
-    point : List<&2, Nat> <- Keys.point(k)
-    digest : List<&2, Nat> <- Keys.keccak(List.drop(&2, Nat, point, 1n))
-    +lower : String = Keys.hex(List.drop(&2, Nat, digest, 12n))
-    hash : List<&2, Nat> <- Keys.keccak(Tx.octets(lower))
-    return "0x" ++ checksum(lower, Keys.hex(hash))
+def signer(secret: List<&2, Nat>) -> IO(Key.EvmSigner):
+  Key.evm.signer(~IO, ~IO.pure, ~IO.bind, ~signer.ask, secret)

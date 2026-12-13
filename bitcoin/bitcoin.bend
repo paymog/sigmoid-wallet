@@ -11,6 +11,7 @@ import ./address.bend as Addr
 import ./bip39.bend as Bip39
 import ./english.bend as English
 import ./bip32.bend as Bip32
+import ./derivation-program.bend as Derive
 
 def hash.of(r: Result<&1, &1, U32 & String, U32 & Array<U32>>) -> IO(Result<&1, &1, U32 & String, U32 & Array<U32>>):
   match r:
@@ -371,27 +372,6 @@ def ext.decode.shape(+s: String) -> IO(Maybe<&2, Bip32.Ext>):
     m : Maybe<&2, List<&2, Nat>> <- base58check.decode(s)
     return ext.of(m)
 
-def master.of(+n: Addr.Network, r: Result<&1, &1, U32 & String, U32 & Array<U32>>) -> Result<&1, &1, U32 & String, Bip32.Ext>:
-  match r:
-    case Fail{e}:
-      Fail{e}
-    case Done{(+len, a)}:
-      +i = Tx.of_bytes(Bytes.Bytes{len, a})
-      +k = List.take(&2, Nat, i, 32n)
-      Bool.pick(Result<&1, &1, U32 & String, Bip32.Ext>, Bip32.seckey.ok(k),
-        Done{Bip32.Ext{Bip32.prv.version(n), 0n, [0n, 0n, 0n, 0n], 0n, List.drop(&2, Nat, i, 32n), Bip32.Private{k}}},
-        Fail{(22, "bip32: the seed gives an invalid master key")})
-
-def master.run(+n: Addr.Network, k: Bytes.Bytes, s: Bytes.Bytes) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
-  Bytes.Bytes{+kn, ka} = k
-  Bytes.Bytes{+sn, sa} = s
-  do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-    r : Result<&1, &1, U32 & String, U32 & Array<U32>> <- Crypto.hmac.words("SHA512", kn, ka, sn, sa)
-    return master.of(n, r)
-
-# The BIP32 master key of a seed (16 to 64 octets): HMAC-SHA512 under the key "Bitcoin seed".
-def master(+n: Addr.Network, +seed: List<&2, Nat>) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
-  master.run(n, Tx.to_bytes(Tx.octets("Bitcoin seed")), Tx.to_bytes(seed))
 
 def secp.pub.b(b: Bytes.Bytes) -> IO(Result<&1, &1, U32 & String, List<&2, Nat>>):
   Bytes.Bytes{+n, a} = b
@@ -431,60 +411,78 @@ def hash160.b(b: Bytes.Bytes) -> IO(Result<&1, &1, U32 & String, List<&2, Nat>>)
     r : Result<&1, &1, U32 & String, U32 & Array<U32>> <- Crypto.hash160.words(n, a)
     return digest.octets(r)
 
-def child.of(+v: Nat, +d: Nat, +fp: List<&2, Nat>, +idx: Nat, +cc: List<&2, Nat>, +priv: Bool, r: Result<&1, &1, U32 & String, List<&2, Nat>>) -> Result<&1, &1, U32 & String, Bip32.Ext>:
+def xonly.b(k: Bytes.Bytes) -> IO(Result<&1, &1, U32 & String, List<&2, Nat>>):
+  Bytes.Bytes{+kn, ka} = k
+  do IO<Result<&1, &1, U32 & String, List<&2, Nat>>>:
+    r : Result<&1, &1, U32 & String, U32 & Array<U32>> <- Secp.xonly.create.words(kn, ka)
+    return digest.octets(r)
+
+def seckey.tweak.b(k: Bytes.Bytes, t: Bytes.Bytes) -> IO(Result<&1, &1, U32 & String, List<&2, Nat>>):
+  Bytes.Bytes{+kn, ka} = k
+  Bytes.Bytes{+tn, ta} = t
+  do IO<Result<&1, &1, U32 & String, List<&2, Nat>>>:
+    r : Result<&1, &1, U32 & String, U32 & Array<U32>> <- Secp.seckey.xonly_tweak_add.words(kn, ka, tn, ta)
+    return digest.octets(r)
+
+def Derivation(-A: Type) -> Type:
+  IO(Result<&1, &1, U32 & String, A>)
+
+def derive.pure(-A: Type, x: A) -> Derivation(A):
+  IO.pure(Result<&1, &1, U32 & String, A>, Done{x})
+
+def derive.fail(-A: Type, why: String) -> Derivation(A):
+  IO.pure(Result<&1, &1, U32 & String, A>, Fail{(22, why)})
+
+def derive.resume(-A: Type, -B: Type, r: Result<&1, &1, U32 & String, A>, f: A -> Derivation(B)) -> Derivation(B):
   match r:
     case Fail{e}:
+      IO.pure(Result<&1, &1, U32 & String, B>, Fail{e})
+    case Done{x}:
+      f(x)
+
+def derive.bind(-A: Type, -B: Type, m: Derivation(A), f: A -> Derivation(B)) -> Derivation(B):
+  do IO<Result<&1, &1, U32 & String, B>>:
+    r : Result<&1, &1, U32 & String, A> <- m
+    derive.resume(A, B, r, f)
+
+def derive.tweaked(r: Result<&1, &1, U32 & String, List<&2, Nat>>) -> Result<&1, &1, U32 & String, List<&2, Nat>>:
+  match r:
+    case Fail{_}:
       Fail{(22, "bip32: invalid child key; use the next index")}
-    case Done{+k}:
-      Done{Bip32.Ext{v, 1n+d, List.take(&2, Nat, fp, 4n), idx, cc, Bool.pick(Bip32.Key, priv, Bip32.Private{k}, Bip32.Public{k})}}
+    case Done{k}:
+      Done{k}
 
-def ckd.i(+v: Nat, +d: Nat, +idx: Nat, +priv: Bool, +k: List<&2, Nat>, rf: Result<&1, &1, U32 & String, List<&2, Nat>>, ri: Result<&1, &1, U32 & String, List<&2, Nat>>) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
-  match rf ri:
-    case Done{+fp} Done{+i}:
-      do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-        rk : Result<&1, &1, U32 & String, List<&2, Nat>> <- tweak.b(priv, Tx.to_bytes(k), Tx.to_bytes(List.take(&2, Nat, i, 32n)))
-        return child.of(v, d, fp, idx, List.drop(&2, Nat, i, 32n), priv, rk)
-    case Fail{e} _:
-      do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-        return Fail{e}
-    case Done{f} Fail{e}:
-      do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-        return Fail{e}
+def derive.ask(q: Derive.Request) -> Derivation(List<&2, Nat>):
+  match q:
+    case Derive.Hmac512{k, data}:
+      hmac512.b(Tx.to_bytes(k), Tx.to_bytes(data))
+    case Derive.Compressed{k}:
+      pubkey(k)
+    case Derive.Hash160{pub}:
+      hash160.b(Tx.to_bytes(pub))
+    case Derive.Tweak{priv, k, tweak}:
+      do IO<Result<&1, &1, U32 & String, List<&2, Nat>>>:
+        r : Result<&1, &1, U32 & String, List<&2, Nat>> <- tweak.b(priv, Tx.to_bytes(k), Tx.to_bytes(tweak))
+        return derive.tweaked(r)
+    case Derive.Sha256{message}:
+      do IO<Result<&1, &1, U32 & String, List<&2, Nat>>>:
+        r : Result<&1, &1, U32 & String, U32 & Array<U32>> <- sha256(Tx.to_bytes(message))
+        return digest.octets(r)
+    case Derive.XOnlyTweak{k, tweak}:
+      seckey.tweak.b(Tx.to_bytes(k), Tx.to_bytes(tweak))
+    case Derive.XOnlyPublic{k}:
+      xonly.b(Tx.to_bytes(k))
 
-def ckd.go(+v: Nat, +d: Nat, +cc: List<&2, Nat>, +idx: Nat, +priv: Bool, +k: List<&2, Nat>, +pub: List<&2, Nat>, +data: List<&2, Nat>) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
-  do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-    rf : Result<&1, &1, U32 & String, List<&2, Nat>> <- hash160.b(Tx.to_bytes(pub))
-    ri : Result<&1, &1, U32 & String, List<&2, Nat>> <- hmac512.b(Tx.to_bytes(cc), Tx.to_bytes(data))
-    ckd.i(v, d, idx, priv, k, rf, ri)
+# The BIP32 master key of a seed (16 to 64 octets): HMAC-SHA512 under the key "Bitcoin seed".
+def master(n: Addr.Network, seed: List<&2, Nat>) -> Derivation(Bip32.Ext):
+  Derive.master(~Derivation, ~derive.pure, ~derive.bind, ~derive.fail, ~derive.ask, n, seed)
 
-def ckd.prv(+v: Nat, +d: Nat, +cc: List<&2, Nat>, +k: List<&2, Nat>, +idx: Nat, +hard: Bool, rp: Result<&1, &1, U32 & String, List<&2, Nat>>) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
-  match rp:
-    case Fail{e}:
-      do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-        return Fail{e}
-    case Done{+p}:
-      ckd.go(v, d, cc, idx, True{}, k, p, Bool.pick(List<&2, Nat>, hard, Con{0n, Tx.cat(k, Bip32.be4(idx))}, Tx.cat(p, Bip32.be4(idx))))
-
-def ckd.fail(+why: String) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
-  do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-    return Fail{(22, why)}
-
-def ckd.key(+v: Nat, +d: Nat, +cc: List<&2, Nat>, +idx: Nat, +hard: Bool, key: Bip32.Key) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
-  match key:
-    case Bip32.Private{+k}:
-      do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-        rp : Result<&1, &1, U32 & String, List<&2, Nat>> <- pubkey(k)
-        ckd.prv(v, d, cc, k, idx, hard, rp)
-    case Bip32.Public{+p}:
-      Bool.pick(IO(Result<&1, &1, U32 & String, Bip32.Ext>), hard, ckd.fail("bip32: a public key has no hardened children"), ckd.go(v, d, cc, idx, False{}, p, p, Tx.cat(p, Bip32.be4(idx))))
+def derive.step(s: Bip32.Step, e: Bip32.Ext) -> Derivation(Bip32.Ext):
+  Derive.step(~Derivation, ~derive.pure, ~derive.bind, ~derive.fail, ~derive.ask, s, e)
 
 # The child of an extended key at index i (below 2^31), hardened or not (BIP32 CKDpriv and CKDpub).
-def ckd(e: Bip32.Ext, +i: Nat, +hard: Bool) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
-  match e:
-    case Bip32.Ext{+v, +d, +fp, +c, +cc, key}:
-      +idx = Bool.pick(Nat, hard, Nat.add(i, 2147483648n), i)
-      Bool.pick(IO(Result<&1, &1, U32 & String, Bip32.Ext>), Bool.and(Nat.is_lt(i, 2147483648n), Nat.is_lt(d, 255n)), ckd.key(v, d, cc, idx, hard, key),
-        ckd.fail("bip32: index must be below 2^31 and depth below 255"))
+def ckd(e: Bip32.Ext, i: Nat, hard: Bool) -> Derivation(Bip32.Ext):
+  derive.step(Bip32.Step{i, hard}, e)
 
 def neuter.of(+v: Nat, +d: Nat, +fp: List<&2, Nat>, +c: Nat, +cc: List<&2, Nat>, r: Result<&1, &1, U32 & String, List<&2, Nat>>) -> Result<&1, &1, U32 & String, Bip32.Ext>:
   match r:
@@ -504,24 +502,18 @@ def neuter(e: Bip32.Ext) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
       do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
         return Done{Bip32.Ext{v, d, fp, c, cc, Bip32.Public{p}}}
 
-def derive.r(r: Result<&1, &1, U32 & String, Bip32.Ext>, more: Bip32.Ext -> IO(Result<&1, &1, U32 & String, Bip32.Ext>)) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
-  match r:
-    case Fail{e}:
-      do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-        return Fail{e}
-    case Done{+e}:
-      more(e)
-
 # The key at a path below an extended key, one CKD step per path step.
-def derive(p: List<&2, Bip32.Step>, e: Bip32.Ext) -> IO(Result<&1, &1, U32 & String, Bip32.Ext>):
-  match p:
-    case Nil{}:
-      do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-        return Done{e}
-    case Con{Bip32.Step{+i, +h}, t}:
-      do IO<Result<&1, &1, U32 & String, Bip32.Ext>>:
-        r : Result<&1, &1, U32 & String, Bip32.Ext> <- ckd(e, i, h)
-        derive.r(r, e2 => derive(t, e2))
+def derive(p: List<&2, Bip32.Step>, e: Bip32.Ext) -> Derivation(Bip32.Ext):
+  Derive.derive(~Derivation, ~derive.pure, ~derive.bind, ~derive.fail, ~derive.ask, p, e)
+
+def derive.seed(net: Addr.Network, seed: List<&2, Nat>, path: List<&2, Bip32.Step>) -> Derivation(Bip32.Ext):
+  Derive.seed.path(~Derivation, ~derive.pure, ~derive.bind, ~derive.fail, ~derive.ask, net, seed, path)
+
+def signer(e: Bip32.Ext) -> Derivation(Derive.Signer):
+  Derive.compressed(~Derivation, ~derive.pure, ~derive.bind, ~derive.fail, ~derive.ask, e)
+
+def taproot.signer(s: Derive.Signer) -> Derivation(Derive.Signer):
+  Derive.taproot(~Derivation, ~derive.pure, ~derive.bind, ~derive.ask, s)
 
 def key.checked(+e: Bip32.Ext, r: Result<&1, &1, U32 & String, List<&2, Nat>>) -> Maybe<&2, Bip32.Ext>:
   match r:
@@ -564,7 +556,7 @@ def tagged.go(+msg: List<&2, Nat>, r: Result<&1, &1, U32 & String, List<&2, Nat>
       fail.l(e)
     case Done{+th}:
       do IO<Result<&1, &1, U32 & String, List<&2, Nat>>>:
-        h : Result<&1, &1, U32 & String, U32 & Array<U32>> <- sha256(Tx.to_bytes(Tx.cat(th, Tx.cat(th, msg))))
+        h : Result<&1, &1, U32 & String, U32 & Array<U32>> <- sha256(Tx.to_bytes(Derive.tagged.message(th, msg)))
         return digest.octets(h)
 
 # The BIP340 tagged hash: SHA-256 of SHA-256(tag) twice, then the message.
@@ -612,19 +604,6 @@ def taproot.output_key(+internal: List<&2, Nat>, +root: Maybe<&2, List<&2, Nat>>
   do IO<Result<&1, &1, U32 & String, List<&2, Nat>>>:
     t : Result<&1, &1, U32 & String, List<&2, Nat>> <- taproot.tweak(internal, root)
     output.go(internal, t)
-
-def xonly.b(k: Bytes.Bytes) -> IO(Result<&1, &1, U32 & String, List<&2, Nat>>):
-  Bytes.Bytes{+kn, ka} = k
-  do IO<Result<&1, &1, U32 & String, List<&2, Nat>>>:
-    r : Result<&1, &1, U32 & String, U32 & Array<U32>> <- Secp.xonly.create.words(kn, ka)
-    return digest.octets(r)
-
-def seckey.tweak.b(k: Bytes.Bytes, t: Bytes.Bytes) -> IO(Result<&1, &1, U32 & String, List<&2, Nat>>):
-  Bytes.Bytes{+kn, ka} = k
-  Bytes.Bytes{+tn, ta} = t
-  do IO<Result<&1, &1, U32 & String, List<&2, Nat>>>:
-    r : Result<&1, &1, U32 & String, U32 & Array<U32>> <- Secp.seckey.xonly_tweak_add.words(kn, ka, tn, ta)
-    return digest.octets(r)
 
 def seckey.go(+k: List<&2, Nat>, r: Result<&1, &1, U32 & String, List<&2, Nat>>) -> IO(Result<&1, &1, U32 & String, List<&2, Nat>>):
   match r:

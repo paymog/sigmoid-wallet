@@ -270,6 +270,39 @@ def lt.be(xs: List<&2, Nat>, ys: List<&2, Nat>) -> Bool:
 def seckey.ok(+k: List<&2, Nat>) -> Bool:
   Bool.and(Nat.is_eq(Tx.len(k), 32n), Bool.and(Bool.not(all_zero(k)), lt.be(k, order())))
 
+def secret(e: Ext) -> Maybe<&2, List<&2, Nat>>:
+  match e:
+    case Ext{_, _, _, _, _, Private{k}}:
+      Some{k}
+    case Ext{_, _, _, _, _, Public{_}}:
+      None{}
+
+def left(xs: List<&2, Nat>) -> List<&2, Nat>:
+  List.take(&2, Nat, xs, 32n)
+
+def chain(xs: List<&2, Nat>) -> List<&2, Nat>:
+  List.drop(&2, Nat, xs, 32n)
+
+def child.valid(+i: Nat, +depth: Nat) -> Bool:
+  Nat.is_lt(i, 2147483648n) && Nat.is_lt(depth, 255n)
+
+def child.number(hard: Bool, +i: Nat) -> Nat:
+  match hard:
+    case True{}:
+      Nat.add(i, 2147483648n)
+    case False{}:
+      i
+
+def child.message(hard: Bool, secret: List<&2, Nat>, pub: List<&2, Nat>, +index: Nat) -> List<&2, Nat>:
+  match hard:
+    case True{}:
+      Con{0n, Tx.cat(secret, be4(index))}
+    case False{}:
+      Tx.cat(pub, be4(index))
+
+def child(+v: Nat, +depth: Nat, +index: Nat, private: Bool, fp: List<&2, Nat>, digest: List<&2, Nat>, +key: List<&2, Nat>) -> Ext:
+  Ext{v, 1n+depth, List.take(&2, Nat, fp, 4n), index, chain(digest), Bool.pick(Key, private, Private{key}, Public{key})}
+
 # The xprv or tprv version for a network.
 def prv.version(n: Addr.Network) -> Nat:
   match n:
