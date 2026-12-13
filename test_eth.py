@@ -1,0 +1,110 @@
+import unittest
+
+from check import invoke
+
+SEPOLIA = ['eth', 'sign', '--network', 'sepolia']
+HYPEREVM = ['hype', 'sign', '--network', 'testnet']
+TO = bytes.fromhex('12' * 20)
+FIELDS = (
+    bytes.fromhex('83aa36a7'), b'\x80', bytes.fromhex('8477359400'),
+    bytes.fromhex('8506fc23ac00'), bytes.fromhex('825208'), b'\x94' + TO,
+    bytes.fromhex('880de0b6b3a7640000'), b'\x80', b'\xc0',
+)
+# eth-account 0.13.7, check.PHRASE, m/44'/60'/0'/0/0.
+SEPOLIA_SIGNED = (
+    '02f87683aa36a78084773594008506fc23ac00825208941212121212121212121212121212121212121212'
+    '880de0b6b3a764000080c001a01861212f199e66d97a6e0831422f2dabe17d08a20aeaafdf375b23f8323d4e53'
+    'a024c475d87a7aaddee2ecd174230d1f75b56fc19afe2394fd6f7b4ff87e9d863d'
+)
+# This fixture has zero parity, a 31-byte s and a value above 64 bits.
+HYPEREVM_UNSIGNED = bytes.fromhex(
+    '02f8438203e682018b01028255f0941212121212121212121212121212121212121212'
+    'a0800000000000000000000000000000000000000000000000000000000000000080c0'
+)
+HYPEREVM_SIGNED = (
+    '02f8858203e682018b01028255f0941212121212121212121212121212121212121212'
+    'a0800000000000000000000000000000000000000000000000000000000000000080c0'
+    '80a0b9f3738668114142492c7efb6c2d49e4000a95fde31498e84ab4d5c25fb88d8d'
+    '9f7de48f65fb9eac90cd7e258de2ac9b6bb5e43b32d80730555952dfb2f204d6'
+)
+
+
+def envelope(fields):
+    body = b''.join(fields)
+    length = bytes([0xc0 + len(body)]) if len(body) < 56 else bytes([0xf8, len(body)])
+    return b'\x02' + length + body
+
+
+def text(raw):
+    return ('0x' + raw.hex() + '\n').encode()
+
+
+class EvmSigner(unittest.TestCase):
+    def test_sign(self):
+        for args, unsigned, signed, amount, gas, tip, cap in (
+            (SEPOLIA, envelope(FIELDS), SEPOLIA_SIGNED, 10**18, 21000, 2*10**9, 30*10**9),
+            (HYPEREVM, HYPEREVM_UNSIGNED, HYPEREVM_SIGNED, 1 << 255, 22000, 1, 2),
+        ):
+            with self.subTest(args=args):
+                result = invoke(args, data=text(unsigned))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, text(bytes.fromhex(signed)))
+                self.assertIn(('Destination: 0x' + TO.hex() + '\n').encode(), result.stderr)
+                self.assertIn(f': {amount} wei\n'.encode(), result.stderr)
+                self.assertIn(f'Gas limit: {gas}\n'.encode(), result.stderr)
+                self.assertIn(f'Max priority fee: {tip} wei/gas\n'.encode(), result.stderr)
+                self.assertIn(f'Max fee: {cap} wei/gas\n'.encode(), result.stderr)
+
+    def test_wrong_network(self):
+        for args, unsigned in ((SEPOLIA, HYPEREVM_UNSIGNED), (HYPEREVM, envelope(FIELDS))):
+            with self.subTest(args=args):
+                result = invoke(args, data=text(unsigned))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertFalse(result.stdout)
+                self.assertIn(b'chain ID', result.stderr)
+
+    def test_refuses_malformed_transfers(self):
+        unsigned = envelope(FIELDS)
+        malformed = {
+            'missing prefix': text(unsigned)[2:],
+            'odd hex length': b'0x020\n',
+            'non-hex': b'0x02zz\n',
+            'wrong type': text(b'\x01' + unsigned[1:]),
+            'not a list': text(b'\x02\x80'),
+            'overlong list': text(bytes([2, 0xf8, len(unsigned) - 2]) + unsigned[2:]),
+            'overlong list length': text(bytes([2, 0xf9, 0, len(unsigned) - 2]) + unsigned[2:]),
+            'truncated': text(unsigned[:-1]),
+            'trailing byte': text(unsigned + b'\x80'),
+            'extra field': text(envelope(FIELDS + (b'\x80',))),
+            'missing field': text(envelope(FIELDS[:-1])),
+        }
+        for label, index, field in (
+            ('literal zero', 1, b'\x00'),
+            ('padded integer', 1, b'\x82\x00\x80'),
+            ('nonminimal byte', 1, b'\x81\x01'),
+            ('overlong string', 1, b'\xb8\x01\x80'),
+            ('integer as list', 1, b'\xc0'),
+            ('nonce overflow', 1, b'\x89\x01' + bytes(8)),
+            ('nonce limit', 1, b'\x88' + b'\xff' * 8),
+            ('priority fee overflow', 2, b'\xa1\x01' + bytes(32)),
+            ('priority fee above cap', 3, b'\x01'),
+            ('max fee overflow', 3, b'\xa1\x01' + bytes(32)),
+            ('gas below intrinsic cost', 4, b'\x82\x52\x07'),
+            ('gas overflow', 4, b'\x89\x01' + bytes(8)),
+            ('creation', 5, b'\x80'),
+            ('short destination', 5, b'\x93' + TO[:-1]),
+            ('amount overflow', 6, b'\xa1\x01' + bytes(32)),
+            ('call data', 7, b'\x01'),
+            ('access list', 8, b'\xd7\xd6\x94' + TO + b'\xc0'),
+            ('access list as string', 8, b'\x80'),
+        ):
+            malformed[label] = text(envelope(FIELDS[:index] + (field,) + FIELDS[index + 1:]))
+        for label, data in malformed.items():
+            with self.subTest(label=label):
+                result = invoke(SEPOLIA, data=data)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertFalse(result.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()
