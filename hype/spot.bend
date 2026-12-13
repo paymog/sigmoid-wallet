@@ -1,4 +1,5 @@
 import Base
+import ./intent.bend as Intent
 import ../input.bend as Input
 import ../keys.bend as Keys
 import ../policy.bend as Policy
@@ -6,10 +7,6 @@ import ../approval.bend as Approval
 import bend-kit-json@0.7.3.2/json.bend as Json
 import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
 import bend-kit-int@0.2.0.0/int.bend as Int
-
-# Hyperliquid testnet /info spotMeta: HYPE, weiDecimals 8, token index 1105.
-def token() -> String:
-  "HYPE:0x7317beb7cceed72ef0b346074cc8e7ab"
 
 type Field is Data:
   Field{name: String, value: String}
@@ -90,42 +87,20 @@ def amount_check(parts: List<&2, String>) -> IO(Unit):
     case _:
       IO.die(Unit, 1, "Expected a plain decimal HYPE amount")
 
-def ascii(s: String) -> List<&2, Nat>:
-  match s:
-    case SNil{}:
-      []
-    case SCon{Chr{c}, t}:
-      U32.to_nat(c) <> ascii(t)
-
-def hash(s: String) -> IO(List<&2, Nat>):
-  Keys.keccak(ascii(s))
-
-def uint_bytes(+n: Nat, +v: Int.U64) -> List<&2, Nat>:
-  match n:
-    case 0n:
-      []
-    case 1n+p:
-      hi : Int.U64 = Int.U64.shr(v, Nat.mul(p, 8n))
-      U32.to_nat(U32.and(Int.U64.to_u32(hi), 255)) <> uint_bytes(p, v)
-
-def uint_word(v: Int.U64) -> List<&2, Nat>:
-  List.append(&2, Nat, List.replicate(Nat, 24n, 0n), uint_bytes(8n, v))
-
-def digest(dest: String, amount: String, time: Int.U64) -> IO(List<&2, Nat>):
-  do IO<List<&2, Nat>>:
-    t : List<&2, Nat> <- hash("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)")
-    n : List<&2, Nat> <- hash("HyperliquidSignTransaction")
-    v : List<&2, Nat> <- hash("1")
-    cid : List<&2, Nat> = uint_word(Int.U64.from_u32(421614))
-    zero : List<&2, Nat> = List.replicate(Nat, 32n, 0n)
-    domain : List<&2, Nat> <- Keys.keccak(List.concat(&2, Nat, [t, n, v, cid, zero]))
-    kind : List<&2, Nat> <- hash("HyperliquidTransaction:SpotSend(string hyperliquidChain,string destination,string token,string amount,uint64 time)")
-    chain : List<&2, Nat> <- hash("Testnet")
-    to : List<&2, Nat> <- hash(dest)
-    asset : List<&2, Nat> <- hash(token())
-    qty : List<&2, Nat> <- hash(amount)
-    message : List<&2, Nat> <- Keys.keccak(List.concat(&2, Nat, [kind, chain, to, asset, qty, uint_word(time)]))
-    Keys.keccak(List.concat(&2, Nat, [[25n, 1n], domain, message]))
+def preimage(parts: Intent.Preimage) -> IO(List<&2, Nat>):
+  match parts:
+    case Intent.End{}:
+      IO.pure(List<&2, Nat>, [])
+    case Intent.Raw{bytes, rest}:
+      do IO<List<&2, Nat>>:
+        tail : List<&2, Nat> <- preimage(rest)
+        return List.append(&2, Nat, bytes, tail)
+    case Intent.Hashed{input, rest}:
+      do IO<List<&2, Nat>>:
+        data : List<&2, Nat> <- preimage(input)
+        head : List<&2, Nat> <- Keys.keccak(data)
+        tail : List<&2, Nat> <- preimage(rest)
+        return List.append(&2, Nat, head, tail)
 
 def trim_hex(s: String) -> String:
   match s:
@@ -136,20 +111,21 @@ def trim_hex(s: String) -> String:
     case _:
       s
 
-def encode_request(dest: String, amount: String, +time: String, +sig: List<&2, Nat>) -> IO(String):
+def encode_request(a: Intent.Action, +sig: List<&2, Nat>) -> IO(String):
   do IO<String>:
     Input.check(Nat.is_eq(List.length(&2, Nat, sig), 65n), "Invalid recoverable signature length")
     +j : Nat <- Input.require(Nat, List.get(&2, Nat, sig, 64n), "Missing signature parity")
     Input.check(Nat.is_le(j, 1n), "Invalid signature parity")
     r : String = trim_hex(Keys.hex(List.take(&2, Nat, sig, 32n)))
     s : String = trim_hex(Keys.hex(List.take(&2, Nat, List.drop(&2, Nat, sig, 32n), 32n)))
-    return "{\"action\":{\"type\":\"spotSend\",\"hyperliquidChain\":\"Testnet\",\"signatureChainId\":\"0x66eee\",\"token\":" ++ String.quote(token()) ++ ",\"destination\":" ++ String.quote(dest) ++ ",\"amount\":" ++ String.quote(amount) ++ ",\"time\":" ++ time ++ "},\"nonce\":" ++ time ++ ",\"signature\":{\"r\":\"0x" ++ r ++ "\",\"s\":\"0x" ++ s ++ "\",\"v\":" ++ Nat.show(Nat.add(j, 27n)) ++ "}}"
+    return Intent.request(a, r, s, Nat.add(j, 27n))
 
-def submit(key: List<&2, Nat>, +dest: String, +amount: String, time: String, nonce: Int.U64) -> IO(Unit):
+def submit(key: List<&2, Nat>, +a: Intent.Action) -> IO(Unit):
   do IO<Unit>:
-    h : List<&2, Nat> <- digest(dest, amount, nonce)
+    data : List<&2, Nat> <- preimage(Intent.signing(a))
+    h : List<&2, Nat> <- Keys.keccak(data)
     sig : List<&2, Nat> <- Keys.recoverable(key, h)
-    output : String <- encode_request(dest, amount, time, sig)
+    output : String <- encode_request(a, sig)
     IO.print(output)
 
 def sign(mode: Policy.Mode, signer: String, key: List<&2, Nat>, +text: String) -> IO(Unit):
@@ -158,13 +134,13 @@ def sign(mode: Policy.Mode, signer: String, key: List<&2, Nat>, +text: String) -
     Input.check(Approval.ascii(text), "Expected ASCII spotSend JSON")
     +xs : List<&2, Field> <- action(Json.parse.strict.bytes(Bytes.from_string(text), 1))
     kind : String <- field(xs, "type")
-    Input.check(String.eq(kind, "spotSend"), "Expected spotSend action")
+    Input.check(String.eq(kind, Intent.action_kind()), "Expected spotSend action")
     chain : String <- field(xs, "hyperliquidChain")
-    Input.check(String.eq(chain, "Testnet"), "Expected HyperCore Testnet action")
+    Input.check(String.eq(chain, Intent.chain()), "Expected HyperCore Testnet action")
     cid : String <- field(xs, "signatureChainId")
-    Input.check(String.eq(cid, "0x66eee"), "Expected signatureChainId 0x66eee")
+    Input.check(String.eq(cid, Intent.chain_id()), "Expected signatureChainId 0x66eee")
     asset : String <- field(xs, "token")
-    Input.check(String.eq(asset, token()), "Expected the HyperCore testnet HYPE token")
+    Input.check(String.eq(asset, Intent.token()), "Expected the HyperCore testnet HYPE token")
     +dest : String <- field(xs, "destination")
     Input.check(Bool.and(Nat.is_eq(String.length(dest), 42n), String.starts_with(dest, "0x")), "Invalid spotSend destination")
     address : List<&2, Nat> <- Keys.unhex(String.drop(dest, 2n))
@@ -173,7 +149,6 @@ def sign(mode: Policy.Mode, signer: String, key: List<&2, Nat>, +text: String) -
     amount_check(String.split(amount, '.'))
     +time : String <- field(xs, "time")
     Input.check(digits(time), "Expected a positive integer timestamp in milliseconds")
-    +nonce : Int.U64 <- Input.require(Int.U64, Int.U64.read(time), "spotSend time out of range")
-    Input.check(Bool.not(Int.U64.is_zero(nonce)), "spotSend time must be positive")
-    IO.print_err("HyperCore Testnet: send " ++ amount ++ " HYPE to " ++ dest ++ "  nonce: " ++ time)
-    Approval.authorize(mode, "hypercore:testnet:spotSend", signer, text, u => submit(key, dest, amount, time, nonce))
+    +a : Intent.Action <- IO.pass(Intent.Action, Intent.from_wire(dest, amount, time))
+    IO.print_err(Intent.review(a))
+    Approval.authorize(mode, "hypercore:testnet:spotSend", signer, text, u => submit(key, a))
