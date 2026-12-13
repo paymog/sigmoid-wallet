@@ -11,13 +11,6 @@ import ./address.bend as Address
 def Octets() -> Data:
   Wire.Octets
 
-def require_plan(result: Intent.Parse(Intent.Plan)) -> IO(Intent.Plan):
-  match result:
-    case Done{plan}:
-      IO.pure(Intent.Plan, plan)
-    case Fail{error}:
-      IO.die(Intent.Plan, 1, error)
-
 def display(lines: List<&2, String>) -> IO(Unit):
   match lines:
     case Nil{}:
@@ -39,7 +32,7 @@ def sign(mode: Policy.Mode, signer: String, key: Octets, network: Intent.Network
     Input.check(String.eq(String.take(text, 2n), "0x"), "Expected 0x-prefixed transaction hex")
     Input.check(Nat.is_le(String.length(text), 354n), "EIP-1559 transaction exceeds native transfer size limit")
     raw : Octets <- Keys.unhex(String.drop(text, 2n))
-    +plan : Intent.Plan <- require_plan(Intent.prepare(raw, network))
+    +plan : Intent.Plan <- Input.accepted(Intent.Plan, Intent.prepare(raw, network))
     lines : List<&2, String> <- Input.require(List<&2, String>, Address.review(Keys.hex, plan), "EVM recipient address did not round trip")
     display(lines)
     Approval.authorize(mode, Review.scope(plan), signer, text, _ => sign_approved(key, plan))

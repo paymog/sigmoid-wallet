@@ -50,12 +50,23 @@ class HyperCore(unittest.TestCase):
                 replacement = json.dumps(dict(ACTION, **change), indent=2).encode()
                 check_substitution(self, SIGN, original, replacement)
 
+    def test_escaped_fields(self):
+        data = json.dumps(ACTION).encode().replace(b'"amount"', b'"\\u0061mount"')
+        result = invoke(SIGN, data.replace(b'1.23456789', b'1.2345678\\u0039'))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['action'], ACTION)
+
     def test_rejects_unsafe_actions(self):
         valid = json.dumps(ACTION).encode()
         invalid = {
             'non-object': b'[]',
             'missing field': json.dumps({k: v for k, v in ACTION.items() if k != 'token'}).encode(),
             'duplicate escaped key': valid.replace(b'"type": "spotSend"', b'"\\u0074ime":1'),
+            'extra escaped amount': valid[:-1] + b', "\\u0061mount":"2"}',
+            'trailing object': valid + b'{}',
+            'trailing NUL': valid + b'\0',
+            'vertical tab': b'\x0b' + valid,
+            'form feed': valid + b'\x0c',
             'unknown field': valid.replace(b'"token"', b'"asset"'),
             'non-ASCII action': valid.replace(b'spotSend', 'ųpotSend'.encode()),
             'escaped non-ASCII action': valid.replace(b'spotSend', b'\\u0173potSend'),

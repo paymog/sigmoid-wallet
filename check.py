@@ -75,6 +75,14 @@ class Signer(unittest.TestCase):
         self.assertIn(b'Outputs exceed inputs', signed.stderr)
         self.assertFalse(signed.stdout)
 
+    def test_base64_pad_bits(self):
+        canonical = base64.b64encode(PSBT)
+        alias = canonical[:-3] + b'B=='
+        self.assertEqual(base64.b64decode(alias), PSBT)
+        result = command(['btc', 'review', *SIGN[2:]], alias)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(result.stdout)
+
     def test_amount_substitution(self):
         cheaper = PSBT.replace(bytes.fromhex('0474000000000000'), bytes.fromhex('0374000000000000'), 1)
         check_substitution(self, SIGN, base64.b64encode(PSBT), base64.b64encode(cheaper))
