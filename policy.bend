@@ -1,4 +1,5 @@
 import Base
+import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 
 type Mode is Data:
   Review{}
@@ -28,6 +29,15 @@ def valid(r: Request) -> Bool:
 def frame(r: Request) -> String:
   Request{scope, signer, text} = r
   "sigmoid-review-v1\n" ++ (scope ++ ("\n" ++ (signer ++ ("\n" ++ text))))
+
+def packed(+r: Request) -> Bytes.Bytes:
+  Bytes.from_string(frame(r))
+
+def octets(+r: Request) -> String:
+  Bytes.to_string(packed(r))
+
+def encodable(+r: Request) -> Bool:
+  Bool.and(valid(r), String.eq(octets(r), frame(r)))
 
 def header(r: Request) -> String:
   Request{scope, signer, _} = r

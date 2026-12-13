@@ -38,7 +38,7 @@ def authorize(mode: Policy.Mode, +scope: String, +signer: String, +text: String,
   +request : Policy.Request = Policy.Request{scope, signer, text}
   do IO<Unit>:
     Input.check(ascii(text), "Expected ASCII transaction input")
-    Input.check(Policy.valid(request), "Invalid review scope or signer")
+    Input.check(Policy.encodable(request), "Invalid review frame")
     IO.print_err(Policy.header(request))
-    r : U32 & Array<U32> <- digest(Bytes.from_string(Policy.frame(request)))
+    r : U32 & Array<U32> <- digest(Policy.packed(request))
     finish(r, mode, send)
