@@ -76,9 +76,13 @@ Both files contain base64 PSBT v0 text. Sigmoid prints destinations, amounts and
 
 Sigmoid signs matching BIP84 P2WPKH and BIP86 Taproot key-path inputs. It requires UTXO data for every input, checks derived public keys and scripts, and accepts only SIGHASH_ALL or the Taproot default. Unsupported output scripts stop signing. For reproducible tests, Schnorr signing uses zero auxiliary data.
 
+BIP143 does not commit to the amounts of other inputs. When Sigmoid signs a P2WPKH input, it requires the full previous transaction for each input it skips. Taproot default and ALL commit to all supplied input amounts and scripts. Neither signature type proves that a previous output exists on the network.
+
 ## Test
 
-Run `bend PROOF.bend --verdict` at the root for the approval decision, then in `bitcoin/`, `evm/` and `sol/` for protocol laws. The proofs do not cover the CLI, human review, hash collisions or native cryptography.
+Run `bend PROOF.bend --verdict` at the root for the approval decision, then in `bitcoin/`, `btc/`, `evm/`, `hype/` and `sol/` for protocol laws. CI checks each file with a 6144 KiB stack.
+
+The approval proof treats the digest as an arbitrary function. If a code from one valid request authorizes a different one, two distinct frames must have the same digest. This does not prove collision resistance. The proofs do not verify the terminal, human consent, key derivation or native cryptography.
 
 `python3 -m unittest check test_eth test_sol test_hype` tests the native binary against fixtures from embit, eth-account, solders and the Hyperliquid Python SDK. For an end-to-end Bitcoin test, put Bitcoin Core 30.2 binaries and `jq` on PATH:
 
