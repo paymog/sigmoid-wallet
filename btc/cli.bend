@@ -6,6 +6,7 @@ import ../keys.bend as Keys
 import ./path.bend as Path
 import ./review.bend as Review
 import ./sign.bend as Sign
+import ./intent.bend as Intent
 import ../bitcoin/bitcoin.bend as Btc
 import ../bitcoin/address.bend as Addr
 import ../bitcoin/bip32.bend as Bip
@@ -68,14 +69,14 @@ def request(mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
   do IO<Unit>:
     +text : String <- Input.stdin()
     +p : P.Psbt <- Input.require(P.Psbt, P.parse.base64(text), "Invalid base64 PSBT v0")
-    +tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(p), "Missing unsigned transaction")
-    prevs : List<&2, Tx.TxOut> <- Review.review(p, tx, net)
+    tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(p), "Missing unsigned transaction")
+    reviewed : Intent.Reviewed <- Review.review(p, tx, net)
     seed : List<&2, Nat> <- Keys.seed()
     +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
     master : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(root))
     +pub : List<&2, Nat> <- pubkey(master)
     fp : List<&2, Nat> <- fingerprint(pub)
-    jobs : List<Sign.Job> <- Sign.prepare(root, fp, p, tx, prevs)
+    jobs : List<Sign.Job> <- Sign.prepare(root, fp, p, reviewed)
     Approval.authorize(mode, scope, Bytes.to_hex(Tx.to_bytes(pub)), text, u => Sign.send(p, jobs))
 
 def network(flag: String, +name: String) -> IO(Addr.Network):
