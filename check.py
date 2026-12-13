@@ -1,3 +1,4 @@
+import hashlib
 import base64
 import os
 from pathlib import Path
@@ -64,6 +65,35 @@ class Signer(unittest.TestCase):
     def test_amount_substitution(self):
         cheaper = PSBT.replace(bytes.fromhex('0474000000000000'), bytes.fromhex('0374000000000000'), 1)
         check_substitution(self, SIGN, base64.b64encode(PSBT), base64.b64encode(cheaper))
+
+    def test_uncommitted_fee_estimate(self):
+        fingerprint = bytes.fromhex('73c5da0a')
+        # The Taproot input belongs to someone else. BIP143 cannot bind its supplied value.
+        other = PSBT.replace(fingerprint + b'\x56', bytes(4) + b'\x56')
+        for value in (20000, 20100):
+            psbt = other.replace((20000).to_bytes(8, 'little'), value.to_bytes(8, 'little'))
+            review = run(['btc', 'review', '--network', 'signet'], psbt)
+            self.assertNotEqual(review.returncode, 0)
+            self.assertIn(b'BIP143 requires full previous transactions', review.stderr)
+            self.assertFalse(review.stdout)
+
+        start = other.index(b'\x01\x01\x2b')
+        output = other[start+3:start+3+43]
+        previous = (bytes.fromhex('0200000001') + b'\x03' * 32 + bytes(5)
+                    + bytes.fromhex('ffffffff01') + output + bytes(4))
+        txid = hashlib.sha256(hashlib.sha256(previous).digest()).digest()
+        full = other[:start] + b'\x01\x00' + bytes([len(previous)]) + previous + other[start:]
+        verified = full.replace(b'\x02' * 32, txid, 1)
+        approved = run(SIGN, verified)
+        self.assertEqual(approved.returncode, 0, approved.stderr)
+        self.assertIn(b'300 sat', approved.stderr)
+        self.assertNotEqual(run(SIGN, full).returncode, 0)
+
+        # Taproot ALL commits to the supplied value of the skipped SegWit input.
+        tap_only = PSBT.replace(fingerprint + b'\x54', bytes(4) + b'\x54')
+        result = run(SIGN, tap_only)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(base64.b64decode(result.stdout), tap_only[:-2] + b'\x01\x13\x40' + SCHNORR + tap_only[-2:])
 
     def test_network_binding(self):
         data = base64.b64encode(PSBT)
