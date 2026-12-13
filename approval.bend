@@ -35,9 +35,10 @@ def digest(b: Bytes.Bytes) -> IO(U32 & Array<U32>):
   IO.try(U32 & Array<U32>, Crypto.sha256.words(n, a))
 
 def authorize(mode: Policy.Mode, +scope: String, +signer: String, +text: String, send: Unit -> IO(Unit)) -> IO(Unit):
+  +request : Policy.Request = Policy.Request{scope, signer, text}
   do IO<Unit>:
     Input.check(ascii(text), "Expected ASCII transaction input")
-    IO.print_err("Review: " ++ scope ++ "  signer: " ++ signer)
-    frame : String = "sigmoid-review-v1\n" ++ scope ++ "\n" ++ signer ++ "\n" ++ text
-    r : U32 & Array<U32> <- digest(Bytes.from_string(frame))
+    Input.check(Policy.valid(request), "Invalid review scope or signer")
+    IO.print_err(Policy.header(request))
+    r : U32 & Array<U32> <- digest(Bytes.from_string(Policy.frame(request)))
     finish(r, mode, send)
