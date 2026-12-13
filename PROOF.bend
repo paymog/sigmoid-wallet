@@ -3,6 +3,7 @@ import bend-mathlib@0.8.0.0/string.bend as MStr
 import ./policy.bend as Policy
 import ./LAWS.bend as Laws
 import ./frame-proof.bend as Frame
+import bend-mathlib@0.8.0.0/bool.bend as B
 
 def denied(b: Bool) -> Type:
   match b:
@@ -37,3 +38,22 @@ def unique(+a: Policy.Request, +b: Policy.Request, +left: {Policy.valid(a) == Tr
 def Laws.substitution_requires_collision(digest, reviewed, submitted, left, right, changed, accepted):
   (same => changed(unique(reviewed, submitted, left, right, same)),
    MStr.eq_of_eq_true(digest(Policy.frame(reviewed)), digest(Policy.frame(submitted)), accepted))
+
+def unpack(+r: Policy.Request, +ok: {Policy.encodable(r) == True{} : Bool}) ->
+  {Frame.read(Policy.octets(r)) == r : Policy.Request}:
+  +same = String.eq(Policy.octets(r), Policy.frame(r))
+  +eq = MStr.eq_of_eq_true(Policy.octets(r), Policy.frame(r), B.eq_true_of_and_right(Policy.valid(r), same, ok))
+  Equal.trans(Policy.Request, Frame.read(Policy.octets(r)), Frame.read(Policy.frame(r)), r,
+    Equal.cong(String, Policy.Request, s => Frame.read(s), Policy.octets(r), Policy.frame(r), eq),
+    Frame.recover(r, B.eq_true_of_and_left(Policy.valid(r), same, ok)))
+
+def Laws.packed_injective(a, b, left, right, same):
+  Equal.trans(Policy.Request, a, Frame.read(Policy.octets(a)), b,
+    Equal.sym(Policy.Request, Frame.read(Policy.octets(a)), a, unpack(a, left)),
+    Equal.trans(Policy.Request, Frame.read(Policy.octets(a)), Frame.read(Policy.octets(b)), b,
+      Equal.cong(String, Policy.Request, x => Frame.read(x), Policy.octets(a), Policy.octets(b), same),
+      unpack(b, right)))
+
+def Laws.packed_substitution(digest, a, b, left, right, changed, yes):
+  (same => changed(Laws.packed_injective(a, b, left, right, same)),
+   MStr.eq_of_eq_true(digest(Policy.packed(a)), digest(Policy.packed(b)), yes))
