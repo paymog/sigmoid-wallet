@@ -1,4 +1,5 @@
 import Base
+import ../amount-word.bend as Amount
 import ../input.bend as Input
 import ./intent.bend as Intent
 import ../bitcoin/bitcoin.bend as Btc
@@ -108,7 +109,7 @@ def finish(tx: Tx.Tx, net: Addr.Network, checked: List<&2, Tx.TxOut> & List<&2, 
     fee : Int.U64 <- Input.require(Int.U64, Intent.fee(paid, sent), "Outputs exceed inputs")
     display(Intent.outputs(plan), net)
     label : String = Bool.pick(String, fee.verified(flags), "Fee (from PSBT): ", "Fee estimate (unverified witness-only UTXO data): ")
-    IO.print_err(label ++ Int.U64.show(fee) ++ " sat")
+    IO.print_err(label ++ Amount.show(fee) ++ " sat")
     return Intent.Reviewed{plan, flags}
 
 def review(p: P.Psbt, +tx: Tx.Tx, net: Addr.Network) -> IO(Intent.Reviewed):

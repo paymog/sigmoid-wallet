@@ -1,4 +1,5 @@
 import Base
+import ../amount-word.bend as Amount
 import ./intent.bend as Intent
 import ../bitcoin/address.bend as Addr
 import ../bitcoin/sighash.bend as Sig
@@ -135,14 +136,14 @@ def sum(xs: List<&2, Tx.TxOut>, acc: Int.U64) -> Int.U64:
     case Nil{}:
       acc
     case Con{Tx.TxOut{Tx.Sats{hi, lo}, _}, rest}:
-      sum(rest, Int.U64.add(acc, Int.U64.or(Int.U64.shl(Int.U64.from_nat(hi), 32n), Int.U64.from_nat(lo))))
+      sum(rest, Int.U64.add(acc, Amount.halves(hi, lo)))
 
 def fits(xs: List<&2, Tx.TxOut>, +max: Int.U64, +acc: Int.U64) -> Bool:
   match xs:
     case Nil{}:
       True{}
     case Con{Tx.TxOut{Tx.Sats{hi, lo}, _}, rest}:
-      +v = Int.U64.or(Int.U64.shl(Int.U64.from_nat(hi), 32n), Int.U64.from_nat(lo))
+      +v = Amount.halves(hi, lo)
       Bool.and(Int.U64.is_le(v, Int.U64.sub(max, acc)), fits(rest, max, Int.U64.add(acc, v)))
 
 def bounded(+xs: List<&2, Tx.TxOut>, max: Int.U64, +acc: Int.U64) -> Maybe<&2, Int.U64>:

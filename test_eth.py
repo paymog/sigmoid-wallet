@@ -82,6 +82,16 @@ class EvmSigner(unittest.TestCase):
                 self.assertIn(f'Max priority fee: {tip} wei/gas\n'.encode(), result.stderr)
                 self.assertIn(f'Max fee: {cap} wei/gas\n'.encode(), result.stderr)
 
+    def test_review_numeric_and_address_boundaries(self):
+        recipient = bytes(18) + b'\xab\x01'
+        for amount, encoded in [(0, b'\x80'), (2**256 - 1, b'\xa0' + b'\xff' * 32)]:
+            with self.subTest(amount=amount):
+                raw = envelope((*FIELDS[:5], b'\x94' + recipient, encoded, *FIELDS[7:]))
+                result = command(['eth', 'review', *SEPOLIA[2:]], b'0x' + raw.hex().upper().encode())
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'Destination: 0x{recipient.hex()}\n'.encode(), result.stderr)
+                self.assertIn(f'Amount (ETH): {amount} wei\n'.encode(), result.stderr)
+
     def test_wrong_network(self):
         for args, unsigned in ((SEPOLIA, HYPEREVM_UNSIGNED), (HYPEREVM, envelope(FIELDS))):
             with self.subTest(args=args):
