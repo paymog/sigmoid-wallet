@@ -3,6 +3,7 @@ import ../input.bend as Input
 import ./intent.bend as Intent
 import ../bitcoin/bitcoin.bend as Btc
 import ../bitcoin/address.bend as Addr
+import ./address.bend as Address
 import ../bitcoin/psbt.bend as P
 import ../bitcoin/tx.bend as Tx
 import ../bitcoin/sighash.bend as Sig
@@ -66,10 +67,26 @@ def fee.verified(flags: List<&2, Bool>) -> Bool:
     case Con{full, rest}:
       full && fee.verified(rest)
 
+def address.p2pkh(+net: Addr.Network, +hash: List<&2, Nat>) -> IO(Maybe<&2, String>):
+  do IO<Maybe<&2, String>>:
+    sum : Result<&1, &1, U32 & String, List<&2, Nat>> <- Btc.checksum(Addr.p2pkh.prefix(net) <> hash)
+    checksum : List<&2, Nat> <- IO.pass(List<&2, Nat>, sum)
+    return Address.p2pkh(net, hash, checksum)
+
+def address(+net: Addr.Network, dst: Addr.Script) -> IO(Maybe<&2, String>):
+  match dst:
+    case Addr.P2PKH{hash}:
+      address.p2pkh(net, hash)
+    case Addr.P2WPKH{+hash}:
+      IO.pure(Maybe<&2, String>, Address.witness(net, 0n, hash, Addr.P2WPKH{hash}))
+    case Addr.P2TR{+key}:
+      IO.pure(Maybe<&2, String>, Address.witness(net, 1n, key, Addr.P2TR{key}))
+
 def display.row(r: Intent.Row, net: Addr.Network) -> IO(Unit):
   Intent.Row{dst, value} = r
   do IO<Unit>:
-    a : String <- IO.try(String, Btc.address(net, dst))
+    checked : Maybe<&2, String> <- address(net, dst)
+    a : String <- Input.require(String, checked, "Bitcoin recipient address did not round trip")
     IO.print_err(Intent.output.line(a, value))
 
 def display(outputs: List<&2, Tx.TxOut>, +net: Addr.Network) -> IO(Unit):

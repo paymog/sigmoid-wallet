@@ -36,7 +36,7 @@ jobs:
           ulimit -s 6144
           # Keep the system Clang ahead of Lean's bundled compiler.
           export PATH="$PATH:$RUNNER_TEMP/lean/bin"
-          for proof in PROOF.bend bitcoin/PROOF.bend btc/PROOF.bend evm/PROOF.bend hype/PROOF.bend sol/PROOF.bend; do
+          for proof in PROOF.bend */PROOF.bend *-proof.bend */*-proof.bend; do
             echo "::group::$proof"
             timeout 300 bend "$proof" --verdict | tee "$RUNNER_TEMP/verdict"
             grep -Fx 'ALL PROOFS CHECK' "$RUNNER_TEMP/verdict"

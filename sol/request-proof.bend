@@ -1,4 +1,6 @@
 import Base
+import ./address.bend as Address
+import ./address-proof.bend as Render
 import ./message.bend as M
 import ./intent.bend as I
 import ./instruction-proof.bend as J
@@ -103,19 +105,56 @@ def parse.exact(+xs: List<&2, Nat>, +payer: List<&2, Nat>) -> S.holds(rows => S.
     case Con{tag, tail}:
       parse.version(tag, tail, payer, Nat.is_eq(tag, 128n), {==})
 
-def render.exact(+rows: List<&2, M.Transfer>) -> S.rendered(rows, M.lines(rows)):
+def lines.ok(+rows: List<&2, M.Transfer>, result: Maybe<&2, List<&2, String>>) -> Type:
+  match result:
+    case None{}:
+      Unit
+    case Some{ls}:
+      S.rendered(rows, ls)
+
+def lines.cons(+key: List<&2, Nat>, +le: List<&2, Nat>, +rows: List<&2, M.Transfer>, +text: String, +tail: Maybe<&2, List<&2, String>>, key_ok: Render.rendered(key, Some{text}), rest_ok: lines.ok(rows, tail)) -> lines.ok(M.Transfer{key, le} <> rows, M.lines.cons(M.line(text, le), tail)):
+  match tail:
+    case None{}:
+      Unit{}
+    case Some{ls}:
+      (enc, dec) = key_ok
+      (text, (ls, ({==}, (enc, (dec, rest_ok)))))
+
+def lines.next(+key: List<&2, Nat>, +le: List<&2, Nat>, +rows: List<&2, M.Transfer>, +addr: Maybe<&2, String>, key_ok: Render.rendered(key, addr), rest_ok: lines.ok(rows, M.lines(rows))) -> lines.ok(M.Transfer{key, le} <> rows, M.lines.next(addr, le, _ => M.lines(rows))):
+  match addr:
+    case None{}:
+      Unit{}
+    case Some{text}:
+      lines.cons(key, le, rows, text, M.lines(rows), key_ok, rest_ok)
+
+def lines.exact(+rows: List<&2, M.Transfer>) -> lines.ok(rows, M.lines(rows)):
   match rows:
     case Nil{}:
       {==}
-    case Con{M.Transfer{_, _}, tail}:
-      (M.lines(tail), ({==}, render.exact(tail)))
+    case Con{M.Transfer{key, le}, tail}:
+      lines.next(key, le, tail, Address.render(key), Render.render(key), lines.exact(tail))
 
-def prepare.result(+xs: List<&2, Nat>, +payer: List<&2, Nat>, +r: Result<&2, &2, String, List<&2, M.Transfer>>, proof: S.holds(rows => S.message(xs, payer, rows), r)) -> S.prepared(xs, payer, Result.bind(&2, &2, String, List<&2, M.Transfer>, M.Request, r, rows => Done{M.Request{xs, M.address(payer), M.lines(rows)}})):
+def request.lines(+xs: List<&2, Nat>, +payer: List<&2, Nat>, +text: String, +rows: List<&2, M.Transfer>, +ls: Maybe<&2, List<&2, String>>, signer: Render.rendered(payer, Some{text}), render: lines.ok(rows, ls), wire: S.message(xs, payer, rows)) -> S.prepared(xs, payer, M.request.lines(xs, text, ls)):
+  match ls:
+    case None{}:
+      Unit{}
+    case Some{_}:
+      (enc, dec) = signer
+      (rows, ({==}, (enc, (dec, (render, wire)))))
+
+def request.signer(+xs: List<&2, Nat>, +payer: List<&2, Nat>, +rows: List<&2, M.Transfer>, +addr: Maybe<&2, String>, signer: Render.rendered(payer, addr), wire: S.message(xs, payer, rows)) -> S.prepared(xs, payer, M.request.signer(xs, addr, rows)):
+  match addr:
+    case None{}:
+      Unit{}
+    case Some{text}:
+      request.lines(xs, payer, text, rows, M.lines(rows), signer, lines.exact(rows), wire)
+
+def prepare.result(+xs: List<&2, Nat>, +payer: List<&2, Nat>, +r: Result<&2, &2, String, List<&2, M.Transfer>>, proof: S.holds(rows => S.message(xs, payer, rows), r)) -> S.prepared(xs, payer, Result.bind(&2, &2, String, List<&2, M.Transfer>, M.Request, r, rows => M.request(xs, payer, rows))):
   match r:
     case Fail{_}:
       Unit{}
     case Done{rows}:
-      (rows, ({==}, ({==}, (render.exact(rows), proof))))
+      request.signer(xs, payer, rows, Address.render(payer), Render.render(payer), proof)
 
 def prepare.exact(+xs: List<&2, Nat>, +payer: List<&2, Nat>) -> S.prepared(xs, payer, M.prepare(xs, payer)):
   prepare.result(xs, payer, M.parse(xs, payer), parse.exact(xs, payer))

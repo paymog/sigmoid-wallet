@@ -1,6 +1,5 @@
 import Base
-import bend-kit-base58@0.1.0.1/base58.bend as B58
-import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
+import ./address.bend as Address
 import bend-kit-int@0.2.0.0/int.bend as Int
 
 type Transfer is Data:
@@ -15,15 +14,8 @@ type Span is Data:
 type Request is Data:
   Request{message: List<&2, Nat>, payer: String, lines: List<&2, String>}
 
-def chars(xs: List<&2, Nat>) -> String:
-  match xs:
-    case Nil{}:
-      SNil{}
-    case Con{n, tail}:
-      SCon{Chr{U32.from_nat(n)}, chars(tail)}
-
 def address(key: List<&2, Nat>) -> String:
-  B58.encode.bytes(Bytes.from_string(chars(key)))
+  Address.encode(key)
 
 # Each next wire octet represents the next higher base-256 digit.
 def amount.word(xs: List<&2, Nat>) -> Int.U64:
@@ -33,15 +25,29 @@ def amount.word(xs: List<&2, Nat>) -> Int.U64:
     case Con{n, rest}:
       Int.U64.or(Int.U64.from_u32(U32.from_nat(n)), Int.U64.shl(amount.word(rest), 8n))
 
-def line(dest: List<&2, Nat>, le: List<&2, Nat>) -> String:
-  address(dest) ++ "  " ++ Int.U64.show(amount.word(le)) ++ " lamports"
+def line(text: String, le: List<&2, Nat>) -> String:
+  text ++ "  " ++ Int.U64.show(amount.word(le)) ++ " lamports"
 
-def lines(xs: List<&2, Transfer>) -> List<&2, String>:
+def lines.cons(head: String, tail: Maybe<&2, List<&2, String>>) -> Maybe<&2, List<&2, String>>:
+  match tail:
+    case None{}:
+      None{}
+    case Some{rest}:
+      Some{head <> rest}
+
+def lines.next(addr: Maybe<&2, String>, le: List<&2, Nat>, rest: Unit -> Maybe<&2, List<&2, String>>) -> Maybe<&2, List<&2, String>>:
+  match addr:
+    case None{}:
+      None{}
+    case Some{text}:
+      lines.cons(line(text, le), rest(Unit{}))
+
+def lines(xs: List<&2, Transfer>) -> Maybe<&2, List<&2, String>>:
   match xs:
     case Nil{}:
-      []
+      Some{[]}
     case Con{Transfer{dest, le}, rest}:
-      line(dest, le) <> lines(rest)
+      lines.next(Address.render(dest), le, _ => lines(rest))
 
 def same(a: List<&2, Nat>, b: List<&2, Nat>) -> Bool:
   match a b:
@@ -220,7 +226,24 @@ def parse(xs: List<&2, Nat>, payer: List<&2, Nat>) -> Result<&2, &2, String, Lis
     case Con{+tag, +tail}:
       parse.version(Nat.is_eq(tag, 128n), tag <> tail, tail, payer)
 
+def request.lines(xs: List<&2, Nat>, payer: String, review: Maybe<&2, List<&2, String>>) -> Result<&2, &2, String, Request>:
+  match review:
+    case None{}:
+      Fail{"Solana recipient address did not round trip"}
+    case Some{ls}:
+      Done{Request{xs, payer, ls}}
+
+def request.signer(xs: List<&2, Nat>, payer: Maybe<&2, String>, rows: List<&2, Transfer>) -> Result<&2, &2, String, Request>:
+  match payer:
+    case None{}:
+      Fail{"Solana payer address did not round trip"}
+    case Some{text}:
+      request.lines(xs, text, lines(rows))
+
+def request(xs: List<&2, Nat>, payer: List<&2, Nat>, rows: List<&2, Transfer>) -> Result<&2, &2, String, Request>:
+  request.signer(xs, Address.render(payer), rows)
+
 def prepare(+xs: List<&2, Nat>, +payer: List<&2, Nat>) -> Result<&2, &2, String, Request>:
   do Result<&2, &2, String, Request>:
     transfers : List<&2, Transfer> <- parse(xs, payer)
-    return Request{xs, address(payer), lines(transfers)}
+    request(xs, payer, transfers)
