@@ -3,6 +3,7 @@ import ./btc/cli.bend as Bitcoin
 import ./input.bend as Input
 import ./evm/cli.bend as Evm
 import ./sol/cli.bend as Sol
+import ./policy.bend as Policy
 
 type Chain is Data:
   Eth{}
@@ -25,37 +26,55 @@ def default_path(chain: Chain) -> String:
     case _:
       "m/44'/60'/0'/0/0"
 
-def execute(chain: Chain, sign: Bool, path: String) -> IO(Unit):
+def execute(chain: Chain, action: Maybe<&2, Policy.Mode>, path: String) -> IO(Unit):
   match chain:
     case Eth{}:
-      Evm.run(sign, False{}, path)
+      Evm.run(action, False{}, path)
     case Hype{}:
-      Evm.run(sign, True{}, path)
+      Evm.run(action, True{}, path)
     case Solana{}:
-      Sol.run(sign, path)
+      Sol.run(action, path)
 
 def account(+chain: Chain, +cmd: String, flag: String, net: String, +path: String) -> IO(Unit):
-  +sign = String.eq(cmd, "sign")
+  +review = String.eq(cmd, "review")
   do IO<Unit>:
-    Input.check(sign || String.eq(cmd, "address"), "Expected address or sign")
+    Input.check(review || String.eq(cmd, "address"), "Expected address or review. To sign, add --approve CODE from review.")
     Input.check(String.eq(flag, "--network") && String.eq(net, network(chain)), "Expected --network " ++ network(chain))
     Input.bound_path(path)
-    execute(chain, sign, path)
+    execute(chain, Bool.pick(Maybe<&2, Policy.Mode>, review, Some{Policy.Review{}}, None{}), path)
+
+def approve(+chain: Chain, cmd: String, flag: String, net: String, +path: String, opt: String, code: String) -> IO(Unit):
+  do IO<Unit>:
+    Input.check(String.eq(cmd, "sign") && String.eq(opt, "--approve"), "Expected sign with --approve CODE")
+    Input.check(String.eq(flag, "--network") && String.eq(net, network(chain)), "Expected --network " ++ network(chain))
+    Input.bound_path(path)
+    execute(chain, Some{Policy.Sign{code}}, path)
+
+def option(approval: Bool, +chain: Chain, cmd: String, flag: String, net: String, opt: String, value: String) -> IO(Unit):
+  match approval:
+    case True{}:
+      approve(chain, cmd, flag, net, default_path(chain), opt, value)
+    case False{}:
+      do IO<Unit>:
+        Input.check(String.eq(opt, "--path"), "Expected --path or --approve")
+        account(chain, cmd, flag, net, value)
 
 def run(+chain: Chain, args: List<String>) -> IO(Unit):
   match args:
     case Con{cmd, Nil{}}:
       do IO<Unit>:
         Input.check(String.eq(cmd, "--help"), "Specify --network " ++ network(chain))
-        IO.print("address|sign --network " ++ network(chain) ++ " [--path PATH]\nDefault path: " ++ default_path(chain) ++ "\nUse disposable test keys only. Signing reads stdin without confirmation.")
+        IO.print("address|review|sign --network " ++ network(chain) ++ " [--path PATH] [--approve CODE]\nDefault path: " ++ default_path(chain) ++ "\nReview first. Sign requires the code from review. Use disposable test keys only.")
     case Con{cmd, Con{flag, Con{net, Nil{}}}}:
       account(chain, cmd, flag, net, default_path(chain))
-    case Con{cmd, Con{flag, Con{net, Con{opt, Con{path, Nil{}}}}}}:
+    case Con{cmd, Con{flag, Con{net, Con{+opt, Con{value, Nil{}}}}}}:
+      option(String.eq(opt, "--approve"), chain, cmd, flag, net, opt, value)
+    case Con{cmd, Con{flag, Con{net, Con{opt, Con{path, Con{approval, Con{code, Nil{}}}}}}}}:
       do IO<Unit>:
         Input.check(String.eq(opt, "--path"), "Expected --path")
-        account(chain, cmd, flag, net, path)
+        approve(chain, cmd, flag, net, path, approval, code)
     case _:
-      IO.die(Unit, 2, "Expected address|sign --network " ++ network(chain) ++ " [--path PATH]")
+      IO.die(Unit, 2, "Expected address|review|sign --network " ++ network(chain) ++ " [--path PATH] [--approve CODE]")
 
 def route(btc: Bool, eth: Bool, sol: Bool, hype: Bool, help: Bool, args: List<String>) -> IO(Unit):
   match btc eth sol hype help:

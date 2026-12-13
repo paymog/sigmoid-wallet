@@ -1,12 +1,15 @@
 import Base
+import ./wire.bend as Wire
+import ../approval.bend as Approval
+import ../policy.bend as Policy
 import ../input.bend as Input
 import ../keys.bend as Keys
 import bend-kit-base58@0.1.0.1/base58.bend as B58
-import bend-kit-bitcoin@0.1.8.0/tx.bend as Tx
+import ../bitcoin/tx.bend as Tx
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 import bend-kit-crypto@0.2.3.0/crypto.bend as Crypto
 import bend-kit-int@0.2.0.0/int.bend as Int
-import bend-kit-bitcoin@0.1.8.0/bitcoin.bend as Btc
+import ../bitcoin/bitcoin.bend as Btc
 
 def indices(parts: List<&2, String>) -> IO(List<&2, U32>):
   match parts:
@@ -58,15 +61,6 @@ def key(path: String) -> IO(List<&2, Nat>):
 
 def address(pub: List<&2, Nat>) -> String:
   B58.encode.bytes(Tx.to_bytes(pub))
-
-def zeros(xs: List<&2, Nat>) -> Bool:
-  match xs:
-    case Nil{}:
-      True{}
-    case Con{0n, rest}:
-      zeros(rest)
-    case _:
-      False{}
 
 def contains(xs: List<&2, String>, +s: String) -> Bool:
   match xs:
@@ -155,15 +149,12 @@ def parse.message(+xs: List<&2, Nat>, payer: String) -> IO(List<&2, Transfer>):
     case _:
       parse.header(xs, payer, False{})
 
-def unsigned(xs: List<&2, Nat>) -> IO(List<&2, Nat>):
-  match xs:
-    case Con{1n, +tail}:
-      do IO<List<&2, Nat>>:
-        Input.check(Nat.is_lt(64n, List.length(&2, Nat, tail)), "Truncated Solana transaction")
-        Input.check(zeros(List.take(&2, Nat, tail, 64n)), "Expected an empty Solana signature slot")
-        return List.drop(&2, Nat, tail, 64n)
-    case _:
-      IO.die(List<&2, Nat>, 1, "Expected one Solana transaction signature slot")
+def unsigned(result: Result<&2, &2, String, List<&2, Nat>>) -> IO(List<&2, Nat>):
+  match result:
+    case Done{message}:
+      IO.pure(List<&2, Nat>, message)
+    case Fail{error}:
+      IO.die(List<&2, Nat>, 1, error)
 
 def decode(b: Maybe<&1, Bytes.Bytes>) -> IO(List<&2, Nat>):
   match b:
@@ -181,24 +172,30 @@ def display(xs: List<&2, Transfer>) -> IO(Unit):
         IO.print_err(dest ++ "  " ++ Int.U64.show(count) ++ " lamports")
         display(rest)
 
-def run(sign: Bool, path: String) -> IO(Unit):
-  match sign:
-    case False{}:
+def sign(secret: List<&2, Nat>, +message: List<&2, Nat>) -> IO(Unit):
+  do IO<Unit>:
+    signature : List<&2, Nat> <- Keys.edsign(secret, message)
+    raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Wire.insert(signature, message), "Expected a 64-byte Solana signature")
+    IO.print(Bytes.to_base64(Tx.to_bytes(raw)))
+
+def run(mode: Maybe<&2, Policy.Mode>, path: String) -> IO(Unit):
+  match mode:
+    case None{}:
       do IO<Unit>:
         secret : List<&2, Nat> <- key(path)
         pub : List<&2, Nat> <- Keys.edpub(secret)
         IO.print(address(pub))
-    case True{}:
+    case Some{review}:
       do IO<Unit>:
         +text : String <- Input.stdin()
         Input.check(Nat.is_le(String.length(text), 1644n), "Solana transaction exceeds 1232 bytes")
         +raw : List<&2, Nat> <- decode(Bytes.from_base64(text))
         Input.check(Nat.is_le(List.length(&2, Nat, raw), 1232n), "Solana transaction exceeds 1232 bytes")
         Input.check(String.eq(text, Bytes.to_base64(Tx.to_bytes(raw))), "Noncanonical base64 Solana transaction")
-        +message : List<&2, Nat> <- unsigned(raw)
+        +message : List<&2, Nat> <- unsigned(Wire.unsigned(raw))
         +secret : List<&2, Nat> <- key(path)
         pub : List<&2, Nat> <- Keys.edpub(secret)
-        transfers : List<&2, Transfer> <- parse.message(message, address(pub))
+        +payer : String = address(pub)
+        transfers : List<&2, Transfer> <- parse.message(message, payer)
         display(transfers)
-        sig : List<&2, Nat> <- Keys.edsign(secret, message)
-        IO.print(Bytes.to_base64(Tx.to_bytes(1n <> Tx.cat(sig, message))))
+        Approval.authorize(review, "sol:devnet", payer, text, u => sign(secret, message))

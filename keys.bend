@@ -1,19 +1,14 @@
 import Base
 import ./input.bend as Input
-import ./english.bend as English
-import bend-kit-bitcoin@0.1.8.0/bip39.bend as Words
-import bend-kit-bitcoin@0.1.8.0/bitcoin.bend as Btc
-import bend-kit-bitcoin@0.1.8.0/tx.bend as Tx
+import ./bitcoin/bitcoin.bend as Btc
+import ./bitcoin/tx.bend as Tx
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 import bend-kit-crypto@0.2.3.0/crypto.bend as Crypto
 
 def derive(pair: String & String) -> IO(List<&2, Nat>):
   (+phrase, pass) = pair
   do IO<List<&2, Nat>>:
-    +words : List<&2, String> = Words.split(phrase)
-    Input.check(String.eq(Words.phrase(words), phrase), "Invalid mnemonic spacing")
-    indices : Maybe<&2, List<&2, Nat>> = Words.indices(Words.split(English.text()), words)
-    checked : Maybe<&2, List<&2, Nat>> <- Btc.mnemonic.verify(Btc.mnemonic.split(indices))
+    checked : Maybe<&2, List<&2, Nat>> <- Btc.mnemonic.check(phrase)
     entropy : List<&2, Nat> <- Input.require(List<&2, Nat>, checked, "Invalid English BIP39 mnemonic")
     seed : Bytes.Bytes <- IO.try(Bytes.Bytes, Btc.mnemonic.seed(phrase, pass))
     return Tx.of_bytes(seed)

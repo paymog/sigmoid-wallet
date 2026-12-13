@@ -136,7 +136,7 @@ if [ "$mode" != signet ]; then
 fi
 
 check_spend() {
-    local kind=$1 wallet=$2 change=$3 inputs destination outputs options psbt signed raw result
+    local kind=$1 wallet=$2 change=$3 inputs destination outputs options psbt code signed raw result
     inputs=$(wallet_rpc "$wallet" listunspent 1 9999999 "[\"$change\"]" false '{"minimumAmount":0.00002}' |
         jq -ce 'max_by(.amount) // empty | [{txid, vout}]') ||
         die "No confirmed $kind coin found in '$wallet' at $change."
@@ -148,7 +148,8 @@ check_spend() {
     # Use the same owned address for change to avoid reserving an address in the signet wallet.
     options=$(jq -nc --arg address "$change" '{add_inputs: false, fee_rate: 2, change_address: $address}')
     psbt=$(wallet_rpc "$wallet" walletcreatefundedpsbt "$inputs" "$outputs" 0 "$options" true | jq -er '.psbt')
-    signed=$(printf '%s\n' "$psbt" | signer sign)
+    code=$(printf '%s\n' "$psbt" | signer review)
+    signed=$(printf '%s\n' "$psbt" | signer sign --approve "$code")
     raw=$(printf '%s\n' "$signed" | rpc -stdin finalizepsbt |
         jq -er 'if .complete then .hex else error("Core could not finalize the signed PSBT") end')
     result=$(jq -nc --arg raw "$raw" '[$raw]' | rpc -stdin testmempoolaccept)

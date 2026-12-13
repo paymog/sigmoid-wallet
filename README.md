@@ -2,7 +2,7 @@
 
 Sigmoid is an experimental offline signer written in Bend. It derives addresses and signs test transactions for Bitcoin, Ethereum, Solana and Hyperliquid.
 
-**Use disposable test keys.** Signing is automatic. There is no confirmation prompt. Sigmoid does not broadcast transactions or store a wallet. It does not protect secrets in process memory. Environment variables can be visible to other processes.
+**Use disposable test keys.** Sigmoid does not broadcast transactions or store a wallet. It does not protect secrets in process memory. Environment variables can be visible to other processes.
 
 ## Build and try it
 
@@ -26,35 +26,39 @@ export SIGMOID_MNEMONIC='abandon abandon abandon abandon abandon abandon abandon
 
 ## Signing
 
-`sign` reads one unsigned transaction from stdin. Review details go to stderr. Only the signed transaction goes to stdout. Sigmoid does not fetch balances, nonces, blockhashes or fee estimates. **Never use a seed that controls real funds.** Solana messages and Bitcoin PSBTs do not carry a network ID.
+Run `review` first. It prints the details to stderr and a SHA-256 code to stdout without signing. Check the signer, network, recipients, amounts and fees independently. Only then pass that code to `sign --network NETWORK --approve CODE` with the same input. The code covers the signing scope, public key or address and input text after trimming outer whitespace. A code is reusable and anyone can compute it. It detects changed requests, not permission from a person. Never accept a code from the transaction creator.
+
+Only the signed transaction goes to stdout on success. Sigmoid does not fetch balances, nonces, blockhashes or fee estimates. **Never use a seed that controls real funds.** Solana messages and Bitcoin PSBTs do not carry a network ID.
 
 ### Ethereum and HyperEVM
 
-`eth` and `hype` use the same EIP-55 address at `m/44'/60'/0'/0/0`. For another key, append `--path "m/44'/60'/1'/0/7"` to `address` or `sign`. The account and final index can vary.
+`eth` and `hype` use the same EIP-55 address at `m/44'/60'/0'/0/0`. For another key, use the same `--path "m/44'/60'/1'/0/7"` on `address`, `review` and `sign`, before `--approve`.
 
 ```sh
-./sigmoid eth sign --network sepolia < eth.hex > eth.signed.hex
-./sigmoid hype sign --network testnet < hype.hex > hype.signed.hex
+./sigmoid eth review --network sepolia < eth.hex
+# After checking the review, replace CODE with its output.
+./sigmoid eth sign --network sepolia --approve CODE < eth.hex > eth.signed.hex
 ```
 
 Use `0x`-prefixed hex for an unsigned EIP-1559 type 2 transaction: `02` followed by the RLP list of chain ID, nonce, priority fee, max fee, gas limit, destination, value, empty data and empty access list. Sigmoid checks the chain ID (Sepolia `11155111`, HyperEVM testnet `998`). It rejects contract creation, nonempty calldata and access lists. Even empty calldata can invoke code at the destination.
 
 ### HyperCore
 
-`hype sign --network testnet` also accepts a JSON `spotSend` action. Only testnet HYPE is supported. Use a lowercase destination, a decimal string with up to eight fractional digits and a fresh timestamp in milliseconds. This example has a fixed timestamp for reproducibility.
+`hype review --network testnet` accepts a HyperEVM transfer or a JSON `spotSend` action. Only testnet HYPE is supported. Use a lowercase destination, a decimal string with up to eight fractional digits and a fresh timestamp in milliseconds. This example has a fixed timestamp for reproducibility.
 
 ```sh
-./sigmoid hype sign --network testnet <<'JSON'
+./sigmoid hype review --network testnet <<'JSON'
 {"type":"spotSend","hyperliquidChain":"Testnet","signatureChainId":"0x66eee","destination":"0x1234567890abcdef1234567890abcdef12345678","token":"HYPE:0x7317beb7cceed72ef0b346074cc8e7ab","amount":"1.23456789","time":1797033000123}
 JSON
 ```
 
-The result is a JSON exchange request with the action, nonce and EIP-712 signature. Sigmoid does not place orders or submit the request.
+Run `hype sign --network testnet --approve CODE` with the same input to produce the JSON exchange request with the action, nonce and EIP-712 signature. Sigmoid does not place orders or submit the request.
 
 ### Solana
 
 ```sh
-./sigmoid sol sign --network devnet < sol.base64 > sol.signed.base64
+./sigmoid sol review --network devnet < sol.base64
+./sigmoid sol sign --network devnet --approve CODE < sol.base64 > sol.signed.base64
 ```
 
 The default Ed25519 path is `m/44'/501'/0'/0'`. Use the same `--path` for address derivation and signing. Supply a base64 legacy or v0 transaction with one empty 64-byte signature slot. The derived key must be the fee payer and sole signer. Only native SOL transfers from that account through the System Program are accepted. No lookup tables, token programs or other instructions are supported. Verify the recent blockhash against devnet separately.
@@ -64,7 +68,8 @@ The default Ed25519 path is `m/44'/501'/0'/0'`. Use the same `--path` for addres
 `xpub` prints the account tpub and the receive descriptor. Use Bitcoin Core's `getdescriptorinfo` to add its checksum before import. Use `86'` instead of `84'` for Taproot. Address paths end in `/0/index` for receive or `/1/index` for change.
 
 ```sh
-./sigmoid btc sign --network signet < unsigned.psbt > signed.psbt
+./sigmoid btc review --network signet < unsigned.psbt
+./sigmoid btc sign --network signet --approve CODE < unsigned.psbt > signed.psbt
 ```
 
 Both files contain base64 PSBT v0 text. Sigmoid prints destinations, amounts and the fee to stderr. It checks supplied previous transactions against outpoints. When only a witness UTXO is present, the fee depends on the amounts supplied by the PSBT creator. Verify them independently. A PSBT does not identify its network. Never reuse a test seed on mainnet.
@@ -72,6 +77,8 @@ Both files contain base64 PSBT v0 text. Sigmoid prints destinations, amounts and
 Sigmoid signs matching BIP84 P2WPKH and BIP86 Taproot key-path inputs. It requires UTXO data for every input, checks derived public keys and scripts, and accepts only SIGHASH_ALL or the Taproot default. Unsupported output scripts stop signing. For reproducible tests, Schnorr signing uses zero auxiliary data.
 
 ## Test
+
+Run `bend PROOF.bend --verdict` at the root for the approval decision, then in `bitcoin/`, `evm/` and `sol/` for protocol laws. The proofs do not cover the CLI, human review, hash collisions or native cryptography.
 
 `python3 -m unittest check test_eth test_sol test_hype` tests the native binary against fixtures from embit, eth-account, solders and the Hyperliquid Python SDK. For an end-to-end Bitcoin test, put Bitcoin Core 30.2 binaries and `jq` on PATH:
 
