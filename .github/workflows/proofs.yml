@@ -30,11 +30,12 @@ jobs:
           echo 'caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  lean.tar.zst' | sha256sum -c -
           mkdir lean
           tar --zstd -xf lean.tar.zst --strip-components=1 -C lean
-          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
       - name: Verify signing laws and compile the CLI
         shell: bash
         run: |
           ulimit -s 6144
+          # Keep the system Clang ahead of Lean's bundled compiler.
+          export PATH="$PATH:$RUNNER_TEMP/lean/bin"
           for proof in PROOF.bend bitcoin/PROOF.bend btc/PROOF.bend evm/PROOF.bend hype/PROOF.bend sol/PROOF.bend; do
             echo "::group::$proof"
             timeout 300 bend "$proof" --verdict | tee "$RUNNER_TEMP/verdict"
