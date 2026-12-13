@@ -3,6 +3,7 @@ import ../input.bend as Input
 import ./intent.bend as Intent
 import ../bitcoin/bitcoin.bend as Btc
 import ../bitcoin/bip32.bend as Bip
+import ../bitcoin/derivation-program.bend as Derive
 import ../bitcoin/psbt.bend as P
 import ../bitcoin/tx.bend as Tx
 import ../bitcoin/address.bend as Addr
@@ -90,31 +91,27 @@ def wpkh.prepare(s: Addr.Script, +spend: Intent.Spend, key: Bytes.Bytes, pub: Li
     case _:
       IO.die(Job, 1, "Expected a P2WPKH script")
 
-def prepare.key(tap: Bool, +key: List<&2, Nat>, +pub: List<&2, Nat>, +derived: List<&2, Nat>, +spend: Intent.Spend, +m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
+def prepare.tap(bound: Derive.Signer, +spend: Intent.Spend, m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
+  Derive.Signer{secret, output} = bound
+  do IO<Job>:
+    Input.check(Intent.matches(spend, Addr.P2TR{output}), "Wrong Taproot input script")
+    digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Btc.sighash.v1(Intent.bip341(spend, t)))
+    return Tap{m, Intent.mode.byte(t), Tx.to_bytes(secret), digest}
+
+def prepare.key(tap: Bool, +bound: Derive.Signer, +pub: List<&2, Nat>, +spend: Intent.Spend, +m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
   match tap:
     case False{}:
+      Derive.Signer{key, +derived} = bound
       do IO<Job>:
         Input.check(P.same(pub, derived), "Wrong SegWit derivation key")
         script : Addr.Script <- IO.try(Addr.Script, Btc.p2wpkh.script(derived))
         wpkh.prepare(script, spend, Tx.to_bytes(key), derived, m)
     case True{}:
-      +x = List.drop(&2, Nat, derived, 1n)
+      +x = List.drop(&2, Nat, Derive.public(bound), 1n)
       do IO<Job>:
         Input.check(P.same(pub, x) && internal.ok(x, P.in.tap_internal_key(m)), "Wrong Taproot derivation key")
-        expected : Addr.Script <- IO.try(Addr.Script, Btc.p2tr.script(x, None{}))
-        Input.check(Intent.matches(spend, expected), "Wrong Taproot input script")
-        digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Btc.sighash.v1(Intent.bip341(spend, t)))
-        tweaked : List<&2, Nat> <- IO.try(List<&2, Nat>, Btc.taproot.seckey(key, None{}))
-        return Tap{m, Intent.mode.byte(t), Tx.to_bytes(tweaked), digest}
-
-def prepare.child(child: Bip.Ext, tap: Bool, pub: List<&2, Nat>, spend: Intent.Spend, m: List<&2, P.Entry>, t: Intent.Mode) -> IO(Job):
-  match child:
-    case Bip.Ext{_, _, _, _, _, Bip.Private{+key}}:
-      do IO<Job>:
-        derived : List<&2, Nat> <- IO.try(List<&2, Nat>, Btc.pubkey(key))
-        prepare.key(tap, key, pub, derived, spend, m, t)
-    case _:
-      IO.die(Job, 1, "Expected a private key")
+        tweaked : Derive.Signer <- IO.try(Derive.Signer, Btc.taproot.signer(bound))
+        prepare.tap(tweaked, spend, m, t)
 
 def owned(choice: Intent.Choice) -> Bool:
   match choice:
@@ -136,7 +133,8 @@ def prepare.input(choice: Intent.Choice, root: Bip.Ext, +plan: Intent.Plan, +i: 
         t : Intent.Mode <- Input.require(Intent.Mode, Intent.mode(tap, P.in.sighash_type(m)), "Unsupported sighash on owned input")
         spend : Intent.Spend <- Input.require(Intent.Spend, Intent.input(plan, i), "Wrong input count")
         child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
-        prepare.child(child, tap, pub, spend, m, t)
+        bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(child))
+        prepare.key(tap, bound, pub, spend, m, t)
 
 def prepare.inputs(ins: List<&2, List<&2, P.Entry>>, full: List<&2, Bool>, +root: Bip.Ext, +fp: List<&2, Nat>, +plan: Intent.Plan, +i: Nat, seen: Bool, coverage: Intent.Coverage) -> IO(List<Job>):
   match ins full:

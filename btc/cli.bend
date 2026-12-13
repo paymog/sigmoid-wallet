@@ -11,44 +11,41 @@ import ./intent.bend as Intent
 import ../bitcoin/bitcoin.bend as Btc
 import ../bitcoin/address.bend as Addr
 import ../bitcoin/bip32.bend as Bip
+import ../bitcoin/derivation-program.bend as Derive
 import ../bitcoin/psbt.bend as P
 import ../bitcoin/tx.bend as Tx
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
-
-def pubkey(key: Bip.Ext) -> IO(List<&2, Nat>):
-  match key:
-    case Bip.Ext{_, _, _, _, _, Bip.Public{pub}}:
-      IO.pure(List<&2, Nat>, pub)
-    case _:
-      IO.die(List<&2, Nat>, 1, "Expected a public key")
 
 def fingerprint(pub: List<&2, Nat>) -> IO(List<&2, Nat>):
   do IO<List<&2, Nat>>:
     hash : List<&2, Nat> <- IO.try(List<&2, Nat>, Btc.hash160.b(Tx.to_bytes(pub)))
     return List.take(&2, Nat, hash, 4n)
 
-def script(tap: Bool, pub: List<&2, Nat>) -> IO(Addr.Script):
+def script(tap: Bool, bound: Derive.Signer) -> IO(Addr.Script):
   match tap:
     case True{}:
-      IO.try(Addr.Script, Btc.p2tr.script(List.drop(&2, Nat, pub, 1n), None{}))
+      do IO<Addr.Script>:
+        tweaked : Derive.Signer <- IO.try(Derive.Signer, Btc.taproot.signer(bound))
+        return Addr.P2TR{Derive.public(tweaked)}
     case False{}:
-      IO.try(Addr.Script, Btc.p2wpkh.script(pub))
+      IO.try(Addr.Script, Btc.p2wpkh.script(Derive.public(bound)))
 
 def show(account: Bool, tap: Bool, net: Addr.Network, path: String, root: Bip.Ext, key: Bip.Ext) -> IO(Unit):
   match account:
     case True{}:
       do IO<Unit>:
-        master : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(root))
-        pub : List<&2, Nat> <- pubkey(master)
+        master : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(root))
+        +pub : List<&2, Nat> = Derive.public(master)
         fp : List<&2, Nat> <- fingerprint(pub)
-        +xpub : String <- IO.try(String, Btc.ext.encode(key))
+        public : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(key))
+        +xpub : String <- IO.try(String, Btc.ext.encode(public))
         prefix : String = Bool.pick(String, tap, "tr(", "wpkh(")
         IO.print(xpub)
         IO.print(prefix ++ "[" ++ Bytes.to_hex(Tx.to_bytes(fp)) ++ String.drop(path, 1n) ++ "]" ++ xpub ++ "/0/*)")
     case False{}:
       do IO<Unit>:
-        pub : List<&2, Nat> <- pubkey(key)
-        s : Addr.Script <- script(tap, pub)
+        bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(key))
+        s : Addr.Script <- script(tap, bound)
         a : String <- IO.try(String, Btc.address(net, s))
         IO.print(a)
 
@@ -63,8 +60,7 @@ def derive(+cmd: String, +net: Addr.Network, +path: String) -> IO(Unit):
     seed : List<&2, Nat> <- Keys.seed()
     +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
     child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
-    key : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(child))
-    show(account, tap, net, path, root, key)
+    show(account, tap, net, path, root, child)
 
 def request(mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
   do IO<Unit>:
@@ -75,8 +71,8 @@ def request(mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
     reviewed : Intent.Reviewed <- Review.review(p, tx, net)
     seed : List<&2, Nat> <- Keys.seed()
     +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
-    master : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(root))
-    +pub : List<&2, Nat> <- pubkey(master)
+    bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(root))
+    +pub : List<&2, Nat> = Derive.public(bound)
     fp : List<&2, Nat> <- fingerprint(pub)
     jobs : List<Sign.Job> <- Sign.prepare(root, fp, p, reviewed)
     Approval.authorize(mode, scope, Bytes.to_hex(Tx.to_bytes(pub)), text, u => Sign.send(p, jobs))
