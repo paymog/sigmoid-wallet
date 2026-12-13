@@ -1,6 +1,9 @@
 import Base
 import ./LAWS.bend as Laws
 import ./wire.bend as Wire
+import ./message.bend as M
+import ./request-spec.bend as S
+import ./request-proof.bend as P
 
 def empty.prefix(-n: Nat, -xs: List<&2, Nat>, result: Result<&2, &2, String, List<&2, Nat>>) -> Type:
   match result:
@@ -79,3 +82,21 @@ def Laws.signature_replacement(raw, signature, size):
 
 def Laws.accepts_empty_slot(first, rest):
   {==}
+
+def reviewed.exact(-raw: List<&2, Nat>, -message: List<&2, Nat>, -payer: List<&2, Nat>, +signature: List<&2, Nat>, +request: Result<&2, &2, String, M.Request>, size: {List.length(&2, Nat, signature) == 64n : Nat}, prepared: S.prepared(message, payer, request), original: {raw == 1n <> List.append(&2, Nat, List.replicate(Nat, 64n, 0n), message) : List<&2, Nat>}) -> Laws.reviewed(raw, message, payer, signature, request):
+  match request:
+    case Fail{_}:
+      Unit{}
+    case Done{M.Request{preimage, _, _}}:
+      (original, (prepared, insert.exact(signature, preimage, size)))
+
+def review.and.sign.exact(-raw: List<&2, Nat>, +payer: List<&2, Nat>, +signature: List<&2, Nat>, +r: Result<&2, &2, String, List<&2, Nat>>, size: {List.length(&2, Nat, signature) == 64n : Nat}, replaced: Laws.replacement(raw, signature, r)) -> Laws.review.and.sign(raw, payer, signature, r):
+  match r:
+    case Fail{_}:
+      Unit{}
+    case Done{message}:
+      (original, _) = replaced
+      reviewed.exact(raw, message, payer, signature, M.prepare(message, payer), size, P.prepare.exact(message, payer), original)
+
+def Laws.reviewed_signature_replacement(raw, payer, signature, size):
+  review.and.sign.exact(raw, payer, signature, Wire.unsigned(raw), size, Laws.signature_replacement(raw, signature, size))
