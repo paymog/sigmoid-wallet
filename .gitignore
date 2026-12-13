@@ -1,0 +1,5 @@
+/sigmoid
+/check
+.env*
+*.psbt
+*.seed
