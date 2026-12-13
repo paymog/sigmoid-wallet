@@ -1,7 +1,7 @@
 import base64
 import unittest
 
-from check import invoke
+from check import check_substitution, invoke
 
 ADDRESS = ['sol', 'address', '--network', 'devnet']
 SIGN = ['sol', 'sign', '--network', 'devnet']
@@ -44,6 +44,12 @@ class Solana(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), base64.b64encode(b'\x01' + bytes.fromhex(signature) + message))
                 self.assertIn(b'4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw  12345678901 lamports', result.stderr)
                 self.assertIn(b'3ELeRTTg5W5hAYaEFznzFV1jknNFkjHqS8ytwvQEQP1Z  18446744073709551615 lamports', result.stderr)
+
+    def test_last_instruction_substitution(self):
+        for message in (MESSAGE, V0):
+            altered = message.replace(b'\xff' * 8, (2**64 - 2).to_bytes(8, 'little'))
+            check_substitution(self, SIGN, base64.b64encode(UNSIGNED + message),
+                               base64.b64encode(UNSIGNED + altered))
 
     def test_refuses_unsupported_transactions(self):
         for label, raw in {
