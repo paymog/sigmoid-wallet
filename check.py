@@ -13,10 +13,19 @@ SCHNORR = bytes.fromhex('80afb51771fdcdaee64da7fd6de38d3c234ac1efcd7a3f9c670d703
 SIGN = ['btc', 'sign', '--network', 'signet']
 
 
-def invoke(args, data=b'', phrase=PHRASE, passphrase=''):
+def command(args, data=b'', phrase=PHRASE, passphrase=''):
     env = dict(os.environ, SIGMOID_MNEMONIC=phrase, SIGMOID_PASSPHRASE=passphrase)
     return subprocess.run([BINARY, *args], env=env, input=data,
                           capture_output=True, timeout=15)
+
+
+def invoke(args, data=b'', phrase=PHRASE, passphrase=''):
+    if args[1] == 'sign':
+        review = command([args[0], 'review', *args[2:]], data, phrase, passphrase)
+        if review.returncode:
+            return review
+        args = [*args, '--approve', review.stdout.strip().decode()]
+    return command(args, data, phrase, passphrase)
 
 
 def run(args, psbt=PSBT, phrase=PHRASE):
@@ -35,8 +44,19 @@ class Signer(unittest.TestCase):
         self.assertIn(b'29700 sat', result.stderr)
         self.assertIn(b'300 sat', result.stderr)
 
+    def test_network_binding(self):
+        data = base64.b64encode(PSBT)
+        review = command(['btc', 'review', '--network', 'signet'], data)
+        self.assertRegex(review.stdout, rb'^[0-9a-f]{64}\n$')
+        signed = command([*SIGN[:-1], 'regtest', '--approve', review.stdout.strip().decode()], data)
+        self.assertIn(b'Approval mismatch', signed.stderr)
+        self.assertFalse(signed.stdout)
+
     def test_refusal(self):
         utxo = PSBT.index(b'\x01\x01\x1f')
+        pub = PSBT.index(b'\x22\x06') + 2
+        partial = b'\x22\x02' + PSBT[pub:pub+33] + bytes([len(ECDSA)]) + ECDSA
+        output = PSBT.index(bytes.fromhex('01047400000000000016'))
         for label, psbt in {
             'missing UTXO': PSBT[:utxo] + PSBT[utxo+34:],
             'wrong script': PSBT.replace(b'\x00\x14\xd0', b'\x00\x14\xd1'),
@@ -44,6 +64,10 @@ class Signer(unittest.TestCase):
             'negative fee': PSBT.replace(b'\x04\x74\x00', b'\x04\x76\x00'),
             'unowned': PSBT.replace(bytes.fromhex('73c5da0a'), bytes(4)),
             'weak sighash': PSBT[:utxo] + bytes.fromhex('01030482000000') + PSBT[utxo:],
+            'duplicate outpoint': PSBT.replace(b'\x02' * 32, b'\x01' * 32),
+            'zero outputs': PSBT[:7] + b'\x5c' + PSBT[8:output] + b'\x00' + PSBT[output+32:-1],
+            'existing final witness': PSBT[:utxo] + bytes.fromhex('01080100') + PSBT[utxo:],
+            'existing partial signature': PSBT[:utxo] + partial + PSBT[utxo:],
             'malformed': PSBT[:-1],
         }.items():
             with self.subTest(label):

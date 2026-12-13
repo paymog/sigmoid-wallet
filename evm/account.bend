@@ -1,10 +1,10 @@
 import Base
 import ../input.bend as Input
 import ../keys.bend as Keys
-import bend-kit-bitcoin@0.1.8.0/bip32.bend as Bip
-import bend-kit-bitcoin@0.1.8.0/bitcoin.bend as Btc
-import bend-kit-bitcoin@0.1.8.0/address.bend as Addr
-import bend-kit-bitcoin@0.1.8.0/tx.bend as Tx
+import ../bitcoin/bip32.bend as Bip
+import ../bitcoin/bitcoin.bend as Btc
+import ../bitcoin/address.bend as Addr
+import ../bitcoin/tx.bend as Tx
 
 def valid(path: List<&2, Bip.Step>) -> Bool:
   match path:

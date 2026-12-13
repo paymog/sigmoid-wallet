@@ -1,5 +1,5 @@
 import Base
-import bend-kit-bitcoin@0.1.8.0/bip32.bend as Bip
+import ../bitcoin/bip32.bend as Bip
 
 def suffix(steps: List<&2, Bip.Step>, account: Bool) -> Bool:
   match steps account:

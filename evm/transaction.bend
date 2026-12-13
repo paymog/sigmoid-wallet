@@ -1,6 +1,9 @@
 import Base
+import ../approval.bend as Approval
 import ../input.bend as Input
 import ../keys.bend as Keys
+import ../policy.bend as Policy
+import ./wire.bend as Wire
 
 def Octets() -> Data:
   List<&2, Nat>
@@ -17,7 +20,7 @@ def rest(field: Field) -> Octets:
   xs
 
 type Transfer is Data:
-  Transfer{to: Octets, value: Octets, gas: Octets, tip: Octets, cap: Octets}
+  Transfer{to: Octets, value: Octets, nonce: Octets, gas: Octets, tip: Octets, cap: Octets}
 
 def body(raw: Octets) -> IO(Octets):
   match raw:
@@ -112,7 +115,7 @@ def decode(payload: Octets, chain: Nat) -> IO(Transfer):
     +to_field : Field <- address(rest(gas_field))
     +value_field : Field <- integer(rest(to_field), 32n)
     native_only(rest(value_field))
-    return Transfer{value(to_field), value(value_field), gas, tip, cap}
+    return Transfer{value(to_field), value(value_field), value(nonce_field), gas, tip, cap}
 
 # Convert exact amounts to decimal without storing a 256-bit value in Nat.
 def carry_digits(fuel: Nat, +carry: Nat) -> Octets:
@@ -148,56 +151,23 @@ def decimal(xs: Octets) -> String:
   decimal_string(decimal_digits(xs, [0n]), "")
 
 def review(t: Transfer, symbol: String) -> IO(Unit):
-  Transfer{to, value, gas, tip, cap} = t
+  Transfer{to, value, nonce, gas, tip, cap} = t
   do IO<Unit>:
     IO.print_err("Destination: 0x" ++ Keys.hex(to))
     IO.print_err("Amount (" ++ symbol ++ "): " ++ decimal(value) ++ " wei")
+    IO.print_err("Nonce: " ++ decimal(nonce))
     IO.print_err("Gas limit: " ++ decimal(gas))
     IO.print_err("Max priority fee: " ++ decimal(tip) ++ " wei/gas")
     IO.print_err("Max fee: " ++ decimal(cap) ++ " wei/gas")
 
-def list_packet(short: Bool, size: Nat, payload: Octets) -> Octets:
-  match short:
-    case True{}:
-      2n <> Nat.add(192n, size) <> payload
-    case False{}:
-      2n <> 248n <> size <> payload
-
-# These field limits bound even the signed list payload below 256 bytes.
-def packet(+payload: Octets) -> Octets:
-  +size = List.length(&2, Nat, payload)
-  list_packet(Nat.is_lt(size, 56n), size, payload)
-
-def trim_zero(+xs: Octets) -> Octets:
-  match xs:
-    case Con{0n, tail}:
-      trim_zero(tail)
-    case _:
-      xs
-
-def scalar(+xs: Octets) -> Octets:
-  match xs:
-    case Con{b, Nil{}}:
-      Bool.pick(Octets, Nat.is_lt(b, 128n), xs, 129n <> xs)
-    case _:
-      Nat.add(128n, List.length(&2, Nat, xs)) <> xs
-
-def signature(parity: Octets, r: Octets, s: Octets) -> IO(Octets):
-  match parity:
-    case Con{0n, Nil{}}:
-      IO.pure(Octets, 128n <> List.append(&2, Nat, scalar(trim_zero(r)), scalar(trim_zero(s))))
-    case Con{1n, Nil{}}:
-      IO.pure(Octets, 1n <> List.append(&2, Nat, scalar(trim_zero(r)), scalar(trim_zero(s))))
-    case _:
-      IO.die(Octets, 1, "Invalid recoverable signature")
-
-def signed(payload: Octets, +rs: Octets) -> IO(Unit):
+def sign_approved(key: Octets, raw: Octets, payload: Octets) -> IO(Unit):
   do IO<Unit>:
-    +tail : Octets = List.drop(&2, Nat, rs, 32n)
-    sig : Octets <- signature(List.drop(&2, Nat, tail, 32n), List.take(&2, Nat, rs, 32n), List.take(&2, Nat, tail, 32n))
-    IO.print("0x" ++ Keys.hex(packet(List.append(&2, Nat, payload, sig))))
+    digest : Octets <- Keys.keccak(raw)
+    rs : Octets <- Keys.recoverable(key, digest)
+    sig : Octets <- Input.require(Octets, Wire.signature(rs), "Invalid recoverable signature")
+    IO.print("0x" ++ Keys.hex(Wire.signed_packet(payload, sig)))
 
-def sign(key: List<&2, Nat>, chain: Nat, symbol: String, +text: String) -> IO(Unit):
+def sign(mode: Policy.Mode, signer: String, key: List<&2, Nat>, +chain: Nat, +symbol: String, +text: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(String.eq(String.take(text, 2n), "0x"), "Expected 0x-prefixed transaction hex")
     Input.check(Nat.is_le(String.length(text), 354n), "EIP-1559 transaction exceeds native transfer size limit")
@@ -205,6 +175,4 @@ def sign(key: List<&2, Nat>, chain: Nat, symbol: String, +text: String) -> IO(Un
     +payload : Octets <- body(raw)
     t : Transfer <- decode(payload, chain)
     review(t, symbol)
-    digest : Octets <- Keys.keccak(raw)
-    rs : Octets <- Keys.recoverable(key, digest)
-    signed(payload, rs)
+    Approval.authorize(mode, symbol ++ ":" ++ Nat.show(chain), signer, text, _ => sign_approved(key, raw, payload))

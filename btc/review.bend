@@ -1,9 +1,10 @@
 import Base
 import ../input.bend as Input
-import bend-kit-bitcoin@0.1.8.0/bitcoin.bend as Btc
-import bend-kit-bitcoin@0.1.8.0/address.bend as Addr
-import bend-kit-bitcoin@0.1.8.0/psbt.bend as P
-import bend-kit-bitcoin@0.1.8.0/tx.bend as Tx
+import ../bitcoin/bitcoin.bend as Btc
+import ../bitcoin/address.bend as Addr
+import ../bitcoin/psbt.bend as P
+import ../bitcoin/tx.bend as Tx
+import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 import bend-kit-int@0.2.0.0/int.bend as Int
 
 def amount(s: Tx.Sats) -> Int.U64:
@@ -42,17 +43,33 @@ def prev(full: Maybe<&2, Tx.Tx>, w: Maybe<&2, Tx.TxOut>, point: Tx.OutPoint) -> 
         out : Tx.TxOut <- Input.require(Tx.TxOut, List.get(&2, Tx.TxOut, outs, i), "Missing previous output")
         compare(w, out)
 
-def collect(ins: List<&2, Tx.TxIn>, maps: List<&2, List<&2, P.Entry>>) -> IO(List<&2, Tx.TxOut>):
+def unique(r: Set() & Bool, key: String) -> IO(Set()):
+  (seen, duplicate) = r
+  do IO<Set()>:
+    Input.check(Bool.not(duplicate), "Duplicate input")
+    return Set.add(seen, key)
+
+def collect(ins: List<&2, Tx.TxIn>, maps: List<&2, List<&2, P.Entry>>, seen: Set()) -> IO(List<&2, Tx.TxOut>):
   match ins maps:
     case Nil{} Nil{}:
       IO.pure(List<&2, Tx.TxOut>, [])
-    case Con{Tx.TxIn{point, _, _, _}, rest} Con{+m, tail}:
+    case Con{Tx.TxIn{Tx.OutPoint{+id, +i}, _, _, _}, rest} Con{+m, tail}:
+      +key = Bytes.to_hex(Tx.to_bytes(Tx.cat(id, Tx.le(4n, i))))
       do IO<List<&2, Tx.TxOut>>:
-        o : Tx.TxOut <- prev(P.in.non_witness_utxo(m), P.in.witness_utxo(m), point)
-        os : List<&2, Tx.TxOut> <- collect(rest, tail)
+        checked : Set() <- unique(Set.has(seen, key), key)
+        Input.check(Bool.not(Nat.is_eq(i, 4294967295n) && P.same(id, Addr.zeros(32n))), "Coinbase input is not spendable")
+        o : Tx.TxOut <- prev(P.in.non_witness_utxo(m), P.in.witness_utxo(m), Tx.OutPoint{id, i})
+        os : List<&2, Tx.TxOut> <- collect(rest, tail, checked)
         return o <> os
     case _ _:
       IO.die(List<&2, Tx.TxOut>, 1, "Wrong input count")
+
+def fee.verified(maps: List<&2, List<&2, P.Entry>>) -> Bool:
+  match maps:
+    case Nil{}:
+      True{}
+    case Con{m, rest}:
+      P.has(m, [0n]) && fee.verified(rest)
 
 def display(outputs: List<&2, Tx.TxOut>, +net: Addr.Network) -> IO(Unit):
   match outputs:
@@ -66,13 +83,15 @@ def display(outputs: List<&2, Tx.TxOut>, +net: Addr.Network) -> IO(Unit):
         display(rest, net)
 
 def review(p: P.Psbt, tx: Tx.Tx, net: Addr.Network) -> IO(List<&2, Tx.TxOut>):
-  P.Psbt{_, maps, _} = p
+  P.Psbt{_, +maps, _} = p
   Tx.Tx{_, ins, +outs, _} = tx
   do IO<List<&2, Tx.TxOut>>:
-    +prevs : List<&2, Tx.TxOut> <- collect(ins, maps)
+    Input.check(Nat.is_lt(0n, Tx.count(Tx.TxOut, outs)), "Transaction has no outputs")
+    +prevs : List<&2, Tx.TxOut> <- collect(ins, maps, Set.new())
     +paid : Int.U64 <- total(prevs, Int.U64.from_u32(0))
     +sent : Int.U64 <- total(outs, Int.U64.from_u32(0))
     Input.check(Int.U64.is_le(sent, paid), "Outputs exceed inputs")
     display(outs, net)
-    IO.print_err("Fee (from PSBT): " ++ Int.U64.show(Int.U64.sub(paid, sent)) ++ " sat")
+    label : String = Bool.pick(String, fee.verified(maps), "Fee (from PSBT): ", "Fee estimate (unverified witness-only UTXO data): ")
+    IO.print_err(label ++ Int.U64.show(Int.U64.sub(paid, sent)) ++ " sat")
     return prevs

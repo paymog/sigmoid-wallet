@@ -1,6 +1,8 @@
 import Base
 import ../input.bend as Input
 import ../keys.bend as Keys
+import ../policy.bend as Policy
+import ../approval.bend as Approval
 import bend-kit-json@0.7.3.2/json.bend as Json
 import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
 import bend-kit-int@0.2.0.0/int.bend as Int
@@ -143,17 +145,17 @@ def encode_request(dest: String, amount: String, +time: String, +sig: List<&2, N
     s : String = trim_hex(Keys.hex(List.take(&2, Nat, List.drop(&2, Nat, sig, 32n), 32n)))
     return "{\"action\":{\"type\":\"spotSend\",\"hyperliquidChain\":\"Testnet\",\"signatureChainId\":\"0x66eee\",\"token\":" ++ String.quote(token()) ++ ",\"destination\":" ++ String.quote(dest) ++ ",\"amount\":" ++ String.quote(amount) ++ ",\"time\":" ++ time ++ "},\"nonce\":" ++ time ++ ",\"signature\":{\"r\":\"0x" ++ r ++ "\",\"s\":\"0x" ++ s ++ "\",\"v\":" ++ Nat.show(Nat.add(j, 27n)) ++ "}}"
 
-def is_ascii(s: String) -> Bool:
-  match s:
-    case SNil{}:
-      True{}
-    case SCon{Chr{c}, t}:
-      Bool.and(U32.is_lt(c, 128), is_ascii(t))
+def submit(key: List<&2, Nat>, +dest: String, +amount: String, time: String, nonce: Int.U64) -> IO(Unit):
+  do IO<Unit>:
+    h : List<&2, Nat> <- digest(dest, amount, nonce)
+    sig : List<&2, Nat> <- Keys.recoverable(key, h)
+    output : String <- encode_request(dest, amount, time, sig)
+    IO.print(output)
 
-def sign(key: List<&2, Nat>, +text: String) -> IO(Unit):
+def sign(mode: Policy.Mode, signer: String, key: List<&2, Nat>, +text: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(Nat.is_le(String.length(text), 4096n), "spotSend JSON exceeds 4096 characters")
-    Input.check(is_ascii(text), "Expected ASCII spotSend JSON")
+    Input.check(Approval.ascii(text), "Expected ASCII spotSend JSON")
     +xs : List<&2, Field> <- action(Json.parse.strict.bytes(Bytes.from_string(text), 1))
     kind : String <- field(xs, "type")
     Input.check(String.eq(kind, "spotSend"), "Expected spotSend action")
@@ -173,8 +175,5 @@ def sign(key: List<&2, Nat>, +text: String) -> IO(Unit):
     Input.check(digits(time), "Expected a positive integer timestamp in milliseconds")
     +nonce : Int.U64 <- Input.require(Int.U64, Int.U64.read(time), "spotSend time out of range")
     Input.check(Bool.not(Int.U64.is_zero(nonce)), "spotSend time must be positive")
-    h : List<&2, Nat> <- digest(dest, amount, nonce)
-    IO.print_err("HyperCore Testnet: send " ++ amount ++ " HYPE to " ++ dest)
-    sig : List<&2, Nat> <- Keys.recoverable(key, h)
-    output : String <- encode_request(dest, amount, time, sig)
-    IO.print(output)
+    IO.print_err("HyperCore Testnet: send " ++ amount ++ " HYPE to " ++ dest ++ "  nonce: " ++ time)
+    Approval.authorize(mode, "hypercore:testnet:spotSend", signer, text, u => submit(key, dest, amount, time, nonce))

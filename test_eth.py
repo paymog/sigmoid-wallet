@@ -1,6 +1,7 @@
+import hashlib
 import unittest
 
-from check import invoke
+from check import command, invoke
 
 SEPOLIA = ['eth', 'sign', '--network', 'sepolia']
 HYPEREVM = ['hype', 'sign', '--network', 'testnet']
@@ -40,6 +41,27 @@ def text(raw):
 
 
 class EvmSigner(unittest.TestCase):
+    def test_approval_binds_key_and_request(self):
+        unsigned = text(envelope(FIELDS))
+        reviewed = command(['eth', 'review', *SEPOLIA[2:]], unsigned)
+        self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
+        frame = b'sigmoid-review-v1\nETH:11155111\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n'
+        code = hashlib.sha256(frame + unsigned.strip()).hexdigest()
+        self.assertEqual(reviewed.stdout.strip(), code.encode())
+        self.assertIn(b'1000000000000000000 wei', reviewed.stderr)
+        self.assertIn(b'Nonce', reviewed.stderr)
+        changed = text(envelope((FIELDS[0], b'\x01', *FIELDS[2:])))
+        for args, data in [
+            (SEPOLIA, unsigned),
+            ([*SEPOLIA, '--approve', code[:-1]], unsigned),
+            ([*SEPOLIA, '--approve', code], changed),
+            ([*SEPOLIA, '--path', "m/44'/60'/0'/0/1", '--approve', code], unsigned),
+        ]:
+            with self.subTest(args=args):
+                result = command(args, data)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+
     def test_sign(self):
         for args, unsigned, signed, amount, gas, tip, cap in (
             (SEPOLIA, envelope(FIELDS), SEPOLIA_SIGNED, 10**18, 21000, 2*10**9, 30*10**9),

@@ -1,0 +1,15 @@
+[package]
+name = "bitcoin-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "bench"
+path = "../bench.rs"
+
+[dependencies]
+bitcoin = "0.32"
+
+[profile.release]
+opt-level = 3

@@ -1,14 +1,16 @@
 import Base
+import ../approval.bend as Approval
+import ../policy.bend as Policy
 import ../input.bend as Input
 import ../keys.bend as Keys
 import ./path.bend as Path
 import ./review.bend as Review
 import ./sign.bend as Sign
-import bend-kit-bitcoin@0.1.8.0/bitcoin.bend as Btc
-import bend-kit-bitcoin@0.1.8.0/address.bend as Addr
-import bend-kit-bitcoin@0.1.8.0/bip32.bend as Bip
-import bend-kit-bitcoin@0.1.8.0/psbt.bend as P
-import bend-kit-bitcoin@0.1.8.0/tx.bend as Tx
+import ../bitcoin/bitcoin.bend as Btc
+import ../bitcoin/address.bend as Addr
+import ../bitcoin/bip32.bend as Bip
+import ../bitcoin/psbt.bend as P
+import ../bitcoin/tx.bend as Tx
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 
 def pubkey(key: Bip.Ext) -> IO(List<&2, Nat>):
@@ -18,10 +20,8 @@ def pubkey(key: Bip.Ext) -> IO(List<&2, Nat>):
     case _:
       IO.die(List<&2, Nat>, 1, "Expected a public key")
 
-def fingerprint(root: Bip.Ext) -> IO(List<&2, Nat>):
+def fingerprint(pub: List<&2, Nat>) -> IO(List<&2, Nat>):
   do IO<List<&2, Nat>>:
-    e : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(root))
-    pub : List<&2, Nat> <- pubkey(e)
     hash : List<&2, Nat> <- IO.try(List<&2, Nat>, Btc.hash160.b(Tx.to_bytes(pub)))
     return List.take(&2, Nat, hash, 4n)
 
@@ -36,7 +36,9 @@ def show(account: Bool, tap: Bool, net: Addr.Network, path: String, root: Bip.Ex
   match account:
     case True{}:
       do IO<Unit>:
-        fp : List<&2, Nat> <- fingerprint(root)
+        master : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(root))
+        pub : List<&2, Nat> <- pubkey(master)
+        fp : List<&2, Nat> <- fingerprint(pub)
         +xpub : String <- IO.try(String, Btc.ext.encode(key))
         prefix : String = Bool.pick(String, tap, "tr(", "wpkh(")
         IO.print(xpub)
@@ -62,18 +64,19 @@ def derive(+cmd: String, +net: Addr.Network, +path: String) -> IO(Unit):
     key : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(child))
     show(account, tap, net, path, root, key)
 
-def sign(+net: Addr.Network) -> IO(Unit):
+def request(mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
   do IO<Unit>:
-    text : String <- Input.stdin()
+    +text : String <- Input.stdin()
     +p : P.Psbt <- Input.require(P.Psbt, P.parse.base64(text), "Invalid base64 PSBT v0")
     +tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(p), "Missing unsigned transaction")
     prevs : List<&2, Tx.TxOut> <- Review.review(p, tx, net)
     seed : List<&2, Nat> <- Keys.seed()
     +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
-    fp : List<&2, Nat> <- fingerprint(root)
-    result : Maybe<&2, P.Psbt> <- Sign.sign(root, fp, p, tx, prevs)
-    signed : P.Psbt <- Input.require(P.Psbt, result, "No matching input or unsafe signing request")
-    IO.print(P.serialize.base64(signed))
+    master : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(root))
+    +pub : List<&2, Nat> <- pubkey(master)
+    fp : List<&2, Nat> <- fingerprint(pub)
+    jobs : List<Sign.Job> <- Sign.prepare(root, fp, p, tx, prevs)
+    Approval.authorize(mode, scope, Bytes.to_hex(Tx.to_bytes(pub)), text, u => Sign.send(p, jobs))
 
 def network(flag: String, +name: String) -> IO(Addr.Network):
   do IO<Addr.Network>:
@@ -86,12 +89,17 @@ def run(args: List<String>) -> IO(Unit):
     case Con{cmd, Nil{}}:
       do IO<Unit>:
         Input.check(String.eq(cmd, "--help"), "Run sigmoid btc --help for usage")
-        IO.print("Usage: sigmoid btc <xpub|address> --network <signet|regtest> --path PATH\n       sigmoid btc sign --network <signet|regtest> < request.psbt\nSet SIGMOID_MNEMONIC and optionally SIGMOID_PASSPHRASE. Test keys only.")
-    case Con{cmd, Con{flag, Con{name, Nil{}}}}:
+        IO.print("Usage: sigmoid btc <xpub|address> --network <signet|regtest> --path PATH\n       sigmoid btc review --network <signet|regtest> < request.psbt\n       sigmoid btc sign --network <signet|regtest> --approve CODE < request.psbt\nSet SIGMOID_MNEMONIC and optionally SIGMOID_PASSPHRASE. Test keys only.")
+    case Con{cmd, Con{flag, Con{+name, Nil{}}}}:
       do IO<Unit>:
-        Input.check(String.eq(cmd, "sign"), "Expected sign or a --path argument")
+        Input.check(String.eq(cmd, "review"), "Expected review, sign with --approve CODE, or a --path argument")
         net : Addr.Network <- network(flag, name)
-        sign(net)
+        request(Policy.Review{}, "btc:" ++ name, net)
+    case Con{"sign", Con{flag, Con{+name, Con{opt, Con{code, Nil{}}}}}}:
+      do IO<Unit>:
+        Input.check(String.eq(opt, "--approve"), "Expected --approve CODE")
+        net : Addr.Network <- network(flag, name)
+        request(Policy.Sign{code}, "btc:" ++ name, net)
     case Con{cmd, Con{flag, Con{name, Con{opt, Con{path, Nil{}}}}}}:
       do IO<Unit>:
         Input.check(String.eq(opt, "--path"), "Expected --path")
