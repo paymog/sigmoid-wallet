@@ -5,62 +5,10 @@ import ../input.bend as Input
 import ../keys.bend as Keys
 import ../policy.bend as Policy
 import ../approval.bend as Approval
-import bend-kit-json@0.7.3.2/json.bend as Json
-import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
 import bend-kit-int@0.2.0.0/int.bend as Int
 
-type Field is Data:
-  Field{name: String, value: String}
-
-def string_field(v: Json.Val) -> Maybe<&2, String>:
-  match v:
-    case Json.Str{s}:
-      Some{Bytes.to_string(s)}
-    case _:
-      None{}
-
-def number_field(v: Json.Val) -> Maybe<&2, String>:
-  match v:
-    case Json.Num{s}:
-      Some{Bytes.to_string(s)}
-    case _:
-      None{}
-
-def scalar(is_time: Bool, v: Json.Val) -> Maybe<&2, String>:
-  match is_time:
-    case True{}:
-      number_field(v)
-    case False{}:
-      string_field(v)
-
-def fields(xs: List<&1, Bytes.Bytes & Json.Val>) -> Maybe<&2, List<&2, Field>>:
-  match xs:
-    case Nil{}:
-      Some{[]}
-    case (k, v) <> tail:
-      do Maybe<&2, List<&2, Field>>:
-        +name : String = Bytes.to_string(k)
-        value : String <- scalar(String.eq(name, "time"), v)
-        rest : List<&2, Field> <- fields(tail)
-        return Field{name, value} <> rest
-
-def lookup(xs: List<&2, Field>, +name: String) -> Maybe<&2, String>:
-  match xs:
-    case Nil{}:
-      None{}
-    case Field{k, v} <> tail:
-      Bool.pick(Maybe<&2, String>, String.eq(k, name), Some{v}, lookup(tail, name))
-
-def field(xs: List<&2, Field>, +name: String) -> IO(String):
-  Input.require(String, lookup(xs, name), "Missing spotSend field: " ++ name)
-
-# Requiring all seven fields rejects duplicates and unknown keys in a seven-entry object.
-def action(root: Maybe<&1, Json.Val>) -> IO(List<&2, Field>):
-  match root:
-    case Some{Json.Obj{a <> b <> c <> d <> e <> f <> g <> Nil{}}}:
-      Input.require(List<&2, Field>, fields([a, b, c, d, e, f, g]), "Invalid spotSend field type")
-    case _:
-      IO.die(List<&2, Field>, 1, "Expected a seven-field spotSend JSON object")
+def field(xs: List<&2, Input.SpotField>, +name: String) -> IO(String):
+  Input.require(String, Input.spot_field(xs, name), "Missing spotSend field: " ++ name)
 
 def digits(s: String) -> Bool:
   match s:
@@ -131,9 +79,7 @@ def submit(key: List<&2, Nat>, +a: Intent.Action) -> IO(Unit):
 
 def sign(mode: Policy.Mode, signer: String, key: List<&2, Nat>, +text: String) -> IO(Unit):
   do IO<Unit>:
-    Input.check(Nat.is_le(String.length(text), 4096n), "spotSend JSON exceeds 4096 characters")
-    Input.check(Policy.ascii(text), "Expected ASCII spotSend JSON")
-    +xs : List<&2, Field> <- action(Json.parse.strict.bytes(Bytes.from_string(text), 1))
+    +xs : List<&2, Input.SpotField> <- Input.require(List<&2, Input.SpotField>, Input.spot_json(text), "Invalid spotSend JSON object")
     kind : String <- field(xs, "type")
     Input.check(String.eq(kind, Intent.action_kind()), "Expected spotSend action")
     chain : String <- field(xs, "hyperliquidChain")

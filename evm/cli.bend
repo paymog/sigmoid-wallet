@@ -3,7 +3,7 @@ import ./account.bend as Account
 import ./intent.bend as Intent
 import ./transaction.bend as Transaction
 import ../hype/spot.bend as Spot
-import ../input.bend as Input
+import ../source.bend as Source
 import ../policy.bend as Policy
 
 def transfer(hype: Bool, json: Bool, mode: Policy.Mode, signer: String, key: List<&2, Nat>, text: String) -> IO(Unit):
@@ -23,7 +23,7 @@ def execute(action: Maybe<&2, Policy.Mode>, hype: Bool, +key: List<&2, Nat>) -> 
         IO.print(address)
     case Some{mode}:
       do IO<Unit>:
-        +text : String <- Input.stdin()
+        +text : String <- Source.stdin()
         address : String <- Account.address(key)
         transfer(hype, String.starts_with(text, "{"), mode, address, key, text)
 

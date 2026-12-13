@@ -4,6 +4,7 @@ import ./message.bend as Message
 import ../approval.bend as Approval
 import ../policy.bend as Policy
 import ../input.bend as Input
+import ../source.bend as Source
 import ../keys.bend as Keys
 import ../bitcoin/tx.bend as Tx
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
@@ -109,9 +110,9 @@ def run(mode: Maybe<&2, Policy.Mode>, path: String) -> IO(Unit):
         IO.print(Message.address(pub))
     case Some{review}:
       do IO<Unit>:
-        +text : String <- Input.stdin()
+        +text : String <- Source.stdin()
         Input.check(Nat.is_le(String.length(text), 1644n), "Solana transaction exceeds 1232 bytes")
-        +raw : List<&2, Nat> <- decode(Bytes.from_base64(text))
+        +raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(text), "Invalid base64 Solana transaction")
         Input.check(Nat.is_le(List.length(&2, Nat, raw), 1232n), "Solana transaction exceeds 1232 bytes")
         Input.check(String.eq(text, Bytes.to_base64(Tx.to_bytes(raw))), "Noncanonical base64 Solana transaction")
         message : List<&2, Nat> <- unsigned(Wire.unsigned(raw))

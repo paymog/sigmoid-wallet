@@ -1,5 +1,7 @@
 import Base
+import ./decoding.bend as Decoding
 import ./input.bend as Input
+import ./source.bend as Source
 import ./bitcoin/bitcoin.bend as Btc
 import ./bitcoin/tx.bend as Tx
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
@@ -15,21 +17,14 @@ def derive(pair: String & String) -> IO(List<&2, Nat>):
 
 def seed() -> IO(List<&2, Nat>):
   do IO<List<&2, Nat>>:
-    pair : String & String <- Input.secrets()
+    pair : String & String <- Source.secrets()
     derive(pair)
 
 def hex(xs: List<&2, Nat>) -> String:
-  Bytes.to_hex(Tx.to_bytes(xs))
-
-def decoded(m: Maybe<&1, Bytes.Bytes>) -> IO(List<&2, Nat>):
-  match m:
-    case Some{b}:
-      IO.pure(List<&2, Nat>, Tx.of_bytes(b))
-    case None{}:
-      IO.die(List<&2, Nat>, 1, "Invalid hexadecimal input")
+  Decoding.hex_encode(xs)
 
 def unhex(s: String) -> IO(List<&2, Nat>):
-  decoded(Bytes.from_hex(s))
+  Input.require(List<&2, Nat>, Decoding.hex(s), "Invalid hexadecimal input")
 
 def hash(b: Bytes.Bytes) -> IO(List<&2, Nat>):
   Bytes.Bytes{n, a} = b

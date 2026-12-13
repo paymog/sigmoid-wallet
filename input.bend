@@ -1,4 +1,18 @@
 import Base
+import ./decoding.bend as Decoding
+import ./decoding-json.bend as Json
+
+def base64(s: String) -> Maybe<&2, List<&2, Nat>>:
+  Decoding.base64(s)
+
+def SpotField() -> Data:
+  Json.SpotField
+
+def spot_json(s: String) -> Maybe<&2, List<&2, SpotField>>:
+  Json.parse(s)
+
+def spot_field(xs: List<&2, SpotField>, name: String) -> Maybe<&2, String>:
+  Json.lookup(xs, name)
 
 def require(-A: Data, m: Maybe<&2, A>, error: String) -> IO(A):
   match m:
@@ -14,35 +28,12 @@ def check(ok: Bool, error: String) -> IO(Unit):
     case False{}:
       IO.die(Unit, 1, error)
 
-def passphrase(r: Result<&1, &1, U32 & String, String>) -> IO(String):
-  match r:
-    case Done{s}:
-      IO.pure(String, s)
-    case Fail{(code, msg)}:
-      do IO<String>:
-        check(U32.is_eq(code, 2), "Cannot read SIGMOID_PASSPHRASE")
-        return ""
-
-def secrets() -> IO(String & String):
-  do IO<String & String>:
-    phrase : String <- IO.try(String, IO.get_env("SIGMOID_MNEMONIC"))
-    r : Result<&1, &1, U32 & String, String> <- IO.get_env("SIGMOID_PASSPHRASE")
-    pass : String <- passphrase(r)
-    return (phrase, pass)
-
-def finish(r: File & Result<&1, &1, U32 & String, String>) -> IO(String):
-  (f, result) = r
-  do IO<String>:
-    File.close(f)
-    +s : String <- IO.pass(String, result)
-    check(Nat.is_le(String.length(s), 1048576n), "Input exceeds 1 MiB")
-    return String.trim(s)
-
-def stdin() -> IO(String):
-  do IO<String>:
-    f : File <- IO.try(File, File.open("/dev/stdin", "r"))
-    r : File & Result<&1, &1, U32 & String, String> <- File.read(f, 1048577)
-    finish(r)
+def accepted(-A: Data, result: Result<&2, &2, String, A>) -> IO(A):
+  match result:
+    case Done{value}:
+      IO.pure(A, value)
+    case Fail{error}:
+      IO.die(A, 1, error)
 
 def bounded(parts: List<&2, String>) -> Bool:
   match parts:
