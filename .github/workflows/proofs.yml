@@ -1,0 +1,44 @@
+name: Signing proofs
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Bend 2.0.40
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/bendlang/bend/releases/download/v2.0.40/bend-2.0.40-linux-x64.tar.gz -o bend.tar.gz
+          echo 'c9ff8d67bd903fb6ad9a26b43d8a62c01021de82a44d55ce4a3dcd4732113d6b  bend.tar.gz' | sha256sum -c -
+          mkdir -p "$HOME/.bend"
+          tar -xzf bend.tar.gz --strip-components=1 -C "$HOME/.bend"
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      - name: Install Lean for the independent proof checker
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.34.0/lean-4.34.0-linux.tar.zst -o lean.tar.zst
+          echo 'caaa98356098c85dc0fcbbd28e1ec66f39eb6551829972b752ff20e1286b646b  lean.tar.zst' | sha256sum -c -
+          mkdir lean
+          tar --zstd -xf lean.tar.zst --strip-components=1 -C lean
+          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+      - name: Verify signing laws and compile the CLI
+        shell: bash
+        run: |
+          ulimit -s 6144
+          for proof in PROOF.bend bitcoin/PROOF.bend btc/PROOF.bend evm/PROOF.bend hype/PROOF.bend sol/PROOF.bend; do
+            echo "::group::$proof"
+            timeout 300 bend "$proof" --verdict | tee "$RUNNER_TEMP/verdict"
+            grep -Fx 'ALL PROOFS CHECK' "$RUNNER_TEMP/verdict"
+            echo '::endgroup::'
+          done
+          timeout 300 bend sigmoid.bend -o sigmoid
