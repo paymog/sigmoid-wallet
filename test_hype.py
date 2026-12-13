@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from check import invoke
+from check import check_substitution, invoke
 
 
 SIGN = ['hype', 'sign', '--network', 'testnet']
@@ -41,6 +41,14 @@ class HyperCore(unittest.TestCase):
                 self.assertEqual(request, dict(action=action, nonce=time, signature=signature))
                 self.assertIn(b'1.23456789 HYPE', result.stderr)
                 self.assertIn(action['destination'].encode(), result.stderr)
+
+    def test_action_substitution(self):
+        original = json.dumps(ACTION, indent=2).encode()
+        for change in (dict(time=ACTION['time'] + 1), dict(amount='1.23456788'),
+                       dict(destination='0x' + 'ab' * 20)):
+            with self.subTest(change=change):
+                replacement = json.dumps(dict(ACTION, **change), indent=2).encode()
+                check_substitution(self, SIGN, original, replacement)
 
     def test_rejects_unsafe_actions(self):
         valid = json.dumps(ACTION).encode()

@@ -20,12 +20,29 @@ def command(args, data=b'', phrase=PHRASE, passphrase=''):
 
 
 def invoke(args, data=b'', phrase=PHRASE, passphrase=''):
-    if args[1] == 'sign':
-        review = command([args[0], 'review', *args[2:]], data, phrase, passphrase)
-        if review.returncode:
-            return review
-        args = [*args, '--approve', review.stdout.strip().decode()]
-    return command(args, data, phrase, passphrase)
+    if args[1] != 'sign':
+        return command(args, data, phrase, passphrase)
+    review = command([args[0], 'review', *args[2:]], data, phrase, passphrase)
+    if review.returncode:
+        return review
+    signed = command([*args, '--approve', review.stdout.strip().decode()], data, phrase, passphrase)
+    if not signed.returncode and signed.stderr != review.stderr:
+        raise AssertionError('Signing displayed different details than review')
+    return signed
+
+
+def check_substitution(test, args, original, replacement):
+    review_args = [args[0], 'review', *args[2:]]
+    before = command(review_args, original)
+    after = command(review_args, replacement)
+    for result in (before, after):
+        test.assertEqual(result.returncode, 0, result.stderr)
+        test.assertRegex(result.stdout, rb'^[0-9a-f]{64}\n$')
+    test.assertNotEqual(before.stderr, after.stderr)
+    rejected = command([*args, '--approve', before.stdout.strip().decode()], replacement)
+    test.assertNotEqual(rejected.returncode, 0)
+    test.assertIn(b'Approval mismatch', rejected.stderr)
+    test.assertFalse(rejected.stdout)
 
 
 def run(args, psbt=PSBT, phrase=PHRASE):
@@ -43,6 +60,10 @@ class Signer(unittest.TestCase):
         self.assertEqual(result.stdout.strip(), base64.b64encode(expected))
         self.assertIn(b'29700 sat', result.stderr)
         self.assertIn(b'300 sat', result.stderr)
+
+    def test_amount_substitution(self):
+        cheaper = PSBT.replace(bytes.fromhex('0474000000000000'), bytes.fromhex('0374000000000000'), 1)
+        check_substitution(self, SIGN, base64.b64encode(PSBT), base64.b64encode(cheaper))
 
     def test_network_binding(self):
         data = base64.b64encode(PSBT)
