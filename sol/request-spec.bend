@@ -3,7 +3,7 @@ import ./message.bend as M
 import ./intent.bend as I
 import ./account-proof.bend as A
 import ./address.bend as Address
-import bend-kit-int@0.2.0.0/int.bend as Int
+import ../amount-word.bend as Amount
 
 def holds(P: List<&2, M.Transfer> -> Type, result: Result<&2, &2, String, List<&2, M.Transfer>>) -> Type:
   match result:
@@ -53,7 +53,7 @@ def rendered(rows: List<&2, M.Transfer>, -lines: List<&2, String>) -> Type:
       {lines == [] : List<&2, String>}
     case Con{M.Transfer{key, amount}, rest}:
       &text: String -> &tail: List<&2, String> ->
-        {lines == (text ++ "  " ++ Int.U64.show(M.amount.word(amount)) ++ " lamports") <> tail : List<&2, String>} &
+        {lines == (text ++ "  " ++ Amount.show(Amount.le64(amount)) ++ " lamports") <> tail : List<&2, String>} &
         {text == M.address(key) : String} &
         {Address.decode(text) == Some{key} : Maybe<&2, List<&2, Nat>>} &
         rendered(rest, tail)

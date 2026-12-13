@@ -1,5 +1,6 @@
 import Base
 import ./address.bend as Address
+import ../amount-word.bend as Amount
 import bend-kit-int@0.2.0.0/int.bend as Int
 
 type Transfer is Data:
@@ -17,16 +18,11 @@ type Request is Data:
 def address(key: List<&2, Nat>) -> String:
   Address.encode(key)
 
-# Each next wire octet represents the next higher base-256 digit.
 def amount.word(xs: List<&2, Nat>) -> Int.U64:
-  match xs:
-    case Nil{}:
-      Int.U64.MIN()
-    case Con{n, rest}:
-      Int.U64.or(Int.U64.from_u32(U32.from_nat(n)), Int.U64.shl(amount.word(rest), 8n))
+  Amount.le64(xs)
 
 def line(text: String, le: List<&2, Nat>) -> String:
-  text ++ "  " ++ Int.U64.show(amount.word(le)) ++ " lamports"
+  text ++ "  " ++ Amount.show(amount.word(le)) ++ " lamports"
 
 def lines.cons(head: String, tail: Maybe<&2, List<&2, String>>) -> Maybe<&2, List<&2, String>>:
   match tail:

@@ -1,4 +1,5 @@
 import Base
+import ../amount-word.bend as Amount
 import ../bitcoin/address.bend as Addr
 import ../bitcoin/bip32.bend as Bip
 import ../bitcoin/sighash.bend as Sig
@@ -34,7 +35,7 @@ def safe(c: Coverage) -> Bool:
 
 def amount(s: Tx.Sats) -> Int.U64:
   Tx.Sats{+hi, +lo} = s
-  Int.U64.or(Int.U64.shl(Int.U64.from_nat(hi), 32n), Int.U64.from_nat(lo))
+  Amount.halves(hi, lo)
 
 def max.money() -> Int.U64:
   Int.U64.mul(Int.U64.from_u32(21000000), Int.U64.from_u32(100000000))
@@ -85,7 +86,7 @@ def row(out: Tx.TxOut) -> Maybe<&2, Row>:
   row.from(Addr.script.of(raw), a, raw)
 
 def output.line(a: String, value: Tx.Sats) -> String:
-  a ++ "  " ++ Int.U64.show(amount(value)) ++ " sat"
+  a ++ "  " ++ Amount.show(amount(value)) ++ " sat"
 
 def outputs(p: Plan) -> List<&2, Tx.TxOut>:
   Plan{Tx.Tx{_, _, outs, _}, _} = p

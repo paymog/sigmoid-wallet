@@ -80,9 +80,11 @@ BIP143 does not commit to the amounts of other inputs. When Sigmoid signs a P2WP
 
 ## Test
 
-Run `bend PROOF.bend --verdict` at the root for the approval decision, then in `bitcoin/`, `btc/`, `evm/`, `hype/` and `sol/` for protocol laws. CI checks each file with a 6144 KiB stack.
+Run `bend PROOF.bend --verdict` for the approval laws. CI checks each `PROOF.bend` and `*-proof.bend` at the root and in the chain directories with a 6144 KiB stack.
 
-The approval proof treats the digest as an arbitrary function. If a code from one valid request authorizes a different one, two distinct frames must have the same digest. This does not prove collision resistance. The proofs do not verify the terminal, human consent, key derivation or native cryptography.
+The proofs cover decimal amounts, recipient recovery, normalized hex, canonical Base64 and unique decoded spotSend fields. They check BIP32 and SLIP10 requests from a seed and parsed path, and how the wallet uses the replies. The wallet still trusts the native cryptography, mnemonic-to-seed conversion, JSON syntax and escape decoding, and terminal IO.
+
+Failed validation stops the next IO operation. The approval gate selects the signing callback only for a valid frame and a matching code. Using a code for a different accepted request requires equal digests for distinct byte sequences. This does not prove collision resistance or human consent.
 
 `python3 -m unittest check test_eth test_sol test_hype` tests the native binary against fixtures from embit, eth-account, solders and the Hyperliquid Python SDK. For an end-to-end Bitcoin test, put Bitcoin Core 30.2 binaries and `jq` on PATH:
 
