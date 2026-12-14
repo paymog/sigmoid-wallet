@@ -28,33 +28,58 @@ law adds_signature:
 
 def expected_chain(network: Intent.Network) -> Wire.Octets:
   match network:
+    case Intent.Ethereum{}:
+      [1n]
     case Intent.Sepolia{}:
       [170n, 54n, 167n]
     case Intent.HyperEVM{}:
       [3n, 230n]
+    case Intent.HyperEVMMainnet{}:
+      [3n, 231n]
 
 def expected_scope(network: Intent.Network) -> String:
   match network:
+    case Intent.Ethereum{}:
+      "ETH:1"
     case Intent.Sepolia{}:
       "ETH:11155111"
     case Intent.HyperEVM{}:
       "HYPE:998"
+    case Intent.HyperEVMMainnet{}:
+      "HYPE:999"
 
 def expected_symbol(network: Intent.Network) -> String:
   match network:
+    case Intent.Ethereum{}:
+      "ETH"
     case Intent.Sepolia{}:
       "ETH"
     case Intent.HyperEVM{}:
       "HYPE"
+    case Intent.HyperEVMMainnet{}:
+      "HYPE"
 
-def expected_lines(hex: Wire.Octets -> String, network: Intent.Network, t: Intent.Transfer) -> List<&2, String>:
+def expected_name(network: Intent.Network) -> String:
+  match network:
+    case Intent.Ethereum{}:
+      "Ethereum Mainnet"
+    case Intent.Sepolia{}:
+      "Ethereum Sepolia"
+    case Intent.HyperEVM{}:
+      "HyperEVM Testnet"
+    case Intent.HyperEVMMainnet{}:
+      "HyperEVM Mainnet"
+
+def expected_lines(hex: Wire.Octets -> String, +network: Intent.Network, t: Intent.Transfer) -> List<&2, String>:
   Intent.Transfer{_, nonce, priority, maximum, gas, to, amount} = t
   ["Destination: 0x" ++ hex(to),
+   "Network: " ++ expected_name(network),
    "Amount (" ++ expected_symbol(network) ++ "): " ++ Review.decimal(amount) ++ " wei",
    "Nonce: " ++ Review.decimal(nonce),
    "Gas limit: " ++ Review.decimal(gas),
    "Max priority fee: " ++ Review.decimal(priority) ++ " wei/gas",
-   "Max fee: " ++ Review.decimal(maximum) ++ " wei/gas"]
+   "Max fee: " ++ Review.decimal(maximum) ++ " wei/gas",
+   "Empty calldata can still execute code at the destination."]
 
 def agreement(+raw: Wire.Octets, +network: Intent.Network, +signature: Wire.Octets, hex: Wire.Octets -> String, +plan: Intent.Plan) -> Type:
   Intent.Plan{_, _, _, +t} = plan

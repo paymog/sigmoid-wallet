@@ -306,6 +306,27 @@ def keep(m: Maybe<&2, Psbt>) -> Maybe<&2, Psbt>:
 def parse(+bs: List<&2, Nat>) -> Maybe<&2, Psbt>:
   keep(rawparse(bs))
 
+def newer.field(m: List<&2, Entry>, +lo: Nat, +hi: Nat) -> Bool:
+  match m:
+    case Nil{}:
+      False{}
+    case Con{Entry{Con{+ty, _}, _}, rest}:
+      (Nat.is_le(lo, ty) && Nat.is_le(ty, hi)) || newer.field(rest, lo, hi)
+    case Con{_, rest}:
+      newer.field(rest, lo, hi)
+
+def newer.maps(ms: List<&2, List<&2, Entry>>, +lo: Nat, +hi: Nat) -> Bool:
+  match ms:
+    case Nil{}:
+      False{}
+    case Con{m, rest}:
+      newer.field(m, lo, hi) || newer.maps(rest, lo, hi)
+
+# BIP370 excludes the transaction-construction fields from PSBT v0.
+def v0.only(p: Psbt) -> Bool:
+  Psbt{g, ins, outs} = p
+  Bool.not(newer.field(g, 2n, 6n) || newer.maps(ins, 14n, 18n) || newer.maps(outs, 3n, 4n))
+
 # Typed fields for signing. Each getter reads one key type from a map; every other entry stays raw.
 type PartialSig is Data:
   PartialSig{pubkey: List<&2, Nat>, sig: List<&2, Nat>}

@@ -20,13 +20,15 @@ def compare(w: Maybe<&2, Tx.TxOut>, +out: Tx.TxOut) -> IO(Tx.TxOut):
         Input.check(P.same(Tx.txout(o), Tx.txout(out)), "Conflicting UTXO data")
         return out
 
-def prev(full: Maybe<&2, Tx.Tx>, w: Maybe<&2, Tx.TxOut>, point: Tx.OutPoint) -> IO(Tx.TxOut & Bool):
-  match full point:
-    case None{} Tx.OutPoint{_, _}:
+def prev(full: Maybe<&2, Tx.Tx>, w: Maybe<&2, Tx.TxOut>, point: Tx.OutPoint, mainnet: Bool) -> IO(Tx.TxOut & Bool):
+  match full point mainnet:
+    case None{} Tx.OutPoint{_, _} True{}:
+      IO.die(Tx.TxOut & Bool, 1, "Mainnet requires full previous transactions for every input")
+    case None{} Tx.OutPoint{_, _} False{}:
       do IO<Tx.TxOut & Bool>:
         o : Tx.TxOut <- Input.require(Tx.TxOut, w, "Missing UTXO")
         return (o, False{})
-    case Some{Tx.Tx{+v, +ins, +outs, +lock}} Tx.OutPoint{id, i}:
+    case Some{Tx.Tx{+v, +ins, +outs, +lock}} Tx.OutPoint{id, i} _:
       do IO<Tx.TxOut & Bool>:
         r : Result<&1, &1, U32 & String, U32 & Array<U32>> <- Btc.txid(Tx.Tx{v, ins, outs, lock})
         hash : List<&2, Nat> <- IO.pass(List<&2, Nat>, Btc.digest.octets(r))
@@ -46,7 +48,7 @@ def collect.cons(head: Tx.TxOut & Bool, rest: List<&2, Tx.TxOut> & List<&2, Bool
   (os, flags) = rest
   (o <> os, full <> flags)
 
-def collect(ins: List<&2, Tx.TxIn>, maps: List<&2, List<&2, P.Entry>>, seen: Set()) -> IO(List<&2, Tx.TxOut> & List<&2, Bool>):
+def collect(ins: List<&2, Tx.TxIn>, maps: List<&2, List<&2, P.Entry>>, seen: Set(), +mainnet: Bool) -> IO(List<&2, Tx.TxOut> & List<&2, Bool>):
   match ins maps:
     case Nil{} Nil{}:
       IO.pure(List<&2, Tx.TxOut> & List<&2, Bool>, ([], []))
@@ -55,8 +57,8 @@ def collect(ins: List<&2, Tx.TxIn>, maps: List<&2, List<&2, P.Entry>>, seen: Set
       do IO<List<&2, Tx.TxOut> & List<&2, Bool>>:
         checked : Set() <- unique(Set.has(seen, key), key)
         Input.check(Bool.not(Nat.is_eq(i, 4294967295n) && P.same(id, Addr.zeros(32n))), "Coinbase input is not spendable")
-        funding : Tx.TxOut & Bool <- prev(P.in.non_witness_utxo(m), P.in.witness_utxo(m), Tx.OutPoint{id, i})
-        tail_result : List<&2, Tx.TxOut> & List<&2, Bool> <- collect(rest, tail, checked)
+        funding : Tx.TxOut & Bool <- prev(P.in.non_witness_utxo(m), P.in.witness_utxo(m), Tx.OutPoint{id, i}, mainnet)
+        tail_result : List<&2, Tx.TxOut> & List<&2, Bool> <- collect(rest, tail, checked, mainnet)
         return collect.cons(funding, tail_result)
     case _ _:
       IO.die(List<&2, Tx.TxOut> & List<&2, Bool>, 1, "Wrong input count")
@@ -100,22 +102,44 @@ def display(outputs: List<&2, Tx.TxOut>, +net: Addr.Network) -> IO(Unit):
         display.row(r, net)
         display(rest, net)
 
-def finish(tx: Tx.Tx, net: Addr.Network, checked: List<&2, Tx.TxOut> & List<&2, Bool>) -> IO(Intent.Reviewed):
+def fee.label(net: Addr.Network, flags: List<&2, Bool>) -> String:
+  match net:
+    case Addr.Main{}:
+      "Fee (verified against previous transactions): "
+    case _:
+      Bool.pick(String, fee.verified(flags), "Fee (from PSBT): ", "Fee estimate (unverified witness-only UTXO data): ")
+
+def review.notice(net: Addr.Network) -> IO(Unit):
+  match net:
+    case Addr.Main{}:
+      IO.print_err("Bitcoin mainnet: check every output. Change is not identified.")
+    case _:
+      IO.pure(Unit, Unit{})
+
+def finish(tx: Tx.Tx, +net: Addr.Network, checked: List<&2, Tx.TxOut> & List<&2, Bool>) -> IO(Intent.Reviewed):
   (prevs, +flags) = checked
   do IO<Intent.Reviewed>:
     +plan : Intent.Plan = Intent.Plan{tx, prevs}
     paid : Int.U64 <- Input.require(Int.U64, Intent.total(Intent.spent(plan)), "Amount out of range")
     sent : Int.U64 <- Input.require(Int.U64, Intent.total(Intent.outputs(plan)), "Amount out of range")
     fee : Int.U64 <- Input.require(Int.U64, Intent.fee(paid, sent), "Outputs exceed inputs")
+    review.notice(net)
     display(Intent.outputs(plan), net)
-    label : String = Bool.pick(String, fee.verified(flags), "Fee (from PSBT): ", "Fee estimate (unverified witness-only UTXO data): ")
-    IO.print_err(label ++ Amount.show(fee) ++ " sat")
+    IO.print_err(fee.label(net, flags) ++ Amount.show(fee) ++ " sat")
     return Intent.Reviewed{plan, flags}
 
-def review(p: P.Psbt, +tx: Tx.Tx, net: Addr.Network) -> IO(Intent.Reviewed):
+def mainnet(net: Addr.Network) -> Bool:
+  match net:
+    case Addr.Main{}:
+      True{}
+    case _:
+      False{}
+
+def review(+p: P.Psbt, +tx: Tx.Tx, +net: Addr.Network) -> IO(Intent.Reviewed):
   P.Psbt{_, maps, _} = p
   Tx.Tx{_, ins, +outs, _} = tx
   do IO<Intent.Reviewed>:
+    Input.check(Bool.not(mainnet(net)) || P.v0.only(p), "Mainnet PSBT v0 must not contain PSBT v2 transaction fields")
     Input.check(Nat.is_lt(0n, Tx.count(Tx.TxOut, outs)), "Transaction has no outputs")
-    checked : List<&2, Tx.TxOut> & List<&2, Bool> <- collect(ins, maps, Set.new())
+    checked : List<&2, Tx.TxOut> & List<&2, Bool> <- collect(ins, maps, Set.new(), mainnet(net))
     finish(tx, net, checked)

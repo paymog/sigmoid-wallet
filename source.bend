@@ -1,21 +1,14 @@
 import Base
 import ./input.bend as Input
 
-def passphrase(r: Result<&1, &1, U32 & String, String>) -> IO(String):
-  match r:
-    case Done{s}:
-      IO.pure(String, s)
-    case Fail{(code, msg)}:
-      do IO<String>:
-        Input.check(U32.is_eq(code, 2), "Cannot read SIGMOID_PASSPHRASE")
-        return ""
+def tty.read() -> IO(Result<&1, &1, U32 & String, String & String>):
+  import "./effs/hidden.c"
+  import "./effs/hidden.js"
 
 def secrets() -> IO(String & String):
   do IO<String & String>:
-    phrase : String <- IO.try(String, IO.get_env("SIGMOID_MNEMONIC"))
-    r : Result<&1, &1, U32 & String, String> <- IO.get_env("SIGMOID_PASSPHRASE")
-    pass : String <- passphrase(r)
-    return (phrase, pass)
+    r : Result<&1, &1, U32 & String, String & String> <- tty.read()
+    IO.pass(String & String, r)
 
 # Base also trims vertical tab and form feed, which JSON forbids.
 def valid_whitespace(s: String) -> Bool:

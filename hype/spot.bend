@@ -77,22 +77,22 @@ def submit(key: List<&2, Nat>, +a: Intent.Action) -> IO(Unit):
     output : String <- encode_request(a, sig)
     IO.print(output)
 
-def sign(mode: Policy.Mode, signer: String, key: List<&2, Nat>, +text: String) -> IO(Unit):
+def sign(+mainnet: Bool, mode: Policy.Mode, signer: String, key: List<&2, Nat>, +text: String) -> IO(Unit):
   do IO<Unit>:
     +xs : List<&2, Input.SpotField> <- Input.require(List<&2, Input.SpotField>, Input.spot_json(text), "Invalid spotSend JSON object")
     kind : String <- field(xs, "type")
     Input.check(String.eq(kind, Intent.action_kind()), "Expected spotSend action")
     chain : String <- field(xs, "hyperliquidChain")
-    Input.check(String.eq(chain, Intent.chain()), "Expected HyperCore Testnet action")
+    Input.check(String.eq(chain, Intent.chain(mainnet)), "Expected HyperCore " ++ Intent.chain(mainnet) ++ " action")
     cid : String <- field(xs, "signatureChainId")
-    Input.check(String.eq(cid, Intent.chain_id()), "Expected signatureChainId 0x66eee")
+    Input.check(String.eq(cid, Intent.chain_id()), "Expected signatureChainId " ++ Intent.chain_id())
     asset : String <- field(xs, "token")
-    Input.check(String.eq(asset, Intent.token()), "Expected the HyperCore testnet HYPE token")
+    Input.check(String.eq(asset, Intent.token(mainnet)), "Expected the HyperCore " ++ Intent.chain(mainnet) ++ " HYPE token")
     +dest : String <- field(xs, "destination")
     +amount : String <- field(xs, "amount")
     amount_check(String.split(amount, '.'))
     +time : String <- field(xs, "time")
     Input.check(digits(time), "Expected a positive integer timestamp in milliseconds")
-    +a : Intent.Action <- IO.pass(Intent.Action, Address.prepare(dest, amount, time))
+    +a : Intent.Action <- IO.pass(Intent.Action, Address.prepare(mainnet, dest, amount, time))
     IO.print_err(Intent.review(a))
-    Approval.authorize(mode, "hypercore:testnet:spotSend", signer, text, u => submit(key, a))
+    Approval.authorize(mode, Intent.scope(a), signer, text, u => submit(key, a))

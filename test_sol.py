@@ -1,10 +1,11 @@
 import base64
 import unittest
 
-from check import check_substitution, invoke
+from check import check_substitution, command, invoke
 
 ADDRESS = ['sol', 'address', '--network', 'devnet']
-SIGN = ['sol', 'sign', '--network', 'devnet']
+BLOCKHASH = '4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw'
+SIGN = ['sol', 'sign', '--network', 'devnet', '--blockhash', BLOCKHASH]
 PAYER = b'HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk'
 
 # solders 0.29.0 Message.new_with_blockhash and MessageV0.try_compile, signed by VersionedTransaction.
@@ -44,6 +45,19 @@ class Solana(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), base64.b64encode(b'\x01' + bytes.fromhex(signature) + message))
                 self.assertIn(b'4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw  12345678901 lamports', result.stderr)
                 self.assertIn(b'3ELeRTTg5W5hAYaEFznzFV1jknNFkjHqS8ytwvQEQP1Z  18446744073709551615 lamports', result.stderr)
+
+    def test_blockhash_and_cluster(self):
+        data = base64.b64encode(UNSIGNED + V0)
+        main = ['sol', 'sign', '--network', 'mainnet']
+        for args in (main, SIGN[:4], main + ['--blockhash', '1' * 32], SIGN[:-1] + ['1' * 32]):
+            result = invoke(args, data)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'blockhash', result.stderr)
+            self.assertFalse(result.stdout)
+        review = command(['sol', 'review', *SIGN[2:]], data)
+        result = command(main + SIGN[4:] + ['--approve', review.stdout.strip().decode()], data)
+        self.assertIn(b'Approval mismatch', result.stderr)
+        self.assertFalse(result.stdout)
 
     def test_last_instruction_substitution(self):
         for message in (MESSAGE, V0):

@@ -1,10 +1,12 @@
+import hashlib
 import json
 import unittest
 
-from check import check_substitution, invoke
+from check import check_substitution, command, invoke
 
 
 SIGN = ['hype', 'sign', '--network', 'testnet']
+MAINNET = ['hype', 'sign', '--network', 'mainnet']
 ACTION = {
     'type': 'spotSend',
     'hyperliquidChain': 'Testnet',
@@ -14,6 +16,7 @@ ACTION = {
     'amount': '1.23456789',
     'time': 1797033000123,
 }
+MAINNET_ACTION = dict(ACTION, hyperliquidChain='Mainnet', token='HYPE:0x0d01dc56dcaaca66ad901c959b4011ec')
 
 
 class HyperCore(unittest.TestCase):
@@ -96,10 +99,46 @@ class HyperCore(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result.stderr)
                 self.assertFalse(result.stdout)
 
-    def test_rejects_mainnet_cli(self):
-        result = invoke([*SIGN[:-1], 'mainnet'], json.dumps(ACTION).encode())
-        self.assertNotEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(result.stdout)
+    def test_mainnet_spot_send(self):
+        # Official hyperliquid-python-sdk 0.24.1, sign_spot_transfer_action(mainnet), m/44'/60'/0'/0/0.
+        signature = {
+            'r': '0x3f507c77167a823084fea54a6a61e3c296a5b971a8a4a092c1fe8eb15efa1b34',
+            's': '0x54be34ebeb488bf15a7e3098c3853b4f984a8cdd245a5633d0e99e7b743c50ce',
+            'v': 28,
+        }
+        result = invoke(MAINNET, json.dumps(MAINNET_ACTION).encode())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), dict(action=MAINNET_ACTION, nonce=MAINNET_ACTION['time'],
+                                                       signature=signature))
+        self.assertIn(b'HyperCore Mainnet: send 1.23456789 HYPE to ', result.stderr)
+        self.assertIn(b'EIP-712 signature chain ID: 0x66eee\n', result.stderr)
+        self.assertIn(f"Token: {MAINNET_ACTION['token']}\n".encode(), result.stderr)
+        self.assertIn(b'Review: hypercore:mainnet:spotSend  signer:', result.stderr)
+
+    def test_rejects_cross_network_fields(self):
+        for args, action, other in ((MAINNET, MAINNET_ACTION, ACTION), (SIGN, ACTION, MAINNET_ACTION)):
+            for field, invalid, error in (
+                ('hyperliquidChain', other['hyperliquidChain'], b'Expected HyperCore '),
+                ('token', other['token'], b' HYPE token'),
+                ('signatureChainId', '0x3e7', b'Expected signatureChainId 0x66eee'),
+            ):
+                with self.subTest(args=args, field=field):
+                    data = json.dumps(dict(action, **{field: invalid})).encode()
+                    result = invoke(args, data)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(error, result.stderr)
+                    self.assertFalse(result.stdout)
+
+    def test_wrong_scope_cannot_approve_mainnet(self):
+        data = json.dumps(MAINNET_ACTION).encode()
+        for scope in ('hypercore:testnet:spotSend', 'HYPE:999'):
+            with self.subTest(scope=scope):
+                frame = f'sigmoid-review-v1\n{scope}\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n'.encode()
+                code = hashlib.sha256(frame + data).hexdigest()
+                result = command([*MAINNET, '--approve', code], data)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(b'Approval mismatch', result.stderr)
+                self.assertFalse(result.stdout)
 
 
 if __name__ == '__main__':

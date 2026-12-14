@@ -19,12 +19,12 @@ def checked(+text: String, size_ok: Bool) -> Maybe<&2, String>:
 def destination(+text: String) -> Maybe<&2, String>:
   checked(text, Nat.is_eq(String.length(text), 42n))
 
-def action(ok: Maybe<&2, String>, amount: String, time: String) -> Result<&1, &1, U32 & String, Intent.Action>:
+def action(ok: Maybe<&2, String>, mainnet: Bool, amount: String, time: String) -> Result<&1, &1, U32 & String, Intent.Action>:
   match ok:
     case None{}:
       Fail{(1, "Expected a lowercase 0x-prefixed spotSend destination")}
     case Some{text}:
-      Intent.from_wire(text, amount, time)
+      Intent.from_wire(mainnet, text, amount, time)
 
-def prepare(text: String, amount: String, time: String) -> Result<&1, &1, U32 & String, Intent.Action>:
-  action(destination(text), amount, time)
+def prepare(mainnet: Bool, text: String, amount: String, time: String) -> Result<&1, &1, U32 & String, Intent.Action>:
+  action(destination(text), mainnet, amount, time)

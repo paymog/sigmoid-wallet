@@ -15,8 +15,8 @@ receive addresses at m/84'/1'/0'/0/0 and m/86'/1'/0'/0/0 for the public fixture.
 Each address needs a confirmed UTXO of at least 2,000 sats. If you use one wallet
 for both ranges, pass its name once. This mode does not import, mine or broadcast.
 
-Requires jq and a built sigmoid binary next to this script. Local modes also
-require python3. Omit CORE_BIN to use the Bitcoin Core binaries on PATH.
+Requires Python 3, jq and a built sigmoid binary next to this script.
+Omit CORE_BIN to use the Bitcoin Core binaries on PATH.
 EOF
 }
 
@@ -35,12 +35,10 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 command -v jq >/dev/null || die 'Install jq first.'
 cli=${CORE_BIN:+"$CORE_BIN/"}bitcoin-cli
 command -v "$cli" >/dev/null || die 'Set CORE_BIN to the Bitcoin Core bin directory.'
-unset SIGMOID_MNEMONIC SIGMOID_PASSPHRASE
-fixture='abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
 signer() {
     local command=$1
     shift
-    SIGMOID_MNEMONIC="$fixture" ./sigmoid btc "$command" --network "$network" "$@"
+    python3 check.py btc "$command" --network "$network" "$@"
 }
 
 network=$mode

@@ -1,6 +1,7 @@
 import Base
 import ../input.bend as Input
 import ./intent.bend as Intent
+import ./path.bend as Path
 import ../bitcoin/bitcoin.bend as Btc
 import ../bitcoin/bip32.bend as Bip
 import ../bitcoin/derivation-program.bend as Derive
@@ -10,13 +11,13 @@ import ../bitcoin/address.bend as Addr
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 import bend-kit-secp256k1@0.1.0.1/secp256k1.bend as Secp
 
-def path(+tap: Bool, xs: List<&2, Nat>) -> Maybe<&2, List<&2, Bip.Step>>:
+def path(+tap: Bool, xs: List<&2, Nat>, +coin_type: Nat) -> Maybe<&2, List<&2, Bip.Step>>:
   match xs:
     case Con{+purpose, Con{+coin, Con{+account, Con{+branch, Con{+idx, Nil{}}}}}}:
       +hard = U32.to_nat(2147483648)
       +want = Bool.pick(Nat, tap, 86n, 84n)
-      +ok = Nat.is_eq(purpose, Nat.add(hard, want)) && Nat.is_eq(coin, 2147483649n) && Nat.is_le(hard, account) && Nat.is_le(branch, 1n) && Nat.is_lt(idx, hard)
-      Bool.pick(Maybe<&2, List<&2, Bip.Step>>, ok, Some{[Bip.Step{want, True{}}, Bip.Step{1n, True{}}, Bip.Step{Nat.sub(account, hard), True{}}, Bip.Step{branch, False{}}, Bip.Step{idx, False{}}]}, None{})
+      +ok = Nat.is_eq(purpose, Nat.add(hard, want)) && Nat.is_eq(coin, Nat.add(hard, coin_type)) && Nat.is_le(hard, account) && Nat.is_le(branch, 1n) && Nat.is_lt(idx, hard)
+      Bool.pick(Maybe<&2, List<&2, Bip.Step>>, ok, Some{[Bip.Step{want, True{}}, Bip.Step{coin_type, True{}}, Bip.Step{Nat.sub(account, hard), True{}}, Bip.Step{branch, False{}}, Bip.Step{idx, False{}}]}, None{})
     case _:
       None{}
 
@@ -27,29 +28,29 @@ def choose(+tap: Bool, +pub: List<&2, Nat>, choice: Intent.Choice, steps: Maybe<
     case _ _:
       Intent.Refuse{}
 
-def segwit.keys(ds: List<&2, P.Derivation>, +fp: List<&2, Nat>, +choice: Intent.Choice) -> Intent.Choice:
+def segwit.keys(ds: List<&2, P.Derivation>, +fp: List<&2, Nat>, +choice: Intent.Choice, +coin: Nat) -> Intent.Choice:
   match ds:
     case Nil{}:
       choice
     case Con{P.Derivation{+pub, P.Origin{+f, +indices}}, rest}:
-      +next = Bool.pick(Intent.Choice, P.same(f, fp), choose(False{}, pub, choice, path(False{}, indices)), choice)
-      segwit.keys(rest, fp, next)
+      +next = Bool.pick(Intent.Choice, P.same(f, fp), choose(False{}, pub, choice, path(False{}, indices, coin)), choice)
+      segwit.keys(rest, fp, next, coin)
 
-def tap.choice(ours: Bool, leaves: List<&2, List<&2, Nat>>, +pub: List<&2, Nat>, +indices: List<&2, Nat>, choice: Intent.Choice) -> Intent.Choice:
+def tap.choice(ours: Bool, leaves: List<&2, List<&2, Nat>>, +pub: List<&2, Nat>, +indices: List<&2, Nat>, choice: Intent.Choice, coin: Nat) -> Intent.Choice:
   match ours leaves:
     case True{} Nil{}:
-      choose(True{}, pub, choice, path(True{}, indices))
+      choose(True{}, pub, choice, path(True{}, indices, coin))
     case True{} _:
       Intent.Refuse{}
     case False{} _:
       choice
 
-def tap.keys(ds: List<&2, P.TapDerivation>, +fp: List<&2, Nat>, choice: Intent.Choice) -> Intent.Choice:
+def tap.keys(ds: List<&2, P.TapDerivation>, +fp: List<&2, Nat>, choice: Intent.Choice, +coin: Nat) -> Intent.Choice:
   match ds:
     case Nil{}:
       choice
     case Con{P.TapDerivation{+pub, +leaves, P.Origin{+f, +indices}}, rest}:
-      tap.keys(rest, fp, tap.choice(P.same(f, fp), leaves, pub, indices, choice))
+      tap.keys(rest, fp, tap.choice(P.same(f, fp), leaves, pub, indices, choice, coin), coin)
 
 type Job is Type:
   Keep{entries: List<&2, P.Entry>}
@@ -125,7 +126,7 @@ def prepare.input(choice: Intent.Choice, root: Bip.Ext, +plan: Intent.Plan, +i: 
     case Intent.Skip{}:
       IO.pure(Job, Keep{m})
     case Intent.Refuse{}:
-      IO.die(Job, 1, "Ambiguous or unsupported input derivation")
+      IO.die(Job, 1, "Ambiguous input derivation or unsupported path for the selected network")
     case Intent.Owned{+tap, pub, steps}:
       do IO<Job>:
         Input.check(Bool.not(signed.field(m)), "Owned input is already signed or finalized")
@@ -136,7 +137,7 @@ def prepare.input(choice: Intent.Choice, root: Bip.Ext, +plan: Intent.Plan, +i: 
         bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(child))
         prepare.key(tap, bound, pub, spend, m, t)
 
-def prepare.inputs(ins: List<&2, List<&2, P.Entry>>, full: List<&2, Bool>, +root: Bip.Ext, +fp: List<&2, Nat>, +plan: Intent.Plan, +i: Nat, seen: Bool, coverage: Intent.Coverage) -> IO(List<Job>):
+def prepare.inputs(ins: List<&2, List<&2, P.Entry>>, full: List<&2, Bool>, +root: Bip.Ext, +fp: List<&2, Nat>, +plan: Intent.Plan, +i: Nat, seen: Bool, coverage: Intent.Coverage, +coin: Nat) -> IO(List<Job>):
   match ins full:
     case Nil{} Nil{}:
       do IO<List<Job>>:
@@ -144,18 +145,18 @@ def prepare.inputs(ins: List<&2, List<&2, P.Entry>>, full: List<&2, Bool>, +root
         Input.check(Intent.safe(coverage), "BIP143 requires full previous transactions for inputs this wallet does not sign")
         return []
     case Con{+m, rest} Con{checked, flags}:
-      +choice = tap.keys(P.in.tap_bip32_derivations(m), fp, segwit.keys(P.in.bip32_derivations(m), fp, Intent.Skip{}))
+      +choice = tap.keys(P.in.tap_bip32_derivations(m), fp, segwit.keys(P.in.bip32_derivations(m), fp, Intent.Skip{}, coin), coin)
       do IO<List<Job>>:
         job : Job <- prepare.input(choice, root, plan, i, m)
-        tail : List<Job> <- prepare.inputs(rest, flags, root, fp, plan, 1n+i, Bool.or(seen, owned(choice)), Intent.coverage(coverage, choice, checked))
+        tail : List<Job> <- prepare.inputs(rest, flags, root, fp, plan, 1n+i, Bool.or(seen, owned(choice)), Intent.coverage(coverage, choice, checked), coin)
         return job <> tail
     case _ _:
       IO.die(List<Job>, 1, "Wrong input count")
 
-def prepare(root: Bip.Ext, fp: List<&2, Nat>, p: P.Psbt, reviewed: Intent.Reviewed) -> IO(List<Job>):
+def prepare(root: Bip.Ext, fp: List<&2, Nat>, p: P.Psbt, reviewed: Intent.Reviewed, net: Addr.Network) -> IO(List<Job>):
   P.Psbt{_, ins, _} = p
   Intent.Reviewed{plan, full} = reviewed
-  prepare.inputs(ins, full, root, fp, plan, 0n, False{}, Intent.Coverage{False{}, False{}})
+  prepare.inputs(ins, full, root, fp, plan, 0n, False{}, Intent.Coverage{False{}, False{}}, Path.coin_type(net))
 
 def tap.signature(t: Nat, sig: List<&2, Nat>) -> List<&2, Nat>:
   match t:

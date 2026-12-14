@@ -2,6 +2,8 @@ import Base
 import ../address.bend as Hex
 import ./address.bend as Address
 import ./intent.bend as Intent
+import ./LAWS.bend as Laws
+import ./PROOF.bend as Proof
 import bend-kit-int@0.2.0.0/int.bend as Int
 
 def destination.ok(-input: String, -decoded: Maybe<&2, Hex.Octets>, result: Maybe<&2, String>) -> Type:
@@ -44,43 +46,44 @@ def prepared(-original: String, result: Result<&1, &1, U32 & String, Intent.Acti
   match result:
     case Fail{_}:
       Unit
-    case Done{Intent.SpotSend{+text, +amount, +time}}:
+    case Done{Intent.SpotSend{+mainnet, +text, +amount, +time}}:
       &bytes: Hex.Octets ->
       {text == original : String} &
       {Hex.hex.decode(original) == Some{bytes} : Maybe<&2, Hex.Octets>} &
-      {Intent.review(Intent.SpotSend{text, amount, time}) == "HyperCore Testnet: send " ++ amount ++ " HYPE to " ++ text ++ "  nonce: " ++ Int.U64.show(time) : String} &
-      {signed_destination(Intent.signing(Intent.SpotSend{text, amount, time})) == Some{Intent.ascii(text)} : Maybe<&2, Hex.Octets>}
+      {Intent.review(Intent.SpotSend{mainnet, text, amount, time}) == Laws.display_spec(mainnet, text, amount, time) : String} &
+      {signed_destination(Intent.signing(Intent.SpotSend{mainnet, text, amount, time})) == Some{Intent.ascii(text)} : Maybe<&2, Hex.Octets>}
 
-def positive(+original: String, +text: String, +amount: String, +time: Int.U64, zero: Bool, proof: destination.ok(original, Hex.hex.decode(original), Some{text})) -> prepared(original, Intent.positive_time(zero, text, amount, time)):
+def positive(+original: String, +text: String, +amount: String, +time: Int.U64, zero: Bool, mainnet: Bool, proof: destination.ok(original, Hex.hex.decode(original), Some{text})) -> prepared(original, Intent.positive_time(zero, mainnet, text, amount, time)):
   match zero:
     case True{}:
       Unit{}
     case False{}:
       (bytes, (same, decoded)) = proof
-      (bytes, (same, (decoded, ({==}, {==}))))
+      (bytes, (same, (decoded, (Proof.displayed(mainnet, text, amount, time), {==}))))
 
-def timed(+original: String, +text: String, +amount: String, parsed: Maybe<&2, Int.U64>, proof: destination.ok(original, Hex.hex.decode(original), Some{text})) -> prepared(original, Intent.checked_time(parsed, text, amount)):
+def timed(+original: String, +text: String, +amount: String, parsed: Maybe<&2, Int.U64>, mainnet: Bool, proof: destination.ok(original, Hex.hex.decode(original), Some{text})) -> prepared(original, Intent.checked_time(parsed, mainnet, text, amount)):
   match parsed:
     case None{}:
       Unit{}
     case Some{+time}:
-      positive(original, text, amount, time, Int.U64.is_zero(time), proof)
+      positive(original, text, amount, time, Int.U64.is_zero(time), mainnet, proof)
 
-def action(+original: String, +ok: Maybe<&2, String>, +amount: String, time: String, proof: destination.ok(original, Hex.hex.decode(original), ok)) -> prepared(original, Address.action(ok, amount, time)):
+def action(+original: String, +ok: Maybe<&2, String>, +amount: String, time: String, mainnet: Bool, proof: destination.ok(original, Hex.hex.decode(original), ok)) -> prepared(original, Address.action(ok, mainnet, amount, time)):
   match ok:
     case None{}:
       Unit{}
     case Some{text}:
-      timed(original, text, amount, Int.U64.read(time), proof)
+      timed(original, text, amount, Int.U64.read(time), mainnet, proof)
 
 law reviewed_recipient:
+  for mainnet: Bool
   for +destination: String
   for +amount: String
   for time: String
-  prepared(destination, Address.prepare(destination, amount, time))
+  prepared(destination, Address.prepare(mainnet, destination, amount, time))
 
-def reviewed_recipient(destination, amount, time):
-  action(destination, Address.destination(destination), amount, time, checked(destination, Nat.is_eq(String.length(destination), 42n)))
+def reviewed_recipient(mainnet, destination, amount, time):
+  action(destination, Address.destination(destination), amount, time, mainnet, checked(destination, Nat.is_eq(String.length(destination), 42n)))
 
 def uppercase_vector() -> {Address.destination("0x00000000000000000000000000000000000000FF") == None{} : Maybe<&2, String>}:
   {==}

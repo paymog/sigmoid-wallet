@@ -2,48 +2,71 @@ import Base
 import bend-kit-int@0.2.0.0/int.bend as Int
 
 type Action is Data:
-  SpotSend{destination: String, amount: String, time: Int.U64}
+  SpotSend{mainnet: Bool, destination: String, amount: String, time: Int.U64}
 
-def positive_time(zero: Bool, dest: String, amount: String, time: Int.U64) -> Result<&1, &1, U32 & String, Action>:
+def positive_time(zero: Bool, mainnet: Bool, dest: String, amount: String, time: Int.U64) -> Result<&1, &1, U32 & String, Action>:
   match zero:
     case True{}:
       Fail{(1, "spotSend time must be positive")}
     case False{}:
-      Done{SpotSend{dest, amount, time}}
+      Done{SpotSend{mainnet, dest, amount, time}}
 
-def checked_time(parsed: Maybe<&2, Int.U64>, dest: String, amount: String) -> Result<&1, &1, U32 & String, Action>:
+def checked_time(parsed: Maybe<&2, Int.U64>, mainnet: Bool, dest: String, amount: String) -> Result<&1, &1, U32 & String, Action>:
   match parsed:
     case None{}:
       Fail{(1, "spotSend time out of range")}
     case Some{+time}:
-      positive_time(Int.U64.is_zero(time), dest, amount, time)
+      positive_time(Int.U64.is_zero(time), mainnet, dest, amount, time)
 
-def from_wire(dest: String, amount: String, time: String) -> Result<&1, &1, U32 & String, Action>:
-  checked_time(Int.U64.read(time), dest, amount)
+def from_wire(mainnet: Bool, dest: String, amount: String, time: String) -> Result<&1, &1, U32 & String, Action>:
+  checked_time(Int.U64.read(time), mainnet, dest, amount)
 
-def chain() -> String:
-  "Testnet"
+def chain(mainnet: Bool) -> String:
+  match mainnet:
+    case True{}:
+      "Mainnet"
+    case False{}:
+      "Testnet"
 
 def action_kind() -> String:
   "spotSend"
 
-def chain_id() -> String:
-  "0x66eee"
+# The official SDK uses the same EIP-712 chain ID on both HyperCore networks.
+def signature_chain() -> Int.U64:
+  Int.U64.from_u32(421614)
 
-# Hyperliquid testnet spotMeta: HYPE, weiDecimals 8, token index 1105.
-def token() -> String:
-  "HYPE:0x7317beb7cceed72ef0b346074cc8e7ab"
+def chain_id() -> String:
+  "0x" ++ Int.U64.show_radix(16, signature_chain())
+
+def token(mainnet: Bool) -> String:
+  match mainnet:
+    case True{}:
+      "HYPE:0x0d01dc56dcaaca66ad901c959b4011ec"
+    case False{}:
+      "HYPE:0x7317beb7cceed72ef0b346074cc8e7ab"
+
+def network_scope(mainnet: Bool) -> String:
+  match mainnet:
+    case True{}:
+      "hypercore:mainnet:spotSend"
+    case False{}:
+      "hypercore:testnet:spotSend"
+
+def scope(a: Action) -> String:
+  SpotSend{mainnet, _, _, _} = a
+  network_scope(mainnet)
 
 def review(a: Action) -> String:
   match a:
-    case SpotSend{dest, amount, time}:
-      "HyperCore " ++ chain() ++ ": send " ++ amount ++ " HYPE to " ++ dest ++ "  nonce: " ++ Int.U64.show(time)
+    case SpotSend{+mainnet, dest, amount, time}:
+      "HyperCore " ++ chain(mainnet) ++ ": send " ++ amount ++ " HYPE to " ++ dest ++ "  nonce: " ++ Int.U64.show(time) ++
+      "\nEIP-712 signature chain ID: " ++ chain_id() ++ "\nToken: " ++ token(mainnet)
 
 def request(a: Action, r: String, s: String, v: Nat) -> String:
   match a:
-    case SpotSend{dest, amount, time}:
+    case SpotSend{+mainnet, dest, amount, time}:
       +epoch = Int.U64.show(time)
-      "{\"action\":{\"type\":" ++ String.quote(action_kind()) ++ ",\"hyperliquidChain\":" ++ String.quote(chain()) ++ ",\"signatureChainId\":" ++ String.quote(chain_id()) ++ ",\"token\":" ++ String.quote(token()) ++ ",\"destination\":" ++ String.quote(dest) ++ ",\"amount\":" ++ String.quote(amount) ++ ",\"time\":" ++ epoch ++ "},\"nonce\":" ++ epoch ++ ",\"signature\":{\"r\":\"0x" ++ r ++ "\",\"s\":\"0x" ++ s ++ "\",\"v\":" ++ Nat.show(v) ++ "}}"
+      "{\"action\":{\"type\":" ++ String.quote(action_kind()) ++ ",\"hyperliquidChain\":" ++ String.quote(chain(mainnet)) ++ ",\"signatureChainId\":" ++ String.quote(chain_id()) ++ ",\"token\":" ++ String.quote(token(mainnet)) ++ ",\"destination\":" ++ String.quote(dest) ++ ",\"amount\":" ++ String.quote(amount) ++ ",\"time\":" ++ epoch ++ "},\"nonce\":" ++ epoch ++ ",\"signature\":{\"r\":\"0x" ++ r ++ "\",\"s\":\"0x" ++ s ++ "\",\"v\":" ++ Nat.show(v) ++ "}}"
 
 def ascii(s: String) -> List<&2, Nat>:
   match s:
@@ -76,16 +99,16 @@ def domain() -> Preimage:
   text_hash("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",
     text_hash("HyperliquidSignTransaction",
       text_hash("1",
-        Raw{uint_word(Int.U64.from_u32(421614)),
+        Raw{uint_word(signature_chain()),
           Raw{List.replicate(Nat, 32n, 0n), End{}}})))
 
 def message(a: Action) -> Preimage:
   match a:
-    case SpotSend{dest, amount, time}:
+    case SpotSend{+mainnet, dest, amount, time}:
       text_hash("HyperliquidTransaction:SpotSend(string hyperliquidChain,string destination,string token,string amount,uint64 time)",
-        text_hash(chain(),
+        text_hash(chain(mainnet),
           text_hash(dest,
-            text_hash(token(),
+            text_hash(token(mainnet),
               text_hash(amount,
                 Raw{uint_word(time), End{}})))))
 

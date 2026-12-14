@@ -59,19 +59,35 @@ def sign(secret: List<&2, Nat>, +message: List<&2, Nat>) -> IO(Unit):
     raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Wire.insert(signature, message), "Expected a 64-byte Solana signature")
     IO.print(Bytes.to_base64(Tx.to_bytes(raw)))
 
-def review.request(mode: Policy.Mode, text: String, secret: List<&2, Nat>, request: Message.Request) -> IO(Unit):
-  Message.Request{preimage, payer, lines} = request
-  do IO<Unit>:
-    display(lines)
-    Approval.authorize(mode, "sol:devnet", payer, text, u => sign(secret, preimage))
+def header_hash(xs: List<&2, Nat>) -> String:
+  match xs:
+    case Con{_, Con{_, Con{_, Con{n, tail}}}}:
+      Message.address(List.take(&2, Nat, List.drop(&2, Nat, tail, Nat.mul(n, 32n)), 32n))
+    case _:
+      ""
 
-def review.bound(mode: Policy.Mode, text: String, message: List<&2, Nat>, bound: Derive.Signer) -> IO(Unit):
+def recent_hash(+xs: List<&2, Nat>) -> String:
+  match xs:
+    case Con{128n, tail}:
+      header_hash(tail)
+    case _:
+      header_hash(xs)
+
+def review.request(mode: Policy.Mode, scope: String, +hash: String, text: String, secret: List<&2, Nat>, request: Message.Request) -> IO(Unit):
+  Message.Request{+preimage, payer, lines} = request
+  do IO<Unit>:
+    Input.check(String.eq(recent_hash(preimage), hash), "Recent blockhash does not match --blockhash")
+    IO.print_err("Recent blockhash: " ++ hash)
+    display(lines)
+    Approval.authorize(mode, scope, payer, text, u => sign(secret, preimage))
+
+def review.bound(mode: Policy.Mode, scope: String, hash: String, text: String, message: List<&2, Nat>, bound: Derive.Signer) -> IO(Unit):
   Derive.Signer{secret, pub} = bound
   do IO<Unit>:
     request : Message.Request <- Input.accepted(Message.Request, Message.prepare(message, pub))
-    review.request(mode, text, secret, request)
+    review.request(mode, scope, hash, text, secret, request)
 
-def run(mode: Maybe<&2, Policy.Mode>, path: String) -> IO(Unit):
+def run(mode: Maybe<&2, Policy.Mode>, mainnet: Bool, +hash: String, path: String) -> IO(Unit):
   match mode:
     case None{}:
       do IO<Unit>:
@@ -79,10 +95,11 @@ def run(mode: Maybe<&2, Policy.Mode>, path: String) -> IO(Unit):
         IO.print(Message.address(Derive.public(bound)))
     case Some{review}:
       do IO<Unit>:
+        Input.check(Nat.is_le(32n, String.length(hash)) && Nat.is_le(String.length(hash), 44n), "Supply --blockhash HASH from the selected Solana cluster")
         +text : String <- Source.stdin()
         Input.check(Nat.is_le(String.length(text), 1644n), "Solana transaction exceeds 1232 bytes")
         +raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(text), "Invalid base64 Solana transaction")
         Input.check(Nat.is_le(List.length(&2, Nat, raw), 1232n), "Solana transaction exceeds 1232 bytes")
         message : List<&2, Nat> <- Input.accepted(List<&2, Nat>, Wire.unsigned(raw))
         bound : Derive.Signer <- signer(path)
-        review.bound(review, text, message, bound)
+        review.bound(review, Bool.pick(String, mainnet, "sol:mainnet", "sol:devnet"), hash, text, message, bound)

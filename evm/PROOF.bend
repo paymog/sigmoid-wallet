@@ -81,23 +81,35 @@ def Laws.adds_signature(payload, sig, fits):
 
 def scope_matches(+raw: Wire.Octets, +payload: Wire.Octets, +network: Intent.Network, t: Intent.Transfer) -> {Review.scope(Intent.Plan{raw, payload, network, t}) == Laws.expected_scope(network) : String}:
   match network:
+    case Intent.Ethereum{}:
+      {==}
     case Intent.Sepolia{}:
       {==}
     case Intent.HyperEVM{}:
+      {==}
+    case Intent.HyperEVMMainnet{}:
       {==}
 
 def chain_matches(+network: Intent.Network) -> {Intent.chain(network) == Laws.expected_chain(network) : Wire.Octets}:
   match network:
+    case Intent.Ethereum{}:
+      {==}
     case Intent.Sepolia{}:
       {==}
     case Intent.HyperEVM{}:
       {==}
+    case Intent.HyperEVMMainnet{}:
+      {==}
 
 def displayed(+raw: Wire.Octets, +payload: Wire.Octets, +network: Intent.Network, -hex: Wire.Octets -> String, +t: Intent.Transfer) -> {Review.lines(hex, Intent.Plan{raw, payload, network, t}) == Laws.expected_lines(hex, network, t) : List<&2, String>}:
   match network t:
+    case Intent.Ethereum{} Intent.Transfer{_, _, _, _, _, _, _}:
+      {==}
     case Intent.Sepolia{} Intent.Transfer{_, _, _, _, _, _, _}:
       {==}
     case Intent.HyperEVM{} Intent.Transfer{_, _, _, _, _, _, _}:
+      {==}
+    case Intent.HyperEVMMainnet{} Intent.Transfer{_, _, _, _, _, _, _}:
       {==}
 
 def agreement(+raw: Wire.Octets, +payload: Wire.Octets, +signature: Wire.Octets, +network: Intent.Network, -hex: Wire.Octets -> String, +t: Intent.Transfer, framed: Framing.Framed(raw, payload), decoded: Transfer.Decoded(payload, network, t)) -> Laws.agreement(raw, network, signature, hex, Intent.Plan{raw, payload, network, t}):

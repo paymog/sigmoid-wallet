@@ -1,4 +1,4 @@
-name: Signing proofs
+name: Signing proofs and interoperability
 on:
   push:
     branches: [main]
@@ -43,3 +43,31 @@ jobs:
             echo '::endgroup::'
           done
           timeout 300 bend sigmoid.bend -o sigmoid
+      - name: Install native and reference libraries
+        shell: bash
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libsecp256k1-dev libsodium-dev jq
+          python3 -m venv "$RUNNER_TEMP/references"
+          "$RUNNER_TEMP/references/bin/pip" install -r requirements-test.txt
+          echo "$RUNNER_TEMP/references/bin" >> "$GITHUB_PATH"
+          # Ubuntu 24.04's libcrypto does not provide KECCAK-256.
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/openssl/openssl/releases/download/openssl-3.6.5/openssl-3.6.5.tar.gz -o openssl.tar.gz
+          echo 'a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98  openssl.tar.gz' | sha256sum -c -
+          tar -xzf openssl.tar.gz
+          cd openssl-3.6.5
+          ./Configure shared no-tests no-apps
+          make -s -j"$(nproc)" build_libs
+          echo "BEND_LIBCRYPTO=$PWD/libcrypto.so.3" >> "$GITHUB_ENV"
+      - name: Run native CLI and independent wallet checks
+        run: python -m unittest check test_*.py
+      - name: Check signed spends on disconnected Bitcoin Core nodes
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 https://bitcoincore.org/bin/bitcoin-core-30.2/bitcoin-30.2-x86_64-linux-gnu.tar.gz -o "$RUNNER_TEMP/core.tar.gz"
+          echo "6aa7bb4feb699c4c6262dd23e4004191f6df7f373b5d5978b5bcdd4bb72f75d8  $RUNNER_TEMP/core.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/core.tar.gz" -C "$RUNNER_TEMP"
+          export CORE_BIN="$RUNNER_TEMP/bitcoin-30.2/bin"
+          ./core-test.sh regtest
+          ./core-test.sh private-signet
