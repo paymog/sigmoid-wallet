@@ -1,8 +1,14 @@
 import hashlib
 import base64
+import errno
+import fcntl
 import os
 from pathlib import Path
+import select
 import subprocess
+import sys
+import tempfile
+import termios
 import unittest
 
 BINARY = Path(__file__).resolve().with_name('sigmoid')
@@ -15,9 +21,51 @@ SIGN = ['btc', 'sign', '--network', 'signet']
 
 
 def command(args, data=b'', phrase=PHRASE, passphrase=''):
-    env = dict(os.environ, SIGMOID_MNEMONIC=phrase, SIGMOID_PASSPHRASE=passphrase)
-    return subprocess.run([BINARY, *args], env=env, input=data,
-                          capture_output=True, timeout=15)
+    # Keep the controlling terminal separate from the transaction and signed output.
+    master, slave = os.openpty()
+
+    def attach():
+        os.setsid()
+        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+    with os.fdopen(master, 'rb+', buffering=0) as tty, os.fdopen(slave, 'rb') as child, \
+            tempfile.TemporaryFile() as tx:
+        saved = termios.tcgetattr(master)
+        tx.write(data)
+        tx.seek(0)
+        with subprocess.Popen([BINARY, *args], stdin=tx, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              pass_fds=(slave,), preexec_fn=attach) as proc:
+            child.close()
+            output = b''
+            prompts = [(b'Mnemonic: ', phrase), (b'Passphrase (optional): ', passphrase)]
+            # TCSAFLUSH on macOS waits for the final terminal newline to drain.
+            while True:
+                if not select.select([tty], [], [], 15)[0]:
+                    tty.close()
+                    raise TimeoutError('No terminal response')
+                try:
+                    chunk = tty.read(4096)
+                except OSError as e:
+                    if e.errno != errno.EIO:
+                        raise
+                    break
+                if not chunk:
+                    break
+                output += chunk
+                if not prompts or not output.endswith(prompts[0][0]):
+                    continue
+                _, value = prompts.pop(0)
+                if termios.tcgetattr(master)[3] & termios.ECHO:
+                    tty.close()
+                    raise AssertionError('Terminal echo enabled during secret input')
+                tty.write(value.encode() + (b'' if value in ('\x03', '\x04') else b'\n'))
+            stdout, stderr = proc.communicate(timeout=15)
+            if termios.tcgetattr(master) != saved:
+                raise AssertionError('Terminal settings not restored')
+            for secret in (phrase, passphrase):
+                if secret and secret.encode() in output + stdout + stderr:
+                    raise AssertionError('Secret echoed by signer')
+            return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
 
 
 def invoke(args, data=b'', phrase=PHRASE, passphrase=''):
@@ -154,7 +202,7 @@ class Signer(unittest.TestCase):
                 result = run([chain, *SIGN[1:]])
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse(result.stdout)
-        for args in [SIGN[:-1] + ['mainnet'], ['btc', 'address', '--network', 'signet', '--path', "m/44'/60'/0'/0/0"]]:
+        for args in [SIGN[:-1] + ['unknown'], ['btc', 'address', '--network', 'signet', '--path', "m/44'/60'/0'/0/0"]]:
             self.assertEqual(run(args).returncode, 1)
         self.assertEqual(run(SIGN, phrase='abandon ' * 11 + 'abandon').returncode, 1)
 
@@ -177,7 +225,7 @@ class AccountChains(unittest.TestCase):
         for chain, net in [('eth', 'sepolia'), ('hype', 'testnet'), ('sol', 'devnet')]:
             args = [chain, 'address', '--network', net]
             for argv, phrase in [
-                (args[:-1] + ['mainnet'], PHRASE),
+                (args[:-1] + ['unknown'], PHRASE),
                 (args + ['--path', "m/84'/1'/0'/0/0"], PHRASE),
                 (args + ['--path', "m/44'/60'/0'/0/2147483648"], PHRASE),
                 (args, 'abandon ' * 11 + 'abandon'),
@@ -188,6 +236,28 @@ class AccountChains(unittest.TestCase):
                     self.assertFalse(result.stdout)
                     self.assertNotIn(phrase.encode(), result.stderr)
 
+    def test_aborted_secret_input(self):
+        args = ['eth', 'address', '--network', 'mainnet']
+        for value in ('\x03', '\x04', 'x' * 513):
+            with self.subTest(length=len(value)):
+                result = command(args, passphrase=value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(result.stdout)
+
+    def test_no_terminal_or_environment_fallback(self):
+        args = [BINARY, 'eth', 'address', '--network', 'mainnet']
+        result = subprocess.run(args, input=b'', capture_output=True, start_new_session=True,
+                                env=dict(os.environ, SIGMOID_MNEMONIC=PHRASE), timeout=15)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(result.stdout)
+        self.assertNotIn(PHRASE.encode(), result.stderr)
+
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['btc']:
+        data = sys.stdin.buffer.read() if sys.argv[2] in ('review', 'sign') else b''
+        result = command(sys.argv[1:], data)
+        sys.stdout.buffer.write(result.stdout)
+        sys.stderr.buffer.write(result.stderr)
+        sys.exit(result.returncode)
     unittest.main()

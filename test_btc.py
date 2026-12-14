@@ -1,0 +1,137 @@
+import hashlib
+import unittest
+
+from embit import bip32, bip39, descriptor, ec, networks, psbt, script
+from embit import transaction as tx
+
+from check import PHRASE, command, invoke
+
+
+MAIN = ['--network', 'mainnet']
+SIGN = ['btc', 'sign', *MAIN]
+REVIEW = ['btc', 'review', *MAIN]
+NETWORK = networks.NETWORKS['main']
+ROOT = bip32.HDKey.from_seed(bip39.mnemonic_to_seed(PHRASE))
+
+
+def fixture(coin=0):
+    # Synthetic outpoints only. The second funding transaction has a witness.
+    paths = [bip32.parse_path(f'm/{purpose}h/{coin}h/0h/0/0') for purpose in (84, 86)]
+    keys = [ROOT.derive(path).get_public_key() for path in paths]
+    scripts = [script.p2wpkh(keys[0]), script.p2tr(keys[1])]
+    parents = [
+        tx.Transaction(vin=[tx.TransactionInput(b'\x03' * 32, 0)],
+                       vout=[tx.TransactionOutput(100_000, scripts[0])]),
+        tx.Transaction(vin=[tx.TransactionInput(b'\x04' * 32, 1, witness=tx.Witness([b'fixture']))],
+                       vout=[tx.TransactionOutput(200_000, scripts[1])]),
+    ]
+    dest = script.p2wpkh(bip32.HDKey.from_seed(bytes(32)).get_public_key())
+    change_path = bip32.parse_path(f'm/84h/{coin}h/0h/1/3')
+    change_key = ROOT.derive(change_path).get_public_key()
+    request = psbt.PSBT(tx.Transaction(
+        vin=[tx.TransactionInput(parent.txid(), 0) for parent in parents],
+        vout=[tx.TransactionOutput(99_700, dest), tx.TransactionOutput(200_000, script.p2wpkh(change_key))],
+    ))
+    for scope, parent in zip(request.inputs, parents):
+        scope.non_witness_utxo = parent
+        scope.witness_utxo = tx.TransactionOutput.parse(parent.vout[0].serialize())
+    request.inputs[0].bip32_derivations[keys[0]] = psbt.DerivationPath(ROOT.my_fingerprint, paths[0])
+    request.inputs[1].taproot_bip32_derivations[keys[1]] = ([], psbt.DerivationPath(ROOT.my_fingerprint, paths[1]))
+    request.inputs[1].taproot_internal_key = keys[1]
+    # The recipient falsely claims the same wallet change origin as the actual change.
+    for scope in request.outputs:
+        scope.bip32_derivations[change_key] = psbt.DerivationPath(ROOT.my_fingerprint, change_path)
+    return request, keys
+
+
+class BitcoinMainnet(unittest.TestCase):
+    def test_recover_addresses_and_descriptors(self):
+        password = 'disposable test passphrase'
+        recovered = bip32.HDKey.from_seed(bip39.mnemonic_to_seed(PHRASE, password))
+        for purpose, wrapper, encode in [(84, 'wpkh', script.p2wpkh), (86, 'tr', script.p2tr)]:
+            with self.subTest(purpose=purpose):
+                path = f"m/{purpose}'/0'/0'"
+                exported = command(['btc', 'xpub', *MAIN, '--path', path], passphrase=password)
+                address = command(['btc', 'address', *MAIN, '--path', path + '/0/7'], passphrase=password)
+                self.assertEqual(exported.returncode, 0, exported.stderr)
+                self.assertEqual(address.returncode, 0, address.stderr)
+                xpub, desc = exported.stdout.decode().splitlines()
+                self.assertEqual(xpub, recovered.derive(path).to_public().to_base58())
+                self.assertEqual(desc, f'{wrapper}([{recovered.my_fingerprint.hex()}{path[1:]}]{xpub}/0/*)')
+                expected = encode(recovered.derive(path + '/0/7').get_public_key()).address(NETWORK)
+                self.assertEqual(address.stdout.decode().strip(), expected)
+                self.assertEqual(descriptor.Descriptor.from_string(desc).derive(7).address(NETWORK), expected)
+
+    def test_review_and_sign_mixed_psbt(self):
+        unsigned, (segwit, _) = fixture()
+        result = invoke(SIGN, unsigned.to_base64().encode())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'Review: btc:mainnet', result.stderr)
+        self.assertIn(b'check every output', result.stderr)
+        self.assertIn(b'Fee (verified against previous transactions): 300 sat', result.stderr)
+        for output in unsigned.tx.vout:
+            line = f'{output.script_pubkey.address(NETWORK)}  {output.value} sat'
+            self.assertIn(line.encode(), result.stderr)
+        signed = psbt.PSBT.from_base64(result.stdout.decode().strip())
+        self.assertEqual(signed.tx.serialize(), unsigned.tx.serialize())
+        ecdsa = signed.inputs[0].partial_sigs[segwit]
+        schnorr = signed.inputs[1].unknown[b'\x13']
+        funded = [scope.non_witness_utxo.vout[0] for scope in unsigned.inputs]
+        segwit_hash = unsigned.tx.sighash_segwit(0, script.p2pkh(segwit), funded[0].value)
+        taproot_hash = unsigned.tx.sighash_taproot(1, [o.script_pubkey for o in funded], [o.value for o in funded])
+        self.assertEqual(ecdsa[-1], 1)
+        self.assertTrue(segwit.verify(ec.Signature.parse(ecdsa[:-1]), segwit_hash))
+        taproot_output = ec.PublicKey.from_xonly(funded[1].script_pubkey.data[2:])
+        self.assertTrue(taproot_output.schnorr_verify(ec.SchnorrSig.parse(schnorr), taproot_hash))
+
+    def test_rejects_invalid_requests(self):
+        for error, alter in [
+            (b'full previous transactions', lambda p: setattr(p.inputs[1], 'non_witness_utxo', None)),
+            (b'Wrong previous transaction', lambda p: setattr(p.inputs[0].non_witness_utxo, 'locktime', 1)),
+            (b'Missing previous output', lambda p: setattr(p.inputs[0], 'vout', 1)),
+            (b'Conflicting UTXO data', lambda p: setattr(p.inputs[0].witness_utxo, 'value', 100_001)),
+            (b'Duplicate input', lambda p: setattr(p.inputs[1], 'txid', p.inputs[0].txid)),
+            (b'Outputs exceed inputs', lambda p: setattr(p.outputs[0], 'value', 100_001)),
+            (b'Amount out of range', lambda p: setattr(p.outputs[0], 'value', 21_000_000 * 100_000_000 + 1)),
+            (b'Unsupported output script', lambda p: setattr(p.outputs[0], 'script_pubkey', script.Script(b'\x6a'))),
+            (b'Unsupported sighash', lambda p: setattr(p.inputs[1], 'sighash_type', 0x81)),
+            (b'PSBT v2 transaction fields', lambda p: setattr(p.inputs[0], 'unknown', {b'\x0f': b'\x01\x00\x00\x00'})),
+        ]:
+            with self.subTest(error=error):
+                request, _ = fixture()
+                alter(request)
+                result = command([*SIGN, '--approve', '0' * 64], request.to_base64().encode())
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(result.stdout)
+
+    def test_network_and_approval_binding(self):
+        for args in [
+            ['btc', 'address', *MAIN, '--path', "m/84'/1'/0'/0/0"],
+            ['btc', 'xpub', '--network', 'signet', '--path', "m/86'/0'/0'"],
+            ['btc', 'address', '--path', "m/84'/0'/0'/0/0"],
+        ]:
+            result = command(args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+        for coin, network in [(1, 'mainnet'), (0, 'signet')]:
+            request, _ = fixture(coin)
+            result = command(['btc', 'review', '--network', network], request.to_base64().encode())
+            self.assertIn(b'path for the selected network', result.stderr)
+            self.assertEqual(result.returncode, 1)
+            self.assertFalse(result.stdout)
+        request, _ = fixture()
+        data = request.to_base64().encode()
+        suffix = ROOT.sec().hex().encode() + b'\n' + data
+        review = command(REVIEW, data)
+        self.assertEqual(review.returncode, 0, review.stderr)
+        self.assertEqual(review.stdout.strip(), hashlib.sha256(b'sigmoid-review-v1\nbtc:mainnet\n' + suffix).hexdigest().encode())
+        wrong_code = hashlib.sha256(b'sigmoid-review-v1\nbtc:signet\n' + suffix).hexdigest()
+        result = command([*SIGN, '--approve', wrong_code], data)
+        self.assertIn(b'Approval mismatch', result.stderr)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(result.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()

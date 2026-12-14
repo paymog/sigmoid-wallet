@@ -5,6 +5,8 @@ from check import check_substitution, command, invoke
 
 SEPOLIA = ['eth', 'sign', '--network', 'sepolia']
 HYPEREVM = ['hype', 'sign', '--network', 'testnet']
+ETH_MAINNET = ['eth', 'sign', '--network', 'mainnet']
+HYPEREVM_MAINNET = ['hype', 'sign', '--network', 'mainnet']
 TO = bytes.fromhex('12' * 20)
 FIELDS = (
     bytes.fromhex('83aa36a7'), b'\x80', bytes.fromhex('8477359400'),
@@ -28,12 +30,26 @@ HYPEREVM_SIGNED = (
     '80a0b9f3738668114142492c7efb6c2d49e4000a95fde31498e84ab4d5c25fb88d8d'
     '9f7de48f65fb9eac90cd7e258de2ac9b6bb5e43b32d80730555952dfb2f204d6'
 )
+ETH_MAINNET_SIGNED = (
+    '02f873018084773594008506fc23ac00825208941212121212121212121212121212121212121212'
+    '880de0b6b3a764000080c080a0fa6514ddf07e73a6ed3c6c160ed55e7953ee623ddbfd207fa356b37298615819'
+    'a00f4da37d3d6fc519bfcb5ff5c22d32e9ee49eb2a4f8eb2bd33328788691ab266'
+)
+HYPEREVM_MAINNET_SIGNED = (
+    '02f8758203e78084773594008506fc23ac00825208941212121212121212121212121212121212121212'
+    '880de0b6b3a764000080c080a0fedaef083c3f8bffd248069185810d4a2716fe411cc1c9e87a53484069870ef1'
+    'a02f8ba2fd1644bb1949fb6f79dab6c87d8628407e251ae9417de637d97ac51068'
+)
 
 
 def envelope(fields):
     body = b''.join(fields)
     length = bytes([0xc0 + len(body)]) if len(body) < 56 else bytes([0xf8, len(body)])
     return b'\x02' + length + body
+
+
+ETH_MAINNET_UNSIGNED = envelope((b'\x01', *FIELDS[1:]))
+HYPEREVM_MAINNET_UNSIGNED = envelope((b'\x82\x03\xe7', *FIELDS[1:]))
 
 
 def text(raw):
@@ -68,15 +84,23 @@ class EvmSigner(unittest.TestCase):
                 check_substitution(self, args, text(raw), text(raw.replace(TO, bytes.fromhex('ab' * 20))))
 
     def test_sign(self):
-        for args, unsigned, signed, amount, gas, tip, cap in (
-            (SEPOLIA, envelope(FIELDS), SEPOLIA_SIGNED, 10**18, 21000, 2*10**9, 30*10**9),
-            (HYPEREVM, HYPEREVM_UNSIGNED, HYPEREVM_SIGNED, 1 << 255, 22000, 1, 2),
+        for args, unsigned, signed, network, scope, amount, gas, tip, cap in (
+            (SEPOLIA, envelope(FIELDS), SEPOLIA_SIGNED, 'Ethereum Sepolia', 'ETH:11155111',
+             10**18, 21000, 2*10**9, 30*10**9),
+            (HYPEREVM, HYPEREVM_UNSIGNED, HYPEREVM_SIGNED, 'HyperEVM Testnet', 'HYPE:998',
+             1 << 255, 22000, 1, 2),
+            (ETH_MAINNET, ETH_MAINNET_UNSIGNED, ETH_MAINNET_SIGNED, 'Ethereum Mainnet', 'ETH:1',
+             10**18, 21000, 2*10**9, 30*10**9),
+            (HYPEREVM_MAINNET, HYPEREVM_MAINNET_UNSIGNED, HYPEREVM_MAINNET_SIGNED, 'HyperEVM Mainnet', 'HYPE:999',
+             10**18, 21000, 2*10**9, 30*10**9),
         ):
             with self.subTest(args=args):
                 result = invoke(args, data=text(unsigned))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, text(bytes.fromhex(signed)))
                 self.assertIn(('Destination: 0x' + TO.hex() + '\n').encode(), result.stderr)
+                self.assertIn(f'Network: {network}\n'.encode(), result.stderr)
+                self.assertIn(f'Review: {scope}  signer:'.encode(), result.stderr)
                 self.assertIn(f': {amount} wei\n'.encode(), result.stderr)
                 self.assertIn(f'Gas limit: {gas}\n'.encode(), result.stderr)
                 self.assertIn(f'Max priority fee: {tip} wei/gas\n'.encode(), result.stderr)
@@ -93,12 +117,31 @@ class EvmSigner(unittest.TestCase):
                 self.assertIn(f'Amount (ETH): {amount} wei\n'.encode(), result.stderr)
 
     def test_wrong_network(self):
-        for args, unsigned in ((SEPOLIA, HYPEREVM_UNSIGNED), (HYPEREVM, envelope(FIELDS))):
+        for args, unsigned in (
+            (SEPOLIA, HYPEREVM_UNSIGNED), (HYPEREVM, envelope(FIELDS)),
+            (ETH_MAINNET, envelope(FIELDS)), (SEPOLIA, ETH_MAINNET_UNSIGNED),
+            (HYPEREVM_MAINNET, HYPEREVM_UNSIGNED), (HYPEREVM, HYPEREVM_MAINNET_UNSIGNED),
+            (ETH_MAINNET, HYPEREVM_MAINNET_UNSIGNED), (HYPEREVM_MAINNET, ETH_MAINNET_UNSIGNED),
+        ):
             with self.subTest(args=args):
                 result = invoke(args, data=text(unsigned))
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertFalse(result.stdout)
                 self.assertIn(b'chain ID', result.stderr)
+
+    def test_testnet_scope_cannot_approve_mainnet(self):
+        for scope, args, unsigned in (
+            ('ETH:11155111', ETH_MAINNET, ETH_MAINNET_UNSIGNED),
+            ('HYPE:998', HYPEREVM_MAINNET, HYPEREVM_MAINNET_UNSIGNED),
+        ):
+            with self.subTest(args=args):
+                data = text(unsigned)
+                frame = f'sigmoid-review-v1\n{scope}\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n'.encode()
+                code = hashlib.sha256(frame + data.strip()).hexdigest()
+                result = command([*args, '--approve', code], data)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(b'Approval mismatch', result.stderr)
+                self.assertFalse(result.stdout)
 
     def test_refuses_malformed_transfers(self):
         unsigned = envelope(FIELDS)

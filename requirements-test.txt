@@ -1,0 +1,4 @@
+embit==0.8.0
+eth-account==0.13.7
+hyperliquid-python-sdk==0.24.1
+solders==0.29.0

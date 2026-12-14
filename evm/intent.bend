@@ -5,29 +5,54 @@ def Octets() -> Data:
   Wire.Octets
 
 type Network is Data:
+  Ethereum{}
   Sepolia{}
   HyperEVM{}
+  HyperEVMMainnet{}
 
 def chain(network: Network) -> Octets:
   match network:
+    case Ethereum{}:
+      [1n]
     case Sepolia{}:
       [170n, 54n, 167n]
     case HyperEVM{}:
       [3n, 230n]
+    case HyperEVMMainnet{}:
+      [3n, 231n]
 
 def symbol(network: Network) -> String:
   match network:
+    case Ethereum{}:
+      "ETH"
     case Sepolia{}:
       "ETH"
     case HyperEVM{}:
       "HYPE"
+    case HyperEVMMainnet{}:
+      "HYPE"
 
 def scope(network: Network) -> String:
   match network:
+    case Ethereum{}:
+      "ETH:1"
     case Sepolia{}:
       "ETH:11155111"
     case HyperEVM{}:
       "HYPE:998"
+    case HyperEVMMainnet{}:
+      "HYPE:999"
+
+def name(network: Network) -> String:
+  match network:
+    case Ethereum{}:
+      "Ethereum Mainnet"
+    case Sepolia{}:
+      "Ethereum Sepolia"
+    case HyperEVM{}:
+      "HyperEVM Testnet"
+    case HyperEVMMainnet{}:
+      "HyperEVM Mainnet"
 
 def Parse(-A: Data) -> Data:
   Result<&2, &2, String, A>

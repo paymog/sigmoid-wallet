@@ -55,7 +55,7 @@ def derive(+cmd: String, +net: Addr.Network, +path: String) -> IO(Unit):
     Input.check(Bool.or(account, String.eq(cmd, "address")), "Expected xpub or address")
     Input.bound_path(path)
     +steps : List<&2, Bip.Step> <- Input.require(List<&2, Bip.Step>, Bip.path.read(path), "Invalid path")
-    tap : Bool <- Input.require(Bool, Path.kind(steps, account), "Expected a BIP84 or BIP86 test network path")
+    tap : Bool <- Input.require(Bool, Path.kind(steps, account, net), "Expected a BIP84 or BIP86 path for the selected network")
     Input.check(String.eq(path, Bip.path.show(steps)), "Noncanonical path")
     seed : List<&2, Nat> <- Keys.seed()
     +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
@@ -74,21 +74,31 @@ def request(mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
     bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(root))
     +pub : List<&2, Nat> = Derive.public(bound)
     fp : List<&2, Nat> <- fingerprint(pub)
-    jobs : List<Sign.Job> <- Sign.prepare(root, fp, p, reviewed)
+    jobs : List<Sign.Job> <- Sign.prepare(root, fp, p, reviewed, net)
     Approval.authorize(mode, scope, Bytes.to_hex(Tx.to_bytes(pub)), text, u => Sign.send(p, jobs))
 
-def network(flag: String, +name: String) -> IO(Addr.Network):
+def network.name(name: String) -> IO(Addr.Network):
+  match name:
+    case "mainnet":
+      IO.pure(Addr.Network, Addr.Main{})
+    case "signet":
+      IO.pure(Addr.Network, Addr.Signet{})
+    case "regtest":
+      IO.pure(Addr.Network, Addr.Regtest{})
+    case _:
+      IO.die(Addr.Network, 1, "Use mainnet, signet, or regtest")
+
+def network(flag: String, name: String) -> IO(Addr.Network):
   do IO<Addr.Network>:
     Input.check(String.eq(flag, "--network"), "Expected --network")
-    Input.check(Bool.or(String.eq(name, "signet"), String.eq(name, "regtest")), "Use signet or regtest")
-    return Bool.pick(Addr.Network, String.eq(name, "signet"), Addr.Signet{}, Addr.Regtest{})
+    network.name(name)
 
 def run(args: List<String>) -> IO(Unit):
   match args:
     case Con{cmd, Nil{}}:
       do IO<Unit>:
         Input.check(String.eq(cmd, "--help"), "Run sigmoid btc --help for usage")
-        IO.print("Usage: sigmoid btc <xpub|address> --network <signet|regtest> --path PATH\n       sigmoid btc review --network <signet|regtest> < request.psbt\n       sigmoid btc sign --network <signet|regtest> --approve CODE < request.psbt\nSet SIGMOID_MNEMONIC and optionally SIGMOID_PASSPHRASE. Test keys only.")
+        IO.print("Usage: sigmoid btc <xpub|address> --network <mainnet|signet|regtest> --path PATH\n       sigmoid btc review --network <mainnet|signet|regtest> < request.psbt\n       sigmoid btc sign --network <mainnet|signet|regtest> --approve CODE < request.psbt\nEnter the mnemonic and optional passphrase at hidden terminal prompts.\nMainnet requires full previous transactions for every input. Check all outputs and the fee.\nA PSBT does not identify its network. Use separate keys for mainnet and test networks.")
     case Con{cmd, Con{flag, Con{+name, Nil{}}}}:
       do IO<Unit>:
         Input.check(String.eq(cmd, "review"), "Expected review, sign with --approve CODE, or a --path argument")
