@@ -4,6 +4,11 @@ from pathlib import Path
 import tempfile
 from threading import Thread
 import unittest
+import time
+
+from eth_account import Account
+from hyperliquid.utils.signing import sign_spot_transfer_action
+from check import PHRASE, check_substitution, invoke
 
 from test_hype import ACTION, MAINNET_ACTION
 from test_profiles import ETH, PATH
@@ -60,6 +65,45 @@ class Hyper(unittest.TestCase):
 
     def sync(self, start='0'):
         return wallet(*self.args, 'hyper-sync', 'alice', self.port, start)
+
+    def prepare(self, amount, dest=ACTION['destination'], plan='rent'):
+        return wallet(*self.args, 'hyper-prepare', 'alice', self.port, plan, dest, amount)
+
+    def payment(self, net):
+        self.action = MAINNET_ACTION if net == 'mainnet' else ACTION
+        self.create(net, net)
+        before = time.time_ns() // 1000000
+        result = self.prepare(self.action['amount'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        action = json.loads(result.stdout)
+        self.assertLessEqual(before, action['time'])
+        self.assertLessEqual(action['time'], time.time_ns() // 1000000)
+        self.assertEqual(action, dict(self.action, time=action['time']))
+        self.assertNotEqual(self.prepare('1', plan='duplicate').returncode, 0)
+        args = ['hype', 'sign', '--network', net]
+        check_substitution(self, args, result.stdout, json.dumps(dict(action, amount='1')).encode())
+        signed = invoke(args, result.stdout)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        Account.enable_unaudited_hdwallet_features()
+        account = Account.from_mnemonic(PHRASE, account_path=PATH)
+        signature = sign_spot_transfer_action(account, action.copy(), net == 'mainnet')
+        self.assertEqual(json.loads(signed.stdout), dict(action=action, nonce=action['time'], signature=signature))
+        return signed.stdout
+
+    def test_prepare(self):
+        for net in ('mainnet', 'testnet'):
+            self.payment(net)
+
+    def test_refusals(self):
+        self.create('refusals')
+        for dest in (ETH.lower(), '0x' + '00'*20, '0x12', ACTION['destination'].upper()):
+            self.assertNotEqual(self.prepare('1', dest).returncode, 0)
+        for value in ('0', '1.123456789', '1e5', '1000000000.12345678'):
+            self.assertNotEqual(self.prepare(value).returncode, 0)
+        self.action = MAINNET_ACTION
+        self.assertNotEqual(self.prepare('1').returncode, 0)
+        self.action = ACTION
+        self.assertEqual(self.prepare('1000000000.12345677').returncode, 0)
 
     def test_restore(self):
         for net, self.action in [('mainnet', MAINNET_ACTION), ('testnet', ACTION)]:

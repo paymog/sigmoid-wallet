@@ -287,6 +287,14 @@ Use a `hype` profile and a loopback proxy for the selected Hyperliquid network. 
 
 The last argument is the start time in milliseconds. A nonzero start or a full 2,000-row response marks the spot transfer history incomplete. To rebuild, import the public profile into a new database and sync again.
 
+Prepare a `spotSend` using the current system time in milliseconds. Use a lowercase destination and at most eight decimal places. The wallet rechecks available HYPE and allows one outstanding spot payment per sender and network.
+
+```sh
+./sigmoid-wallet --db public.db hyper-prepare alice 8080 rent "$TO" 1.23456789
+```
+
+Take the JSON action to the offline `hype` signer. Check the network, recipient, amount and nonce before approval.
+
 ## Test
 
 Run `bend PROOF.bend --verdict` for the approval laws. CI checks each `PROOF.bend` and `*-proof.bend` at the root and in the chain directories with a 6144 KiB stack.
