@@ -49,7 +49,7 @@ jobs:
           public="$RUNNER_TEMP/public"
           mkdir -p "$public"
           cp --parents wallet.bend wallet/*.bend address.bend input.bend decoding{,-json}.bend \
-            bitcoin/{address,tx,bip32,sighash,psbt}.bend {btc,evm}/path.bend btc/{descriptor,intent}.bend evm/{intent,wire}.bend \
+            bitcoin/{address,tx,bip32,sighash,psbt}.bend {btc,evm}/path.bend btc/{descriptor,intent}.bend evm/{intent,wire,encode}.bend \
             amount{,-word}.bend sol/address.bend "$public"
           (cd "$public" && timeout 300 bend wallet.bend -o sigmoid-wallet)
           cp "$public/sigmoid-wallet" .
@@ -76,6 +76,16 @@ jobs:
           sudo unshare --net -- sudo -u "$(id -un)" env BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
             "$RUNNER_TEMP/references/bin/python" -m unittest check test_*.py
           python -m unittest rpc_check evm_check
+      - name: Check native EVM payments on isolated Anvil
+        shell: bash
+        run: |
+          curl -fsSL https://registry.npmjs.org/@foundry-rs/anvil-linux-amd64/-/anvil-linux-amd64-1.5.1.tgz -o "$RUNNER_TEMP/anvil.tgz"
+          test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/anvil.tgz" | openssl base64 -A)" = '17AQOAcW1/iLQ9batoTWNMDp6hcCvh5rH0f5fkEzvsiv50Sq6Q4jyyGB30YEdQnHFkkmmQNKsZz/R1RhuyxJkg=='
+          tar -xzf "$RUNNER_TEMP/anvil.tgz" -C "$RUNNER_TEMP" package/bin/anvil
+          sudo unshare --net -- bash -ec '
+            ip link set lo up
+            exec sudo -u "$1" env PATH="$2" BEND_LIBCRYPTO="$3" python -m unittest anvil_check
+          ' _ "$(id -un)" "$RUNNER_TEMP/package/bin:$PATH" "$BEND_LIBCRYPTO"
       - name: Check BIP84 and BIP86 lifecycles and private signet with loopback only
         shell: bash
         run: |
