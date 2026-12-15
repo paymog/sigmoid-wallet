@@ -2,6 +2,7 @@ import Base
 import ./wallet/account.bend as Account
 import ./wallet/profile.bend as Profile
 import ./wallet/core.bend as Core
+import ./wallet/quote.bend as Quote
 import ./decoding.bend as Decode
 
 def usage() -> String:
@@ -16,6 +17,8 @@ def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
 
 def run(args: List<String>) -> IO(Unit):
   match args:
+    case [_, "btc", "fees", "--network", network, "--port", port, "--cookie", cookie, mode, value]:
+      Quote.run(network, port, cookie, mode, value)
     case [_, "btc", "check", "--network", network, "--port", port, "--cookie", cookie]:
       Core.check(network, port, cookie)
     case Con{_, Con{"--db", Con{file, args_tail}}}:
