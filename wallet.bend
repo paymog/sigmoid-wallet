@@ -15,6 +15,7 @@ import ./wallet/prepare.bend as Prepare
 import ./wallet/preflight.bend as Preflight
 import ./wallet/broadcast.bend as Broadcast
 import ./wallet/tracking.bend as Tracking
+import ./wallet/restore.bend as Restore
 import ./input.bend as Input
 import ./decoding.bend as Decode
 
@@ -34,6 +35,8 @@ def bitcoin(cmd: String, args: List<String>, file: String, name: String, network
       Broadcast.run(file, name, network, port, cookie)
     case "preflight" Nil{}:
       Preflight.run(file, name, network, port, cookie)
+    case "restore" tail:
+      Restore.run(tail, file, name, network, port, cookie)
     case "prepare" tail:
       Prepare.run(tail, file, name, network, port, cookie)
     case "sync" Con{wallet, Con{birthday, Con{gap, Nil{}}}}:
@@ -102,7 +105,7 @@ def run(args: List<String>) -> IO(Unit):
     case Con{_, Con{"btc", rest}}:
       node(rest)
     case Con{_, Con{"--db", Con{file, Con{+cmd, rest}}}}:
-      database(String.eq(cmd, "import-btc") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight") || String.eq(cmd, "broadcast"), cmd <> rest, file, cmd)
+      database(String.eq(cmd, "import-btc") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight") || String.eq(cmd, "broadcast") || String.eq(cmd, "restore"), cmd <> rest, file, cmd)
     case Con{_, Con{"--help", Nil{}}}:
       IO.print(usage())
     case Con{_, Con{"inspect", Con{chain, Con{"--network", Con{net, Con{address, Nil{}}}}}}}:

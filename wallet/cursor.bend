@@ -7,6 +7,11 @@ def get(change: Bool, state: Cursors) -> Nat:
   Cursors{external, internal} = state
   Bool.pick(Nat, change, internal, external)
 
+def restore(current: Cursors, saved: Cursors) -> Cursors:
+  Cursors{a, b} = current
+  Cursors{c, d} = saved
+  Cursors{Nat.max(a, c), Nat.max(b, d)}
+
 def advance(change: Bool, state: Cursors) -> Cursors:
   Cursors{+external, +internal} = state
   Bool.pick(Cursors, change, Cursors{external, 1n+internal}, Cursors{1n+external, internal})
