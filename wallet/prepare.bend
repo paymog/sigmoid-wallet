@@ -1,4 +1,6 @@
 import Base
+import ./coins.bend as Coins
+import ./control.bend as Control
 import ./core.bend as Core
 import ./store.bend as Store
 import ./tracking.bend as Tracking
@@ -69,7 +71,7 @@ def reserve(inputs: List<&2, Tx.TxIn>, +db: U32, +node: Core.Node, +tip: String,
         Store.execute(db, "INSERT INTO reservations VALUES(?,?,?,?)", [network, txid, Nat.show(index), id])
         reserve(tail, db, node, tip, network, id)
 
-def prepare(file: String, +name: String, +network: String, +node: Core.Node, +id: String, +rate: Nat, +cap: String, outputs: List<String>) -> IO(Unit):
+def prepare(+allowed: Maybe<&2, Control.Points>, list: String, file: String, +name: String, +network: String, +node: Core.Node, +id: String, +rate: Nat, +cap: String, outputs: List<String>) -> IO(Unit):
   do IO<Unit>:
     Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
     +payment : Payment.Payment <- Input.require(Payment.Payment, Payment.parse(outputs, network, Nat.show(rate), cap, 0n, 1n), "Invalid payment intent")
@@ -79,9 +81,12 @@ def prepare(file: String, +name: String, +network: String, +node: Core.Node, +id
     desc : String <- Store.scalar(db, "SELECT change FROM descriptors JOIN profiles USING(name) WHERE name=? AND network=?", [name, network])
     +tip : String <- Store.scalar(db, "SELECT tip FROM checkpoints WHERE name=?", [name])
     Discover.check_tip(node, tip)
+    rules : Control.Rules <- Coins.rules(db, name, allowed)
     candidates(db, name, network)
+    Store.execute(db, "DELETE FROM candidates WHERE txid||':'||vout IN (SELECT point FROM frozen WHERE name=?)", [name])
+    Coins.restrict(allowed, db, list)
     coins : List<&2, B.Funding> <- funds(db, net)
-    +encoded : String <- Build.construct(db, desc, net, coins, payment)
+    +encoded : String <- Build.construct(rules, db, desc, net, coins, payment)
     raw : P.Psbt <- Input.require(P.Psbt, P.parse.base64(encoded), "Invalid payment file")
     tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(raw), "Missing unsigned transaction")
     reserve(Tx.inputs(tx), db, node, tip, network, id)
@@ -111,9 +116,16 @@ def local(file: String, cancel: Bool, +id: String) -> IO(Unit):
     saved : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=? AND state='prepared'", [id])
     finish(cancel, db, id, saved)
 
+def constrained(only: Bool, first: String, +second: String, rest: List<String>, file: String, name: String, network: String, node: Core.Node, id: String, rate: Nat, cap: String) -> IO(Unit):
+  match only:
+    case True{}:
+      prepare(Some{String.split(second, ',')}, second, file, name, network, node, id, rate, cap, rest)
+    case False{}:
+      prepare(None{}, "", file, name, network, node, id, rate, cap, first <> second <> rest)
+
 def run(args: List<String>, file: String, name: String, +network: String, port: String, cookie: String) -> IO(Unit):
   match args:
-    case id <> mode <> text <> cap <> outputs:
+    case id <> mode <> text <> cap <> +first <> second <> rest:
       do IO<Unit>:
         +node : Core.Node <- Core.connect(network, port, cookie)
         +rate : Nat <- Quote.rate(mode, text, node)
@@ -121,6 +133,6 @@ def run(args: List<String>, file: String, name: String, +network: String, port: 
         result : Json.Val <- Core.require(reply)
         policy : Quote.Policy <- Quote.policy(result)
         Quote.check(policy, rate)
-        prepare(file, name, network, node, id, rate, cap, outputs)
+        constrained(String.eq(first, "--only"), first, second, rest, file, name, network, node, id, rate, cap)
     case _:
       IO.die(Unit, 2, "Expected PLAN (--rate SAT_VB | --blocks TARGET) MAX_FEE_SAT ADDRESS BTC ...")

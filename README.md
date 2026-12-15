@@ -172,6 +172,8 @@ Arguments are the network, whole sat/vB, maximum fee in satoshis, P2WPKH input c
 ./sigmoid-wallet --db public.db prepare savings --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" order1 --rate 2 1000 "$ADDRESS" 0.001 > unsigned.psbt
 ```
 
+Use `freeze NAME TXID:VOUT` or `unfreeze NAME TXID:VOUT` with `--db FILE`. Frozen coins stay visible in `utxos` but do not count toward spendable balance. To limit `prepare`, put `--only TXID:VOUT,TXID:VOUT` after the fee cap. Every listed coin must be available. The wallet can use a subset.
+
 To recover a lost database, repeat `btc xpub` offline with the original mnemonic, passphrase, network and account path. Import the two descriptors with `import-btc` in a new database. Before issuing addresses, run the following command with a fresh Core watch-only wallet:
 
 ```sh

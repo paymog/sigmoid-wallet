@@ -15,8 +15,25 @@ def check(db, port, cookie, address):
            f'-rpcport={port}', f'-rpccookiefile={cookie}', 'getrawmempool']
     before = subprocess.check_output(cli)
 
-    def prepare(name):
-        return wallet('--db', db, 'prepare', 'wpkh', *node, name, '--rate', '2', '1000', address, '0.0001')
+    def prepare(name, *only):
+        return wallet('--db', db, 'prepare', 'wpkh', *node, name, '--rate', '2', '1000', *only, address, '0.0001')
+
+    with sqlite3.connect(db) as conn:
+        point, = conn.execute("SELECT txid||':'||vout FROM ledger WHERE name='wpkh' AND status='confirmed'").fetchone()
+    assert not wallet('--db', db, 'freeze', 'wpkh', point).returncode
+    assert b'frozen' in wallet('--db', db, 'utxos', 'wpkh').stdout
+    assert b'Spendable: 0 sat' in wallet('--db', db, 'balance', 'wpkh').stdout
+    assert prepare('auto').returncode and prepare('manual', '--only', point).returncode
+    assert not wallet('--db', db, 'unfreeze', 'wpkh', point).returncode
+    for bad in ('', point + ',' + point, point + ',' + '00'*32 + ':0'):
+        assert prepare('bad', '--only', bad).returncode
+    manual = prepare('manual', '--only', point)
+    assert not manual.returncode, manual
+    vin, = psbt.PSBT.from_base64(manual.stdout.decode().strip()).tx.vin
+    assert f'{vin.txid.hex()}:{vin.vout}' == point
+    assert prepare('reserved', '--only', point).returncode
+    assert wallet('--db', db, 'freeze', 'wpkh', point).returncode
+    assert not wallet('--db', db, 'abandon', 'manual').returncode
 
     with sqlite3.connect(db) as conn:
         tip, = conn.execute("SELECT tip FROM checkpoints WHERE name='wpkh'").fetchone()
