@@ -2,6 +2,7 @@ from decimal import Decimal
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 
@@ -13,11 +14,11 @@ def check(db, port, cookie, pending, next_change):
         return subprocess.check_output(['./sigmoid-wallet', '--db', db, command, 'wpkh', *args],
                                        text=True, timeout=60).strip()
 
-    def rpc(*args):
+    def rpc(*args, account='sigmoid-scan'):
         cli = Path(os.getenv('CORE_BIN', '')) / 'bitcoin-cli'
         result = subprocess.check_output([str(cli), '-regtest', '-conf=/dev/null', f'-rpcport={port}',
-                                          f'-rpccookiefile={cookie}', '-rpcwallet=sigmoid-scan', *args])
-        return json.loads(result, parse_float=Decimal)
+                                          f'-rpccookiefile={cookie}', f'-rpcwallet={account}', *args])
+        return json.loads(result, parse_float=Decimal) if result.strip() else None
 
     wallet('sync', *node, 'sigmoid-scan', '0', '3')
     balance = wallet('balance')
@@ -36,6 +37,37 @@ def check(db, port, cookie, pending, next_change):
     assert wallet('change', *node) == next_change
     wallet('sync', *node, 'sigmoid-scan', '0', '3')
     assert (wallet('balance'), wallet('utxos'), wallet('history')) == (balance, coins, history)
+    disconnected = rpc('getblockchaininfo')['bestblockhash']
+    fork = rpc('getblockheader', disconnected)['previousblockhash']
+    rpc('invalidateblock', fork)
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TRIGGER interrupt_replay BEFORE INSERT ON journal BEGIN SELECT RAISE(FAIL,'interrupted replay'); END")
+    failed = subprocess.run(['./sigmoid-wallet', '--db', db, 'sync', 'wpkh', *node, 'sigmoid-scan', '0', '3'],
+                            text=True, capture_output=True, timeout=60)
+    assert failed.returncode and 'interrupted replay' in failed.stderr, failed
+    assert wallet('history') == history
+    with sqlite3.connect(db) as conn:
+        conn.execute('DROP TRIGGER interrupt_replay')
+    wallet('sync', *node, 'sigmoid-scan', '0', '3')
+    assert 'immature' not in wallet('history')
+    assert wallet('balance').endswith('Spendable: 0 sat')
+    rpc('reconsiderblock', fork)
+    wallet('sync', *node, 'sigmoid-scan', '0', '3')
+    assert (wallet('balance'), wallet('history')) == (balance, history)
+    with sqlite3.connect(db) as conn:
+        pair = conn.execute("SELECT receive,change FROM descriptors WHERE name='wpkh'").fetchone()
+    fresh = db + '.rescan'
+    subprocess.check_call(['./sigmoid-wallet', '--db', fresh, 'import-btc', 'wpkh', *node, *pair])
+    subprocess.check_call(['./sigmoid-wallet', '--db', fresh, 'sync', 'wpkh', *node, 'sigmoid-scan', '0', '3'])
+    for command in ('balance', 'history'):
+        clean = subprocess.check_output(['./sigmoid-wallet', '--db', fresh, command, 'wpkh'], text=True).strip()
+        assert wallet(command) == clean
+    assert wallet('change', *node) != next_change
+    replacement = rpc('bumpfee', pending, '{"fee_rate":10}', account='sigmoid-miner')['txid']
+    wallet('sync', *node, 'sigmoid-scan', '0', '3')
+    updated = wallet('history')
+    assert pending not in updated and replacement in updated, updated
+    assert wallet('balance') == balance
 
 
 if __name__ == '__main__':
