@@ -186,6 +186,8 @@ Only `broadcast` submits a payment. Pass the exact preflight hex on stdin. If th
 ./sigmoid-wallet --db public.db broadcast order1 --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" < checked.hex
 ```
 
+Run `sync` again, then `--db public.db status savings TXID`. The snapshot shows confirmation depth, pending or detached payments, and competing spends. A mempool rival is a replacement. A mined rival is a conflict. The spendable balance excludes reserved inputs. A confirmed spend releases its reservation. A reorg restores it if the spend leaves the chain.
+
 For supplied public funding records instead of the saved ledger:
 
 ```sh

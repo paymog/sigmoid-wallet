@@ -4,6 +4,7 @@ import ./core.bend as Core
 import ./watch.bend as Watch
 import ./discover.bend as Discover
 import ./reorg.bend as Reorg
+import ./tracking.bend as Tracking
 import ../input.bend as Input
 import bend-kit-json@0.7.3.3/json.bend as Json
 import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
@@ -92,5 +93,6 @@ def run(+file: String, +name: String, +network: String, +port: String, +cookie: 
     stage(db, node, name)
     Discover.check_tip(node, tip)
     publish(db, name, tip)
+    Tracking.record(db, name)
     Store.finish(db)
     IO.print("Synced " ++ tip)

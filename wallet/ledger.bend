@@ -4,6 +4,7 @@ import bend-kit-int@0.2.0.0/int.bend as Int
 
 type Status is Data:
   Pending{}
+  Reserved{}
   Immature{}
   Confirmed{}
   Spent{by: String}

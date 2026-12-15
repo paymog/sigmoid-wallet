@@ -1,6 +1,7 @@
 import Base
 import ./core.bend as Core
 import ./store.bend as Store
+import ./tracking.bend as Tracking
 import ./build.bend as Build
 import ./psbt.bend as B
 import ./profile.bend as Profile
@@ -15,11 +16,6 @@ import ../input.bend as Input
 import ../decoding.bend as Decode
 import bend-kit-json@0.7.3.3/json.bend as Json
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
-
-def schema(+db: U32) -> IO(Unit):
-  do IO<Unit>:
-    Store.execute(db, "CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY,name TEXT NOT NULL,network TEXT NOT NULL,tip TEXT NOT NULL,recipients TEXT NOT NULL,rate TEXT NOT NULL,cap TEXT NOT NULL,psbt TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'prepared')", [])
-    Store.execute(db, "CREATE TABLE IF NOT EXISTS reservations(network TEXT,txid TEXT,vout INTEGER,plan TEXT NOT NULL,PRIMARY KEY(network,txid,vout))", [])
 
 def candidates(+db: U32, name: String, network: String) -> IO(Unit):
   do IO<Unit>:
@@ -79,7 +75,7 @@ def prepare(file: String, +name: String, +network: String, +node: Core.Node, +id
     +payment : Payment.Payment <- Input.require(Payment.Payment, Payment.parse(outputs, network, Nat.show(rate), cap, 0n, 1n), "Invalid payment intent")
     +net : Addr.Network <- Build.network(network)
     +db : U32 <- Store.open(file)
-    schema(db)
+    Tracking.schema(db)
     desc : String <- Store.scalar(db, "SELECT change FROM descriptors JOIN profiles USING(name) WHERE name=? AND network=?", [name, network])
     +tip : String <- Store.scalar(db, "SELECT tip FROM checkpoints WHERE name=?", [name])
     Discover.check_tip(node, tip)
@@ -104,12 +100,14 @@ def finish(cancel: Bool, +db: U32, +id: String, saved: String) -> IO(Unit):
       do IO<Unit>:
         Store.execute(db, "UPDATE plans SET state='abandoned' WHERE id=?", [id])
         Store.execute(db, "DELETE FROM reservations WHERE plan=?", [id])
+        Store.execute(db, "DELETE FROM settled WHERE plan=?", [id])
         Store.finish(db)
         IO.print("Abandoned " ++ id)
 
 def local(file: String, cancel: Bool, +id: String) -> IO(Unit):
   do IO<Unit>:
     +db : U32 <- Store.open(file)
+    Tracking.schema(db)
     saved : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=? AND state='prepared'", [id])
     finish(cancel, db, id, saved)
 

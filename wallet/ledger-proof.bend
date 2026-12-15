@@ -71,6 +71,8 @@ def exact(+rows: L.Ledger, +total: Maybe<&2, Int.U64>) ->
       failed(credits(head <> rest))
     case Con{L.Coin{_, amount, L.Confirmed{}}, rest} Some{n}:
       exact(rest, L.add(n, amount))
+    case Con{L.Coin{_, _, L.Reserved{}}, rest} Some{n}:
+      exact(rest, Some{n})
     case Con{L.Coin{_, _, L.Pending{}}, rest} Some{n}:
       exact(rest, Some{n})
     case Con{L.Coin{_, _, L.Immature{}}, rest} Some{n}:
