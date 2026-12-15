@@ -156,6 +156,8 @@ Replace `discover` with `sync` to update the local ledger. This requires SQLite 
 
 `balance` counts only confirmed, mature, unspent outputs. `utxos` also shows pending and immature outputs. `history` includes spent outputs and the spending transaction IDs. Discovery advances each branch past observed addresses without rolling back local reservations.
 
+After a chain reorganization, run `sync` again. It finds the last common block, removes disconnected transactions and replays the active history. It checks pending spends against the local mempool. An interrupted replay leaves the previous snapshot available. Address reservations never roll back.
+
 ```sh
 ./sigmoid btc review --network signet < unsigned.psbt
 ./sigmoid btc sign --network signet --approve CODE < unsigned.psbt > signed.psbt
