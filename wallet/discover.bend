@@ -28,10 +28,13 @@ def record(used: Bool, db: U32, desc: String, index: Nat, address: String) -> IO
       Store.execute(db, "INSERT INTO activity(desc,idx,address) VALUES(?,?,?)", [desc, Nat.show(index), address])
 
 def checkpoint(scan: Scan, state: Gap.Progress, done: Bool) -> IO(Unit):
-  Scan{+db, _, desc, _, _, _, _, _} = scan
-  Gap.Progress{n, last} = state
+  Scan{+db, _, +desc, _, _, _, _, _} = scan
+  Gap.Progress{n, +last} = state
   do IO<Unit>:
     Store.execute(db, "UPDATE scans SET scanned=?,used_until=?,complete=? WHERE desc=?", [Nat.show(n), Nat.show(last), Bool.pick(String, done, "1", "0"), desc])
+    +key : String <- Reserve.identity(String.split(desc, ']'))
+    Store.execute(db, "UPDATE cursors SET external=max(external,CAST(? AS INTEGER)) WHERE xpub=? AND EXISTS(SELECT 1 FROM descriptors WHERE receive=?)", [Nat.show(last), key, desc])
+    Store.execute(db, "UPDATE cursors SET internal=max(internal,CAST(? AS INTEGER)) WHERE xpub=? AND EXISTS(SELECT 1 FROM descriptors WHERE change=?)", [Nat.show(last), key, desc])
     Store.execute(db, "COMMIT", [])
 
 def inspect(scan: Scan, state: Gap.Progress) -> IO(Gap.Progress):
