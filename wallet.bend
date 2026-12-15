@@ -22,6 +22,7 @@ import ./wallet/bump.bend as Bump
 import ./wallet/evm.bend as Evm
 import ./wallet/evm-sync.bend as EvmSync
 import ./wallet/erc20.bend as ERC
+import ./wallet/token-pay.bend as TokenPay
 import ./wallet/evm-pay.bend as EvmPay
 import ./wallet/evm-submit.bend as EvmSubmit
 import ./wallet/sol-sync.bend as SolSync
@@ -129,6 +130,8 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
           ERC.local(file, name, id)
         case ["evm-sync", name, port, genesis, count]:
           EvmSync.run(file, name, port, genesis, count)
+        case Con{"evm-token-prepare", rest}:
+          TokenPay.run(rest, file)
         case Con{"evm-prepare", rest}:
           EvmPay.run(rest, file)
         case ["evm-submit", id, port]:

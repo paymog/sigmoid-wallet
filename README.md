@@ -257,6 +257,8 @@ The wallet recovers the sender locally and checks the signed fields against the 
 
 After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refresh an ERC-20 balance. The local ID pins the network, genesis, contract and decimals. Use `-` for base units without a decimals call. `evm-token-show NAME ID` prints the last snapshot. Token names and symbols are not used.
 
+Run `evm-sync` and refresh the token at the same block. Use `evm-token-prepare NAME PORT PLAN ASSET TO UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` with hex quantities. The gas limit is 100,000. Take the output to the offline signer. Use `evm-submit` and `evm-status` as for native transfers. Simulation must return ABI `true` at preparation and before submission. A successful receipt confirms execution. Refresh balances to check the transfer.
+
 ## Solana snapshots
 
 Import the public fee-payer profile into a new database to restore it. Use a loopback RPC node for the profile's cluster. The wallet checks the [Solana SDK genesis hash](https://github.com/anza-xyz/solana-sdk/blob/master/cluster-type/src/lib.rs).

@@ -29,11 +29,11 @@ def address(data: Bytes.Bytes) -> IO(String):
 def pad(+xs: I.Octets, width: Nat) -> I.Octets:
   List.append(&2, Nat, List.replicate(Nat, Nat.sub(width, List.length(&2, Nat, xs)), 0n), xs)
 
-def check(sender: String, saved: String, +signed: String) -> IO(String):
+def check(sender: String, +saved: String, +signed: String) -> IO(String):
   do IO<String>:
-    Input.check(String.starts_with(signed, "0x") && Nat.is_le(String.length(signed), 488n), "Invalid signed envelope")
+    Input.check(String.starts_with(signed, "0x") && Nat.is_le(String.length(signed), 518n), "Invalid signed envelope")
     +raw : I.Octets <- Input.require(I.Octets, D.hex(String.drop(signed, 2n)), "Invalid hex")
-    +unsigned : I.Octets <- Input.require(I.Octets, D.hex(String.drop(saved, 2n)), "Invalid saved plan")
+    +unsigned : I.Octets <- Input.require(I.Octets, D.hex(String.drop(saved, Bool.pick(Nat, String.starts_with(saved, "erc20:"), 8n, 2n))), "Invalid saved plan")
     +payload : I.Octets <- Input.accepted(I.Octets, I.body(unsigned))
     body : I.Octets <- Input.accepted(I.Octets, I.body(raw))
     +sig : I.Octets = List.drop(&2, Nat, body, List.length(&2, Nat, payload))

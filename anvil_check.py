@@ -155,6 +155,57 @@ class Anvil(unittest.TestCase):
         self.assertNotIn('confirmed', self.status())
         self.assertNotIn(txid.encode(), self.sync())
 
+    def test_token_payment(self):
+        self.start('eth', 'sepolia', 11155111)
+        recipient = '0x' + '34' * 20
+        track = ('evm-token', 'alice', self.port, 'coin', TO, '6')
+        plan = ('evm-token-prepare', 'alice', self.port, 'rent', 'coin', recipient,
+                hex(VALUE), hex(TIP), hex(CAP), hex(CAP * 100000))
+
+        def install(scale=6, transfer='6024353354033355602435600435540160043555600160005260206000f3'):
+            # Storage is keyed by address. Only the test sender has initial funds.
+            code = '60003560e01c8063313ce56714601c576370a0823114602757603456'
+            code += '5b60' + f'{scale:02x}' + '60005260206000f35b6004355460005260206000f3'
+            self.rpc('anvil_setCode', TO, '0x' + code + '5b' + transfer)
+            self.rpc('evm_mine')
+
+        self.rpc('anvil_setStorageAt', TO, '0x' + ETH[2:].zfill(64), '0x' + f'{VALUE+5:064x}')
+        for bad in ('60006000fd', '600060005260206000f3'):
+            install(transfer=bad)
+            self.sync()
+            self.ok(*track)
+            self.refused(*plan)
+        install()
+        self.sync()
+        self.refused(*plan)
+        self.ok(*track)
+        self.refused(*plan[:-1], hex(CAP * 100000 - 1))
+        self.refused(*plan[:6], hex(VALUE + 6), *plan[7:])
+        unsigned = self.ok(*plan)
+        self.refused(*self.prepare(plan='native'))
+        args = ['eth', 'sign', '--network', 'sepolia']
+        wrong = invoke([*args, '--path', PATH[:-1] + '1'], unsigned)
+        self.assertEqual(wrong.returncode, 0, wrong.stderr)
+        self.assertNotEqual(self.submit(wrong.stdout).returncode, 0)
+        signed = invoke(args, unsigned)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        install(scale=7)
+        self.assertNotEqual(self.submit(signed.stdout).returncode, 0)
+        self.assertEqual(self.rpc('eth_getTransactionCount', ETH, 'pending'), '0x0')
+        install()
+        sent = self.submit(signed.stdout)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        txid = '0x' + keccak(bytes.fromhex(signed.stdout.decode().strip()[2:])).hex()
+        self.assertEqual(self.status(), txid + ' pending')
+        self.rpc('evm_mine')
+        receipt = self.rpc('eth_getTransactionReceipt', txid)
+        self.assertEqual(receipt['status'], '0x1')
+        self.assertIn(txid + ' confirmed at ', self.status())
+        for owner, units in ((ETH, 5), (recipient, VALUE)):
+            data = '0x70a08231' + owner[2:].zfill(64)
+            self.assertEqual(int(self.rpc('eth_call', {'to': TO, 'data': data}, 'latest'), 16), units)
+        self.assertIn(b'base units: 5 ', self.ok(*track))
+
     def test_token_balances(self):
         self.start('eth', 'sepolia', 11155111)
         other = '0x' + '34' * 20
