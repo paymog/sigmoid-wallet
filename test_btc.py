@@ -84,6 +84,30 @@ class BitcoinMainnet(unittest.TestCase):
             self.assertNotIn(b'RPC port', result.stderr)
             self.assertNotIn(account.to_base58().encode(), result.stderr)
 
+    def test_coin_selection(self):
+        from test_wallet import wallet
+        address = fixture()[0].tx.vout[0].script_pubkey.address(NETWORK)
+        def coin(value, index=0, kind=84, status='free'):
+            return f'{"01" * 32}:{index}:{value}:{kind}:{status}'
+        def select(*coins, cap=1000, purpose=84):
+            return wallet('select', 'mainnet', '1', str(cap), str(purpose), address, '0.0001', *coins)
+        exact = select(coin(10110))
+        self.assertEqual(exact.stdout.splitlines()[1:], [b'Fee: 110 sat', b'Change: 0 sat'])
+        for purpose, floor, fee in [(84, 294, 141), (86, 330, 153)]:
+            amount = 10000 + floor + fee
+            self.assertIn(f'Change: {floor} sat'.encode(), select(coin(amount), purpose=purpose).stdout)
+            small = select(coin(amount - 1), purpose=purpose)
+            self.assertEqual(small.stdout.decode().splitlines()[1:], [f'Fee: {fee + floor - 1} sat', 'Change: 0 sat'])
+            self.assertNotEqual(select(coin(amount - 1), cap=fee, purpose=purpose).returncode, 0)
+        for coins in [[], [coin(10109)], [coin(6000), coin(6000)], [coin(20000, status='locked')]]:
+            self.assertNotEqual(select(*coins).returncode, 0)
+        choices = [coin(20000, 2, status='pending'), coin(5000), coin(6000, 1, 86)]
+        mixed = select(*choices)
+        self.assertEqual(mixed.returncode, 0, mixed.stderr)
+        self.assertEqual(mixed.stdout, select(*choices).stdout)
+        self.assertEqual(mixed.stdout.decode().splitlines()[:2], ['01' * 32 + ':1', '01' * 32 + ':0'])
+        self.assertEqual(mixed.stdout.splitlines()[2:], [b'Fee: 199 sat', b'Change: 801 sat'])
+
     def test_payment_limits(self):
         from test_wallet import wallet
         request, keys = fixture()

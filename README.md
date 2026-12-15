@@ -166,6 +166,8 @@ Check a payment without opening a database or contacting Core:
 
 Arguments are the network, whole sat/vB, maximum fee in satoshis, P2WPKH input count, key-path P2TR input count and one or more `ADDRESS BTC` pairs. Use at most eight decimal places. The default dust floors are 294 sat for P2WPKH and 330 sat for P2TR. The weight bound includes only the listed outputs. Include a change output if needed. This checks a budget, not available funds or live node policy.
 
+`select NETWORK SAT_PER_VB MAX_FEE_SAT CHANGE_PURPOSE ADDRESS BTC COIN...` tries supplied coins in order. Each coin is `TXID:VOUT:SAT:PURPOSE:STATE`. Use a lowercase txid, purpose `84` or `86` and state `free`, `pending` or `locked`. Only free coins qualify. The first eligible prefix that covers the payment and fee wins. Excess below the change threshold goes to the fee only if the cap permits it. This calculation does not verify or reserve outpoints.
+
 ```sh
 ./sigmoid btc review --network signet < unsigned.psbt
 ./sigmoid btc sign --network signet --approve CODE < unsigned.psbt > signed.psbt
