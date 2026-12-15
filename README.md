@@ -253,6 +253,8 @@ Take the result to the offline signer for review. Preparation does not submit it
 
 The wallet recovers the sender locally and checks the signed fields against the saved plan. If the reply is lost, check status first. Repeat submission with the same bytes only if the transaction is missing and the nonce is free. A successful receipt can change after a reorganization.
 
+After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refresh an ERC-20 balance. The local ID pins the network, genesis, contract and decimals. Use `-` for base units without a decimals call. `evm-token-show NAME ID` prints the last snapshot. Token names and symbols are not used.
+
 ## Solana snapshots
 
 Import the public fee-payer profile into a new database to restore it. Use a loopback RPC node for the profile's cluster. The wallet checks the [Solana SDK genesis hash](https://github.com/anza-xyz/solana-sdk/blob/master/cluster-type/src/lib.rs).

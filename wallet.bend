@@ -21,6 +21,7 @@ import ./wallet/restore.bend as Restore
 import ./wallet/bump.bend as Bump
 import ./wallet/evm.bend as Evm
 import ./wallet/evm-sync.bend as EvmSync
+import ./wallet/erc20.bend as ERC
 import ./wallet/evm-pay.bend as EvmPay
 import ./wallet/evm-submit.bend as EvmSubmit
 import ./wallet/sol-sync.bend as SolSync
@@ -122,6 +123,10 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
           SolSubmit.run(False{}, file, id, port)
         case ["sol-show", name]:
           SolSync.local(file, name)
+        case ["evm-token", name, port, id, contract, scale]:
+          ERC.run(file, name, port, id, contract, scale)
+        case ["evm-token-show", name, id]:
+          ERC.local(file, name, id)
         case ["evm-sync", name, port, genesis, count]:
           EvmSync.run(file, name, port, genesis, count)
         case Con{"evm-prepare", rest}:

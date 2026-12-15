@@ -155,6 +155,42 @@ class Anvil(unittest.TestCase):
         self.assertNotIn('confirmed', self.status())
         self.assertNotIn(txid.encode(), self.sync())
 
+    def test_token_balances(self):
+        self.start('eth', 'sepolia', 11155111)
+        other = '0x' + '34' * 20
+
+        def install(addr, decimals, units):
+            def word(value):
+                return '7f' + f'{value:064x}' + '60005260206000f3'
+
+            scale = '60006000fd' if decimals is None else word(decimals)
+            code = '60003560e01c8063313ce567146042576395d89b411460' + f'{67+len(scale)//2:02x}' + '57'
+            code += word(units) + '5b' + scale + '5b' + word(int.from_bytes(b'USD'.ljust(32, b'\0'), 'big'))
+            self.rpc('anvil_setCode', addr, '0x' + code)
+            self.rpc('evm_mine')
+
+        install(TO, 0, 2**256 - 1)
+        install(other, 255, 0)
+        for token in (TO, other):
+            symbol = self.rpc('eth_call', {'to': token, 'data': '0x95d89b41'}, 'latest')
+            self.assertEqual(bytes.fromhex(symbol[2:]).rstrip(b'\0'), b'USD')
+        track = ('evm-token', 'alice', self.port)
+        first = self.ok(*track, 'usd', TO, '0')
+        self.assertIn(f'eth:sepolia {TO} decimals: 0 base units: {2**256-1} '.encode(), first)
+        self.refused(*track, 'usd', other, '0')
+        self.refused(*track, 'second', other, '256')
+        self.assertIn(b'decimals: 255 base units: 0 ', self.ok(*track, 'second', other, '255'))
+        install(TO, 1, 17)
+        self.refused(*track, 'usd', TO, '0')
+        self.assertEqual(self.ok('evm-token-show', 'alice', 'usd'), first)
+        unknown = '0x' + '56' * 20
+        install(unknown, None, 17)
+        self.refused(*track, 'unknown', unknown, '0')
+        self.assertIn(b'decimals: - base units: 17 ', self.ok(*track, 'unknown', unknown, '-'))
+        self.ok('create', 'bob', 'eth', '--network', 'mainnet', ETH, '--path', PATH)
+        self.refused('evm-token-show', 'bob', 'usd')
+        self.refused('evm-token', 'bob', self.port, 'usd', TO, '1')
+
     def test_ethereum(self):
         self.lifecycle('eth', 'sepolia', 11155111)
 
