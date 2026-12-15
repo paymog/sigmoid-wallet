@@ -223,6 +223,17 @@ Sigmoid signs matching BIP84 P2WPKH and BIP86 Taproot key-path inputs. It requir
 
 BIP143 does not commit to the amounts of other inputs. When Sigmoid signs a P2WPKH input, it requires the full previous transaction for each input it skips. Taproot default and ALL commit to all supplied input amounts and scripts. Neither signature type proves that a previous output exists on the network.
 
+## Ethereum and HyperEVM snapshots
+
+Use an `eth` or `hype` profile and a loopback JSON-RPC endpoint. Supply the genesis hash from an independent trusted source on the first sync. The database pins it to the profile.
+
+```sh
+./sigmoid-wallet --db public.db evm-sync alice 8545 "$GENESIS" 100
+./sigmoid-wallet --db public.db evm-show alice
+```
+
+The last argument selects the most recent 1–10000 blocks. Each sync replaces that window. History is incomplete unless the window reaches genesis. It includes successful top-level native transfers, not contract-internal movements. Balances and base fees are in wei at the displayed block. The pending nonce is a separate mempool observation.
+
 ## Test
 
 Run `bend PROOF.bend --verdict` for the approval laws. CI checks each `PROOF.bend` and `*-proof.bend` at the root and in the chain directories with a 6144 KiB stack.
