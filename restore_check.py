@@ -1,4 +1,6 @@
 from pathlib import Path
+import os
+from broadcast_check import isolated
 import sqlite3
 import subprocess
 import sys
@@ -9,6 +11,7 @@ from test_btc import ROOT
 
 
 def check(db, port, cookie):
+    isolated(os.environ['SIGMOID_TEST_ROOT'], port, db, cookie)
     node = ['--network', 'regtest', '--port', port, '--cookie', cookie]
     for name, purpose, scan in [('wpkh', 84, 'sigmoid-scan'), ('tr', 86, 'sigmoid-tap')]:
         export = command(['btc', 'xpub', '--network', 'regtest', '--path', f"m/{purpose}'/1'/0'"])
@@ -40,6 +43,10 @@ def check(db, port, cookie):
             assert 'Local labels' in result
             for cmd in ('balance', 'utxos', 'history'):
                 assert run(db, cmd) == run(fresh, cmd), cmd
+            with sqlite3.connect(db) as conn:
+                txid, = conn.execute('SELECT txid FROM submissions WHERE plan=?', ('replacement-' + name,)).fetchone()
+            assert f'{txid}:1 ' in run(fresh, 'utxos')
+            assert f'spent by {txid}' in run(fresh, 'history')
             if name == 'wpkh':
                 assert run(fresh, 'history').count('spent by') >= 2
             for cmd in ('receive', 'change'):

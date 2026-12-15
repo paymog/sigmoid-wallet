@@ -188,9 +188,10 @@ check_spend P2TR "$wallet86" "$tr_address"
 if [ "$mode" = regtest ]; then
     rpc -named createwallet wallet_name=sigmoid-tap disable_private_keys=true blank=true >/dev/null
     python3 preflight_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie" "$miner"
+    export SIGMOID_TEST_ROOT="$node_dir" SIGMOID_TEST_PORT="$port"
     python3 broadcast_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie" "$miner"
     for kind in wpkh tr; do
         rpc -named createwallet wallet_name="restore-$kind" disable_private_keys=true blank=true >/dev/null
     done
-    python3 restore_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie"
+    TMPDIR="$node_dir" python3 restore_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie"
 fi
