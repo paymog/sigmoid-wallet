@@ -24,6 +24,7 @@ import ./wallet/evm-submit.bend as EvmSubmit
 import ./wallet/sol-sync.bend as SolSync
 import ./wallet/sol-pay.bend as SolPay
 import ./wallet/sol-submit.bend as SolSubmit
+import ./wallet/hyper.bend as Hyper
 import ./input.bend as Input
 import ./decoding.bend as Decode
 
@@ -88,6 +89,10 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
   match online:
     case True{}:
       match args:
+        case ["hyper-sync", name, port, start]:
+          Hyper.run(file, name, port, start)
+        case ["hyper-show", name]:
+          Hyper.local(file, name)
         case ["sol-sync", name, port, limit]:
           SolSync.run(file, name, port, limit)
         case Con{"sol-prepare", rest}:
@@ -116,7 +121,7 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
-      account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-"), args, file, cmd)
+      account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), args, file, cmd)
     case True{}:
       match args:
         case cmd <> name <> "--network" <> network <> "--port" <> port <> "--cookie" <> cookie <> rest:

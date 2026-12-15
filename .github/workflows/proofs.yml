@@ -50,7 +50,7 @@ jobs:
           mkdir -p "$public"
           cp --parents wallet.bend wallet/*.bend wallet/{recover,verify}.{c,js} address.bend input.bend decoding{,-json}.bend \
             bitcoin/{address,tx,bip32,sighash,psbt}.bend {btc,evm}/path.bend btc/{descriptor,intent}.bend evm/{intent,wire,encode}.bend \
-            amount{,-word}.bend sol/{address,build,intent,message,wire,returned}.bend "$public"
+            amount{,-word}.bend hype/{intent,amount,asset}.bend sol/{address,build,intent,message,wire,returned}.bend "$public"
           (cd "$public" && timeout 300 bend wallet.bend -o sigmoid-wallet)
           cp "$public/sigmoid-wallet" .
       - name: Install native and reference libraries
@@ -75,7 +75,7 @@ jobs:
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" env BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
             "$RUNNER_TEMP/references/bin/python" -m unittest check test_*.py
-          python -m unittest rpc_check evm_check sol_check
+          python -m unittest rpc_check evm_check sol_check hyper_check
       - name: Check Solana submission against an isolated validator
         shell: bash
         run: |

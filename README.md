@@ -276,6 +276,17 @@ Submit only the signed base64 transaction. The wallet verifies the fee-payer sig
 
 After a lost reply, check status by signature. A missing transaction can be submitted again with the same bytes while its blockhash is valid. An expired transaction needs a new blockhash and fresh approval.
 
+## HyperCore spot snapshots
+
+Use a `hype` profile and a loopback proxy for the selected Hyperliquid network. The wallet checks the HYPE token ID and eight decimal places before reading the spot balance and subtracting holds.
+
+```sh
+./sigmoid-wallet --db public.db hyper-sync alice 8080 0 && \
+  ./sigmoid-wallet --db public.db hyper-show alice
+```
+
+The last argument is the start time in milliseconds. A nonzero start or a full 2,000-row response marks the spot transfer history incomplete. To rebuild, import the public profile into a new database and sync again.
+
 ## Test
 
 Run `bend PROOF.bend --verdict` for the approval laws. CI checks each `PROOF.bend` and `*-proof.bend` at the root and in the chain directories with a 6144 KiB stack.

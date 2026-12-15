@@ -1,0 +1,91 @@
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+import tempfile
+from threading import Thread
+import unittest
+
+from test_hype import ACTION, MAINNET_ACTION
+from test_profiles import ETH, PATH
+from test_wallet import wallet
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        result = self.server.respond(self.path, data)
+        if result is None:
+            return
+        body = json.dumps(result).encode()
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class Hyper(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        server = HTTPServer(('127.0.0.1', 0), Handler)
+        server.respond = self.respond
+        Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.port = str(server.server_port)
+        self.action = ACTION
+        self.scale = 8
+        self.balance = dict(coin='HYPE', token=150, total='1000000000.12345678', hold='0.00000001')
+        self.rows = [dict(time=1000, hash='0x' + '12'*32, delta=dict(type='spotTransfer', token='HYPE',
+            user=ETH, destination=ACTION['destination'], amount='1.23'))]
+
+    def respond(self, path, data):
+        assert path == '/info'
+        if data['type'] == 'spotMeta':
+            return dict(tokens=[dict(name='HYPE', index=150, tokenId=self.action['token'][5:], weiDecimals=self.scale)])
+        assert data['user'] == ETH.lower()
+        if data['type'] == 'spotClearinghouseState':
+            return dict(balances=[self.balance] if self.balance else [])
+        assert data['type'] == 'userNonFundingLedgerUpdates'
+        return [row for row in self.rows if row['time'] >= data['startTime']]
+
+    def create(self, name, net='testnet'):
+        self.args = ('--db', str(self.root / name))
+        result = wallet(*self.args, 'create', 'alice', 'hype', '--network', net, ETH, '--path', PATH)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def sync(self, start='0'):
+        return wallet(*self.args, 'hyper-sync', 'alice', self.port, start)
+
+    def test_restore(self):
+        for net, self.action in [('mainnet', MAINNET_ACTION), ('testnet', ACTION)]:
+            for db in ('saved', 'fresh'):
+                self.create(net + db, net)
+                report = self.sync()
+                self.assertEqual(report.returncode, 0, report.stderr)
+                self.assertEqual(report.stdout.decode().splitlines(), [self.action['token'],
+                    'Available (10^-8 HYPE): 100000000012345677', 'Transfer history: complete',
+                    f"1000 {self.rows[0]['hash']} {ETH.lower()} -> {ACTION['destination']} 1.23 HYPE"])
+                self.assertEqual(wallet(*self.args, 'hyper-show', 'alice').stdout, report.stdout)
+
+    def test_partial_and_invalid(self):
+        self.create('partial')
+        report = self.sync('1001')
+        self.assertIn(b'history: incomplete', report.stdout, report.stderr)
+        self.action = MAINNET_ACTION
+        self.assertNotEqual(self.sync().returncode, 0)
+        self.action = ACTION
+        self.scale = 6
+        self.assertNotEqual(self.sync().returncode, 0)
+        self.scale = 8
+        original = self.balance
+        for bad in [dict(token=2), dict(total='1e6'), dict(total='0'), dict(hold='0.000000001')]:
+            self.balance = dict(original, **bad)
+            self.assertNotEqual(self.sync().returncode, 0)
+        self.assertEqual(wallet(*self.args, 'hyper-show', 'alice').stdout, report.stdout)
+        self.balance = None
+        self.assertIn(b'HYPE): 0', self.sync().stdout)
