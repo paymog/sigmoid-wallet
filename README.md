@@ -247,7 +247,7 @@ For an end-to-end Bitcoin test, put Bitcoin Core 30.2 binaries and `jq` on PATH:
   ./core-test.sh private-signet
 ```
 
-Each run starts a disconnected node, imports both descriptors into a watch-only wallet, mines disposable coins and signs two spends. Core must finalize both and return `allowed: true` from `testmempoolaccept`. No transaction is broadcast. For a funded public signet wallet, see `./core-test.sh --help`.
+Both modes start disconnected nodes and check signed BIP84 and BIP86 spends. Only disposable regtest submits transactions. It checks preparation, offline approval, lost replies, fee replacement, confirmation, rollback and recovery in fresh databases. Private signet stops at mempool acceptance. CI runs both modes with only loopback enabled. For a funded public signet wallet, see `./core-test.sh --help`.
 
 ## Adding a chain
 
