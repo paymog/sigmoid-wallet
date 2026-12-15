@@ -158,6 +158,14 @@ Replace `discover` with `sync` to update the local ledger. This requires SQLite 
 
 After a chain reorganization, run `sync` again. It finds the last common block, removes disconnected transactions and replays the active history. It checks pending spends against the local mempool. An interrupted replay leaves the previous snapshot available. Address reservations never roll back.
 
+Check a payment without opening a database or contacting Core:
+
+```sh
+./sigmoid-wallet payment mainnet 2 1000 1 1 "$ADDRESS" 0.001
+```
+
+Arguments are the network, whole sat/vB, maximum fee in satoshis, P2WPKH input count, key-path P2TR input count and one or more `ADDRESS BTC` pairs. Use at most eight decimal places. The default dust floors are 294 sat for P2WPKH and 330 sat for P2TR. The weight bound includes only the listed outputs. Include a change output if needed. This checks a budget, not available funds or live node policy.
+
 ```sh
 ./sigmoid btc review --network signet < unsigned.psbt
 ./sigmoid btc sign --network signet --approve CODE < unsigned.psbt > signed.psbt

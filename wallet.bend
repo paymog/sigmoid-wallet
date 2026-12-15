@@ -8,6 +8,7 @@ import ./wallet/reserve.bend as Reserve
 import ./wallet/discover.bend as Discover
 import ./wallet/sync.bend as Sync
 import ./wallet/report.bend as Report
+import ./wallet/paycheck.bend as Pay
 import ./decoding.bend as Decode
 
 def usage() -> String:
@@ -59,6 +60,8 @@ def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Un
 
 def run(args: List<String>) -> IO(Unit):
   match args:
+    case Con{_, Con{"payment", rest}}:
+      Pay.run(rest)
     case [_, "btc", "fees", "--network", network, "--port", port, "--cookie", cookie, mode, value]:
       Quote.run(network, port, cookie, mode, value)
     case [_, "btc", "check", "--network", network, "--port", port, "--cookie", cookie]:

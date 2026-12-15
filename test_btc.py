@@ -84,6 +84,27 @@ class BitcoinMainnet(unittest.TestCase):
             self.assertNotIn(b'RPC port', result.stderr)
             self.assertNotIn(account.to_base58().encode(), result.stderr)
 
+    def test_payment_limits(self):
+        from test_wallet import wallet
+        request, keys = fixture()
+        addr = request.tx.vout[0].script_pubkey.address(NETWORK)
+        tr = script.p2tr(keys[1]).address(NETWORK)
+
+        def payment(*outputs, rate='2', cap='1000', network='mainnet', a='1', b='1'):
+            return wallet('payment', network, rate, cap, a, b, *outputs)
+
+        for dst, amount in [(addr, '0.00000294'), (tr, '0.00000330')]:
+            result = payment(dst, amount)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        for result in [payment(addr, '0'), payment(addr, '0.00000293'), payment(tr, '0.00000329'),
+                       payment(addr, '1.000000001'), payment(addr, '1', network='regtest'),
+                       payment(addr, '21000000'), payment(addr, '11000000', tr, '11000000'),
+                       payment(addr, '18446744073709551617'), payment(addr, '1', cap='10'),
+                       payment(addr, '1', rate='0'), payment(addr, '1', rate='4294967296'),
+                       payment(addr, '1', a='0', b='0'), payment(addr, '1', a='1731'),
+                       payment(addr, '1', cap='18446744073709551616'), payment()]:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+
     def test_review_and_sign_mixed_psbt(self):
         unsigned, (segwit, _) = fixture()
         result = invoke(SIGN, unsigned.to_base64().encode())
@@ -102,6 +123,21 @@ class BitcoinMainnet(unittest.TestCase):
         segwit_hash = unsigned.tx.sighash_segwit(0, script.p2pkh(segwit), funded[0].value)
         taproot_hash = unsigned.tx.sighash_taproot(1, [o.script_pubkey for o in funded], [o.value for o in funded])
         self.assertEqual(ecdsa[-1], 1)
+        from test_wallet import wallet
+        final = signed.tx
+        base_size = len(final.serialize())
+        final.vin[0].witness = tx.Witness([ecdsa, segwit.sec()])
+        final.vin[1].witness = tx.Witness([schnorr])
+        actual = 3 * base_size + len(final.serialize())
+        args = [v for o in final.vout for v in (o.script_pubkey.address(NETWORK), f'{o.value / 10**8:.8f}')]
+        result = wallet('payment', 'mainnet', '2', '1000', '1', '1', *args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        total, weight, fee = result.stdout.decode().splitlines()
+        self.assertEqual(total, 'Recipients: 299700 sat')
+        upper = int(weight.split()[-2])
+        self.assertLessEqual(actual, upper)
+        self.assertLessEqual(upper - actual, 4)
+        self.assertEqual(fee, f'Budgeted fee: {2 * ((upper + 3) // 4)} sat')
         self.assertTrue(segwit.verify(ec.Signature.parse(ecdsa[:-1]), segwit_hash))
         taproot_output = ec.PublicKey.from_xonly(funded[1].script_pubkey.data[2:])
         self.assertTrue(taproot_output.schnorr_verify(ec.SchnorrSig.parse(schnorr), taproot_hash))
