@@ -1,0 +1,27 @@
+import Base
+import ./wallet/account.bend as Account
+import ./decoding.bend as Decode
+
+def usage() -> String:
+  "Usage: sigmoid-wallet inspect <btc|eth|sol|hype> --network NETWORK ADDRESS"
+
+def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
+  match result:
+    case None{}:
+      IO.die(Unit, 1, "Invalid public address or unsupported network")
+    case Some{Account.Account{chain, network, address, kind, payload}}:
+      IO.print(chain ++ ":" ++ network ++ " " ++ kind ++ " " ++ address ++ "\n" ++ Decode.hex_encode(payload))
+
+def run(args: List<String>) -> IO(Unit):
+  match args:
+    case Con{_, Con{"--help", Nil{}}}:
+      IO.print(usage())
+    case Con{_, Con{"inspect", Con{chain, Con{"--network", Con{net, Con{address, Nil{}}}}}}}:
+      show(Account.inspect(chain, net, address))
+    case _:
+      IO.die(Unit, 2, usage())
+
+def main() -> IO(Unit):
+  do IO<Unit>:
+    args : List<String> <- IO.args()
+    run(args)

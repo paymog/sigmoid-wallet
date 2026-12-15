@@ -1,0 +1,56 @@
+import os
+import subprocess
+import unittest
+
+from embit import script
+from solders.pubkey import Pubkey
+
+from check import BINARY, PHRASE, command
+
+
+def wallet(*args):
+    return subprocess.run([BINARY.with_name('sigmoid-wallet'), *args], start_new_session=True,
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=5,
+                          env=dict(os.environ, SIGMOID_MNEMONIC=PHRASE))
+
+
+class PublicInspection(unittest.TestCase):
+    def test_signer_addresses(self):
+        for chain, network, path, kind in [
+            ('btc', 'mainnet', "m/84'/0'/0'/0/0", 'P2WPKH'),
+            ('btc', 'signet', "m/86'/1'/0'/0/0", 'P2TR'),
+            ('btc', 'regtest', "m/84'/1'/0'/0/0", 'P2WPKH'),
+            ('sol', 'devnet', None, 'public-key'),
+            ('sol', 'mainnet', None, 'public-key'),
+            ('eth', 'sepolia', None, 'EVM'), ('eth', 'mainnet', None, 'EVM'),
+            ('hype', 'testnet', None, 'EVM'), ('hype', 'mainnet', None, 'EVM'),
+        ]:
+            with self.subTest(chain=chain, network=network):
+                opts = ['--network', network]
+                result = command([chain, 'address', *opts, *(['--path', path] if path else [])])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                address = result.stdout.decode().strip()
+                inspected = wallet('inspect', chain, *opts, address)
+                self.assertEqual(inspected.returncode, 0, inspected.stderr)
+                if chain == 'btc':
+                    payload = script.address_to_scriptpubkey(address).data.hex()
+                elif chain == 'sol':
+                    payload = bytes(Pubkey.from_string(address)).hex()
+                else:
+                    payload = address[2:].lower()
+                self.assertEqual(inspected.stdout.decode().splitlines(),
+                                 [f'{chain}:{network} {kind} {address}', payload])
+
+    def test_rejects_private_or_malformed_input(self):
+        for args in [('sign',), ('btc', 'review', '--network', 'mainnet'),
+                     ('inspect', 'eth', '--network', 'mainnet', PHRASE),
+                     ('inspect', 'eth', '--network', 'sepolia', '0x' + 'aa' * 32),
+                     ('inspect', 'eth', '--network', 'devnet', '0x' + 'aa' * 20),
+                     ('inspect', 'hype', '--network', 'mainnet', 'zz' + 'aa' * 20),
+                     ('inspect', 'sol', '--network', 'mainnet', '1' * 64),
+                     ('inspect', 'btc', '--network', 'mainnet', 'tb1qw0za5zsr6tggqwmnruzzg2a5pnkjlzau6p8jlm')]:
+            with self.subTest(command=args[0]):
+                result = wallet(*args)
+                self.assertIn(result.returncode, (1, 2))
+                self.assertFalse(result.stdout)
+                self.assertNotIn(PHRASE.encode(), result.stderr)
