@@ -63,6 +63,53 @@ class Solana(unittest.TestCase):
     def sync(self, limit='3'):
         return wallet(*self.args, 'sol-sync', 'payer', self.port, limit)
 
+    def test_tokens(self):
+        self.create('tokens')
+        program = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
+        owner = SOL.split(':')[3]
+        mint, account, other, second = [str(Pubkey.from_bytes(bytes([i])*32)) for i in range(1, 5)]
+        scale, units = 0, 2**64 - 1
+        actual = owner
+
+        def respond(method, args):
+            if method != 'getMultipleAccounts':
+                return self.respond(method, args)
+            keys, config = args
+            assert config == {'commitment': 'finalized', 'encoding': 'jsonParsed'}
+            info = dict(mint=keys[0], owner=actual, state='initialized',
+                        tokenAmount=dict(amount=str(units), decimals=scale))
+            metadata = dict(isInitialized=True, decimals=scale)
+            if symbol:
+                metadata['symbol'] = symbol
+            return dict(value=[
+                dict(owner=program, space=82, data=dict(parsed=dict(type='mint', info=metadata))),
+                dict(owner=program, space=165, data=dict(parsed=dict(type='account', info=info)))])
+
+        self.server.respond = respond
+
+        def track(label='one', m=mint, a=account):
+            return wallet(*self.args, 'sol-token', 'payer', self.port, label, m, a)
+
+        symbol = 'USD'
+        saved = track()
+        self.assertIn(f'devnet mint: {mint} account: {account} decimals: 0 base units: {units}'.encode(),
+                      saved.stdout, saved.stderr)
+        scale, units = 255, 0
+        self.assertNotEqual(track('one', other, second).returncode, 0)
+        self.assertIn(other.encode(), track('two', other, second).stdout)
+        self.assertNotEqual(track().returncode, 0)
+        symbol = None
+        self.assertIn(b'decimals: 255 base units: 0', track('two', other, second).stdout)
+        scale = 256
+        self.assertNotEqual(track('bad', other, mint).returncode, 0)
+        scale, units = 0, 2**64
+        self.assertNotEqual(track().returncode, 0)
+        units, actual = 10, other
+        self.assertNotEqual(track().returncode, 0)
+        actual, self.genesis = owner, MAIN
+        self.assertNotEqual(track().returncode, 0)
+        self.assertEqual(wallet(*self.args, 'sol-token-show', 'payer', 'one').stdout, saved.stdout)
+
     def test_restore(self):
         for net, self.genesis in [('mainnet', MAIN), ('devnet', DEV)]:
             for db in ('original', 'restore'):

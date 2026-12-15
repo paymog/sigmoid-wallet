@@ -286,6 +286,8 @@ Submit only the signed base64 transaction. The wallet verifies the fee-payer sig
 
 After a lost reply, check status by signature. A missing transaction can be submitted again with the same bytes while its blockhash is valid. An expired transaction needs a new blockhash and fresh approval.
 
+Use `sol-token NAME PORT ID MINT TOKEN_ACCOUNT` to track one classic SPL account. `sol-token-show NAME ID` shows its last finalized balance in base units. The ID pins the cluster, mint, account and decimals. The account must belong to the profile. Symbols and names are ignored. Token-2022 is not supported.
+
 ## HyperCore spot snapshots
 
 Use a `hype` profile and a loopback proxy for the selected Hyperliquid network. The wallet checks the HYPE token ID and eight decimal places before reading the spot balance and subtracting holds.
