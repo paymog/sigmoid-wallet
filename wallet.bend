@@ -41,18 +41,21 @@ def bitcoin(cmd: String, args: List<String>, file: String, name: String, network
     case _ _:
       IO.die(Unit, 2, "Only import-btc takes a receive and change descriptor")
 
+def saved(plan: Bool, file: String, +cmd: String, name: String) -> IO(Unit):
+  match plan:
+    case True{}:
+      Prepare.local(file, String.eq(cmd, "abandon"), name)
+    case False{}:
+      Report.run(file, cmd, name)
+
 def local(report: Bool, args: List<String>, file: String) -> IO(Unit):
   match report:
     case False{}:
       Profile.run(args, file)
     case True{}:
       match args:
-        case ["abandon", id]:
-          Prepare.local(file, True{}, id)
-        case ["export-psbt", id]:
-          Prepare.local(file, False{}, id)
-        case [cmd, name]:
-          Report.run(file, cmd, name)
+        case [+cmd, name]:
+          saved(String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt"), file, cmd, name)
         case _:
           IO.die(Unit, 2, "Expected profile name")
 
