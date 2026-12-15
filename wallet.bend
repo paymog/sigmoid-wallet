@@ -29,6 +29,7 @@ import ./wallet/sol-sync.bend as SolSync
 import ./wallet/sol-pay.bend as SolPay
 import ./wallet/sol-submit.bend as SolSubmit
 import ./wallet/spl.bend as Spl
+import ./wallet/spl-pay.bend as SplPay
 import ./wallet/hyper.bend as Hyper
 import ./wallet/hyper-pay.bend as HyperPay
 import ./wallet/hyper-submit.bend as HyperSubmit
@@ -117,6 +118,8 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
           Hyper.local(file, name)
         case ["sol-sync", name, port, limit]:
           SolSync.run(file, name, port, limit)
+        case Con{"sol-token-prepare", rest}:
+          SplPay.run(rest, file)
         case Con{"sol-prepare", rest}:
           SolPay.run(rest, file)
         case ["sol-submit", id, port]:
