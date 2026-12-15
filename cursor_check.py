@@ -1,0 +1,45 @@
+from concurrent.futures import ThreadPoolExecutor
+import sqlite3
+import sys
+
+from embit import descriptor, networks
+from test_wallet import wallet
+
+
+def check(db, name, network, port, cookie, receive, change):
+    node = ['--network', network, '--port', port, '--cookie', cookie]
+    net = networks.NETWORKS['regtest' if network == 'regtest' else 'test']
+
+    def issue(branch, profile=name, fail=False):
+        result = wallet('--db', db, branch, profile, *node)
+        if fail:
+            assert result.returncode != 0 and not result.stdout, result
+            return
+        assert result.returncode == 0, result.stderr
+        return result.stdout.decode().strip()
+
+    external = descriptor.Descriptor.from_string(receive)
+    internal = descriptor.Descriptor.from_string(change)
+    with ThreadPoolExecutor(4) as pool:
+        addresses = list(pool.map(issue, ['receive'] * 4))
+    assert set(addresses) == {external.derive(i).address(net) for i in range(4)}
+    assert issue('change') == internal.derive(0).address(net)
+    alias = name + '_alias'
+    result = wallet('--db', db, 'import-btc', alias, *node, receive, change)
+    assert result.returncode == 0, result.stderr
+    assert issue('receive', alias) == external.derive(4).address(net)
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TRIGGER refuse BEFORE UPDATE ON cursors BEGIN SELECT RAISE(FAIL,'failed write'); END")
+    issue('receive', fail=True)
+    with sqlite3.connect(db) as conn:
+        conn.execute('DROP TRIGGER refuse')
+    assert issue('receive') == external.derive(5).address(net)
+    key = receive.split(']')[1].split('/')[0]
+    with sqlite3.connect(db) as conn:
+        conn.execute('UPDATE cursors SET external=2147483648 WHERE xpub=?', (key,))
+    issue('receive', fail=True)
+    assert issue('change') == internal.derive(1).address(net)
+
+
+if __name__ == '__main__':
+    check(*sys.argv[1:])

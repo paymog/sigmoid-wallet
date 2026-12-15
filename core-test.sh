@@ -114,6 +114,7 @@ account() {
     if [ "$mode" != signet ]; then
         ./sigmoid-wallet --db "$node_dir/public.db" import-btc "$kind" --network "$network" \
             --port "$port" --cookie "$node_dir/$network/.cookie" "$receive" "$change" >&2 || die "Descriptor import failed"
+        python3 cursor_check.py "$node_dir/public.db" "$kind" "$network" "$port" "$node_dir/$network/.cookie" "$receive" "$change" || die "Cursor check failed"
     fi
     printf '%s\n' "$receive"
 }

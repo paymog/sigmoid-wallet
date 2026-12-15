@@ -48,6 +48,7 @@ def open(+file: String) -> IO(U32):
   do IO<U32>:
     Input.check(Bool.not(String.eq(file, "") || String.eq(file, ":memory:")), "Specify a persistent wallet database")
     +db : U32 <- IO.try(U32, SQL.db.open(file))
+    execute(db, "PRAGMA busy_timeout=5000", [])
     execute(db, "BEGIN IMMEDIATE", [])
     version : String <- scalar(db, "SELECT CAST(user_version AS TEXT) FROM pragma_user_version", [])
     schema(version, db)
