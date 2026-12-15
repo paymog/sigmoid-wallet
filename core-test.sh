@@ -87,6 +87,7 @@ require_watch_wallet() {
 
 if [ "$mode" != signet ]; then
     ./sigmoid-wallet btc check --network "$network" --port "$port" --cookie "$node_dir/$network/.cookie"
+    ./sigmoid-wallet btc fees --network "$network" --port "$port" --cookie "$node_dir/$network/.cookie" --rate 2
     rpc -named createwallet wallet_name="$wallet84" disable_private_keys=true blank=true >/dev/null
     rpc createwallet sigmoid-miner >/dev/null
     miner=$(wallet_rpc sigmoid-miner getnewaddress)

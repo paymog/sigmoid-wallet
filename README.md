@@ -68,6 +68,8 @@ Use `--db FILE` to store public addresses and their derivation paths in SQLite. 
 
 Use a trusted local Core node with cookie authentication. The client uses `/usr/bin/curl` on IPv4 loopback without proxies or redirects. It checks the chain name and genesis hash. Signet challenges share a genesis hash, so this does not identify a particular private signet. Each request has a two-second timeout and a 64 KiB response limit. The check does not open a wallet or submit a transaction.
 
+Use `btc fees` with the same connection flags and `--blocks 6` to request a six-block estimate. If Core has no estimate, supply `--rate 2` instead for an explicit 2 sat/vB. Sigmoid rounds estimates up to whole sat/vB, shows both policy minimums in sat/kvB and refuses rates below either. Core quotes must fit in 32-bit sat/kvB and use at most eight decimal places in BTC/kvB.
+
 ## Signing
 
 Run `review` first. It prints the details to stderr and a SHA-256 code to stdout without signing. Check the signer, network, recipients, amounts and fees independently. Only then pass that code to `sign --network NETWORK --approve CODE` with the same input. The code covers the signing scope, public key or address and input text after trimming outer whitespace. A code is reusable and anyone can compute it. It detects changed requests, not permission from a person. Never accept a code from the transaction creator.

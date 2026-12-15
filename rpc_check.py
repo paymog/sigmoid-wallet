@@ -65,6 +65,26 @@ class Core(unittest.TestCase):
         self.assertEqual(self.server.calls, [('getblockchaininfo', []), ('getblockhash', [0])])
         self.assertEqual(result.stdout.strip(), b'Bitcoin Core: regtest')
 
+    def test_fee_units(self):
+        node = [rpc({'chain': 'regtest'}), rpc(GENESIS)]
+        policy = (200, b'{"id":"sigmoid","jsonrpc":"2.0","result":{"mempoolminfee":0.00001000,"minrelaytxfee":0.00000100}}')
+        for raw, rounded in [('0.00002000', 2), ('0.00002001', 3), ('0.00000001', 1), ('42.94967295', 4294968)]:
+            quote = (200, b'{"id":"sigmoid","jsonrpc":"2.0","result":{"feerate":' + raw.encode() + b'}}')
+            result = self.query(node + [quote, policy], 'fees', '--blocks', '6')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.decode().splitlines(), [
+                f'Rate: {rounded} sat/vB', 'Mempool minimum: 1000 sat/kvB', 'Relay minimum: 100 sat/kvB'])
+            self.assertEqual(self.server.calls[-2:], [('estimatesmartfee', [6]), ('getmempoolinfo', [])])
+        self.assertIn(b'--rate', self.query(node + [rpc({'errors': ['No estimate']})], 'fees', '--blocks', '6').stderr)
+        self.assertIn(b'Rate: 2 sat/vB', self.query(node + [policy], 'fees', '--rate', '2').stdout)
+        for raw in ['0', '-1', '0.000000001', '42.94967296', '99999999999999999999', '"1"']:
+            quote = (200, b'{"id":"sigmoid","jsonrpc":"2.0","result":{"feerate":' + raw.encode() + b'}}')
+            self.assertEqual(self.query(node + [quote, policy], 'fees', '--blocks', '6').returncode, 1)
+        for value in ['0', '-1', '4294967296', '1.5']:
+            self.assertEqual(self.query(node + [policy], 'fees', '--rate', value).returncode, 1)
+        high = rpc({'mempoolminfee': 0.00011, 'minrelaytxfee': 0.0001})
+        self.assertIn(b'below', self.query(node + [high], 'fees', '--rate', '10').stderr)
+
     def test_refusals(self):
         for replies, error in [([rpc({'chain': 'main'})], b'Wrong Bitcoin network'),
                                ([rpc({'chain': 'regtest'}), rpc('0' * 64)], b'genesis'),
