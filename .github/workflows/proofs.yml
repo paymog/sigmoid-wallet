@@ -74,6 +74,7 @@ jobs:
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" env BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
             "$RUNNER_TEMP/references/bin/python" -m unittest check test_*.py
+          python -m unittest rpc_check
       - name: Check signed spends on disconnected Bitcoin Core nodes
         shell: bash
         run: |
