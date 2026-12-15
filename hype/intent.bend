@@ -62,11 +62,16 @@ def review(a: Action) -> String:
       "HyperCore " ++ chain(mainnet) ++ ": send " ++ amount ++ " HYPE to " ++ dest ++ "  nonce: " ++ Int.U64.show(time) ++
       "\nEIP-712 signature chain ID: " ++ chain_id() ++ "\nToken: " ++ token(mainnet)
 
-def request(a: Action, r: String, s: String, v: Nat) -> String:
-  match a:
-    case SpotSend{+mainnet, dest, amount, time}:
-      +epoch = Int.U64.show(time)
-      "{\"action\":{\"type\":" ++ String.quote(action_kind()) ++ ",\"hyperliquidChain\":" ++ String.quote(chain(mainnet)) ++ ",\"signatureChainId\":" ++ String.quote(chain_id()) ++ ",\"token\":" ++ String.quote(token(mainnet)) ++ ",\"destination\":" ++ String.quote(dest) ++ ",\"amount\":" ++ String.quote(amount) ++ ",\"time\":" ++ epoch ++ "},\"nonce\":" ++ epoch ++ ",\"signature\":{\"r\":\"0x" ++ r ++ "\",\"s\":\"0x" ++ s ++ "\",\"v\":" ++ Nat.show(v) ++ "}}"
+def action_json(a: Action, suffix: String) -> String:
+  SpotSend{+mainnet, dest, amount, time} = a
+  "{\"type\":" ++ String.quote(action_kind()) ++ ",\"hyperliquidChain\":" ++ String.quote(chain(mainnet)) ++ ",\"signatureChainId\":" ++ String.quote(chain_id()) ++ ",\"token\":" ++ String.quote(token(mainnet)) ++ ",\"destination\":" ++ String.quote(dest) ++ ",\"amount\":" ++ String.quote(amount) ++ ",\"time\":" ++ Int.U64.show(time) ++ "}" ++ suffix
+
+def unsigned(a: Action) -> String:
+  action_json(a, "")
+
+def request(+a: Action, r: String, s: String, v: Nat) -> String:
+  SpotSend{_, _, _, time} = a
+  "{\"action\":" ++ action_json(a, ",\"nonce\":" ++ Int.U64.show(time) ++ ",\"signature\":{\"r\":\"0x" ++ r ++ "\",\"s\":\"0x" ++ s ++ "\",\"v\":" ++ Nat.show(v) ++ "}}")
 
 def ascii(s: String) -> List<&2, Nat>:
   match s:

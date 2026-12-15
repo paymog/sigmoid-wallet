@@ -25,6 +25,7 @@ import ./wallet/sol-sync.bend as SolSync
 import ./wallet/sol-pay.bend as SolPay
 import ./wallet/sol-submit.bend as SolSubmit
 import ./wallet/hyper.bend as Hyper
+import ./wallet/hyper-pay.bend as HyperPay
 import ./input.bend as Input
 import ./decoding.bend as Decode
 
@@ -89,6 +90,8 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
   match online:
     case True{}:
       match args:
+        case ["hyper-prepare", name, port, id, dest, amount]:
+          HyperPay.run(file, name, port, id, dest, amount)
         case ["hyper-sync", name, port, start]:
           Hyper.run(file, name, port, start)
         case ["hyper-show", name]:
