@@ -267,6 +267,15 @@ Supply the trusted blockhash from the selected cluster. The last two numbers are
 ./sigmoid-wallet --db public.db sol-prepare payer 8899 rent "$TO" 1000000 5000 "$BLOCKHASH"
 ```
 
+Submit only the signed base64 transaction. The wallet verifies the fee-payer signature locally and compares the entire message with the saved plan. Status queries never send transactions.
+
+```sh
+./sigmoid-wallet --db public.db sol-submit rent 8899 < signed.base64 && \
+  ./sigmoid-wallet --db public.db sol-status rent 8899
+```
+
+After a lost reply, check status by signature. A missing transaction can be submitted again with the same bytes while its blockhash is valid. An expired transaction needs a new blockhash and fresh approval.
+
 ## Test
 
 Run `bend PROOF.bend --verdict` for the approval laws. CI checks each `PROOF.bend` and `*-proof.bend` at the root and in the chain directories with a 6144 KiB stack.
