@@ -48,6 +48,18 @@ bend wallet.bend -o sigmoid-wallet && \
 
 The first line shows the chain, selected network, address type and address. The second is the Bitcoin scriptPubKey (P2WPKH or P2TR), Solana public key or EVM address bytes in hex. EVM inspection checks the hex format, not EIP-55 casing. EVM and Solana addresses do not identify a network. Inspection does not check ownership, balances or on-chain activity.
 
+## Named watch-only profiles
+
+Use `--db FILE` to store public addresses and their derivation paths in SQLite. Use a private directory: anyone with this file can link your addresses. The public CLI does not derive the address from a seed. Compare it and its path with the offline signer.
+
+```sh
+./sigmoid-wallet --db public.db create savings eth --network sepolia 0x9858EfFD232B4033E47d90003D41EC34EcaEda94 --path "m/44'/60'/0'/0/0" && \
+  ./sigmoid-wallet --db public.db select savings eth --network sepolia && \
+  ./sigmoid-wallet --db public.db list
+```
+
+`create` prints a portable `v1:chain:network:address:path` record. Use `./sigmoid-wallet --db other.db import savings "$RECORD"` to import that record under a new name. `list` marks the selected profile for each chain and network with `*`. Names are unique within a database. Use only public records, never a phrase or private key.
+
 ## Signing
 
 Run `review` first. It prints the details to stderr and a SHA-256 code to stdout without signing. Check the signer, network, recipients, amounts and fees independently. Only then pass that code to `sign --network NETWORK --approve CODE` with the same input. The code covers the signing scope, public key or address and input text after trimming outer whitespace. A code is reusable and anyone can compute it. It detects changed requests, not permission from a person. Never accept a code from the transaction creator.
