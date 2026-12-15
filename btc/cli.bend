@@ -2,7 +2,6 @@ import Base
 import ../approval.bend as Approval
 import ../policy.bend as Policy
 import ../input.bend as Input
-import ../source.bend as Source
 import ../keys.bend as Keys
 import ./path.bend as Path
 import ./descriptor.bend as Descriptor
@@ -66,7 +65,7 @@ def derive(+cmd: String, +net: Addr.Network, +path: String) -> IO(Unit):
 
 def request(mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
   do IO<Unit>:
-    +text : String <- Source.stdin()
+    +text : String <- Input.stdin()
     raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(text), "Invalid base64 PSBT v0")
     +p : P.Psbt <- Input.require(P.Psbt, P.parse(raw), "Invalid base64 PSBT v0")
     tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(p), "Missing unsigned transaction")
