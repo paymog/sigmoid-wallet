@@ -75,7 +75,7 @@ jobs:
         run: |
           sudo unshare --net -- sudo -u "$(id -un)" env BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
             "$RUNNER_TEMP/references/bin/python" -m unittest check test_*.py
-          python -m unittest rpc_check evm_check
+          python -m unittest rpc_check evm_check sol_check
       - name: Check native EVM payments on isolated Anvil
         shell: bash
         run: |

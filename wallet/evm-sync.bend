@@ -7,10 +7,7 @@ import ./store.bend as Store
 import ../evm/intent.bend as Intent
 import ../input.bend as Input
 import bend-kit-json@0.7.3.3/json.bend as Json
-import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
-
-def json(v: Json.Val) -> String:
-  Bytes.to_string(Json.encode.bytes(v))
+import ./rpc.bend as Rpc
 
 def transfers(fuel: Nat, +db: U32, +node: Core.Node, +name: String, +height: String, +block: String) -> IO(Unit):
   match fuel:
@@ -22,8 +19,8 @@ def transfers(fuel: Nat, +db: U32, +node: Core.Node, +name: String, +height: Str
         +id : String <- E.hash(hash)
         value : String <- Store.scalar(db, "SELECT amount FROM interested WHERE txid=?", [id])
         amount : String <- E.decimal(value)
-        receipt : Json.Val <- E.get(node, "eth_getTransactionReceipt", [W.string(id)])
-        status : String <- Store.scalar(db, "SELECT doc->>'status' FROM (SELECT ? AS doc) WHERE doc->>'transactionHash'=? AND doc->>'blockHash'=? AND doc->>'status' IN ('0x0','0x1')", [json(receipt), id, block])
+        receipt : Json.Val <- Rpc.get(node, "eth_getTransactionReceipt", [W.string(id)])
+        status : String <- Store.scalar(db, "SELECT doc->>'status' FROM (SELECT ? AS doc) WHERE doc->>'transactionHash'=? AND doc->>'blockHash'=? AND doc->>'status' IN ('0x0','0x1')", [Rpc.json(receipt), id, block])
         Store.execute(db, "INSERT INTO evm_transfers SELECT ?,?,idx,txid,sender,recipient,? FROM interested WHERE txid=? AND ?='0x1'", [name, height, amount, id, status])
         Store.execute(db, "DELETE FROM interested WHERE txid=?", [id])
         transfers(k, db, node, name, height, block)
@@ -44,8 +41,8 @@ def walk(fuel: Nat, done: Bool, +db: U32, +node: Core.Node, +name: String, +addr
       IO.pure(String, "incomplete")
     case 1n+k False{}:
       do IO<String>:
-        value : Json.Val <- E.get(node, "eth_getBlockByHash", [W.string(block), Json.Flag{True{}}])
-        Store.execute(db, "INSERT OR REPLACE INTO current VALUES(1,?)", [json(value)])
+        value : Json.Val <- Rpc.get(node, "eth_getBlockByHash", [W.string(block), Json.Flag{True{}}])
+        Store.execute(db, "INSERT OR REPLACE INTO current VALUES(1,?)", [Rpc.json(value)])
         number : String <- Store.scalar(db, "SELECT doc->>'number' FROM current WHERE doc->>'hash'=? AND json_type(doc,'$.transactions')='array' AND NOT EXISTS(SELECT 1 FROM json_each(doc,'$.transactions') j WHERE j.type<>'object' OR j.value->>'blockHash' IS NOT ? OR j.value->>'from' IS NULL OR j.value->>'value' IS NULL OR j.value->>'hash' IS NULL)", [block, block])
         +height : String <- E.decimal(number)
         +n : Nat <- Input.require(Nat, Nat.read(height), "Invalid block height")
@@ -71,10 +68,10 @@ def run(file: String, +name: String, port: String, root: String, +window: String
     +tip : String <- E.block(node, "latest")
     balance : String <- E.read(node, "eth_getBalance", address, E.pinned(tip))
     nonce : String <- E.read(node, "eth_getTransactionCount", address, W.string("pending"))
-    header : Json.Val <- E.get(node, "eth_getBlockByHash", [W.string(tip), Json.Flag{False{}}])
+    header : Json.Val <- Rpc.get(node, "eth_getBlockByHash", [W.string(tip), Json.Flag{False{}}])
     Store.execute(db, "CREATE TEMP TABLE current(id INTEGER PRIMARY KEY,doc TEXT)", [])
     Store.execute(db, "CREATE TEMP TABLE interested(idx INTEGER,txid TEXT PRIMARY KEY,sender TEXT,recipient TEXT,amount TEXT)", [])
-    Store.execute(db, "INSERT INTO current VALUES(1,?)", [json(header)])
+    Store.execute(db, "INSERT INTO current VALUES(1,?)", [Rpc.json(header)])
     at : String <- Store.scalar(db, "SELECT doc->>'number' FROM current WHERE doc->>'hash'=?", [tip])
     raw : String <- Store.scalar(db, "SELECT doc->>'baseFeePerGas' FROM current", [])
     base : String <- E.decimal(raw)

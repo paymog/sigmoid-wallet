@@ -1,4 +1,5 @@
 import Base
+import ./rpc.bend as Rpc
 import ./evm.bend as E
 import ./core.bend as Core
 import ./watch.bend as W
@@ -38,7 +39,7 @@ def maximum(price: I.Octets, value: I.Octets) -> I.Octets:
 
 def pending(node: Core.Node, address: String, expected: String) -> IO(I.Octets):
   do IO<I.Octets>:
-    reply : Json.Val <- E.get(node, "eth_getTransactionCount", [W.string(address), W.string("pending")])
+    reply : Json.Val <- Rpc.get(node, "eth_getTransactionCount", [W.string(address), W.string("pending")])
     text : String <- E.text(Some{reply})
     +nonce : I.Octets <- number(text)
     Input.check(String.eq(Amount.decimal(nonce), expected), "Stale nonce. Sync again")
@@ -50,9 +51,9 @@ def empty(reply: Json.Val, why: String) -> IO(Unit):
 def simulate(+node: Core.Node, +block: String, sender: String, +to: String, value: String, priority: String, cap: String) -> IO(Unit):
   obj : Json.Val = Json.Obj{[(Json.utf8("from"), W.string(sender)), (Json.utf8("to"), W.string(to)), (Json.utf8("value"), W.string(value)), (Json.utf8("gas"), W.string("0x5208")), (Json.utf8("maxPriorityFeePerGas"), W.string(priority)), (Json.utf8("maxFeePerGas"), W.string(cap))]}
   do IO<Unit>:
-    code : Json.Val <- E.get(node, "eth_getCode", [W.string(to), E.pinned(block)])
+    code : Json.Val <- Rpc.get(node, "eth_getCode", [W.string(to), E.pinned(block)])
     empty(code, "Unexpected recipient code")
-    reply : Json.Val <- E.get(node, "eth_call", [obj, E.pinned(block)])
+    reply : Json.Val <- Rpc.get(node, "eth_call", [obj, E.pinned(block)])
     empty(reply, "Unexpected simulation output")
     latest : String <- E.block(node, "latest")
     Input.check(String.eq(block, latest), "Stale EVM snapshot. Sync again")
@@ -77,7 +78,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
         +block : String <- Store.scalar(db, "SELECT tip FROM evm_accounts WHERE name=?", [name])
         +expected : String <- Store.scalar(db, "SELECT nonce FROM evm_accounts WHERE name=? AND (length(base),base)<=(length(?2),?2)", [name, Amount.decimal(price)])
         +node : Core.Node <- E.connect(net, port, root)
-        balance : Json.Val <- E.get(node, "eth_getBalance", [W.string(sender), E.pinned(block)])
+        balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.pinned(block)])
         raw : String <- E.text(Some{balance})
         funds : I.Octets <- number(raw)
         Input.check(I.ordered(maximum(price, amount), funds), "Insufficient balance for value and gas")

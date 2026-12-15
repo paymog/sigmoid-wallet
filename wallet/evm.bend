@@ -1,4 +1,5 @@
 import Base
+import ./rpc.bend as Rpc
 import ./core.bend as Core
 import ./watch.bend as W
 import ./store.bend as Store
@@ -22,11 +23,6 @@ def network(domain: String) -> IO(Intent.Network):
       IO.pure(Intent.Network, Intent.HyperEVM{})
     case _:
       IO.die(Intent.Network, 1, "Expected Ethereum or HyperEVM profile")
-
-def get(node: Core.Node, method: String, params: List<&1, Json.Val>) -> IO(Json.Val):
-  do IO<Json.Val>:
-    result : Core.Reply <- Core.request(node, method, params, 10)
-    Core.require(result)
 
 def text(m: Maybe<&1, Json.Val>) -> IO(String):
   match m:
@@ -55,16 +51,14 @@ def decimal(s: String) -> IO(String):
 
 def block(node: Core.Node, tag: String) -> IO(String):
   do IO<String>:
-    header : Json.Val <- get(node, "eth_getBlockByNumber", [W.string(tag), Json.Flag{False{}}])
+    header : Json.Val <- Rpc.get(node, "eth_getBlockByNumber", [W.string(tag), Json.Flag{False{}}])
     value : String <- text(Json.get(header, "hash"))
     hash(value)
 
 def connect(net: Intent.Network, +port: String, genesis: String) -> IO(Core.Node):
   do IO<Core.Node>:
-    +n : U32 <- Input.require(U32, U32.read(port), "Invalid EVM RPC port")
-    Input.check(U32.is_lt(0, n) && U32.is_le(n, 65535) && String.eq(U32.show(n), port), "Invalid EVM RPC port")
-    +node : Core.Node = Core.Node{"http://127.0.0.1:" ++ port ++ "/", ""}
-    value : Json.Val <- get(node, "eth_chainId", [])
+    +node : Core.Node <- Rpc.loopback(port)
+    value : Json.Val <- Rpc.get(node, "eth_chainId", [])
     chain : String <- text(Some{value})
     root : String <- block(node, "0x0")
     Input.check(D.matches(net, genesis, chain, root), "Wrong EVM chain ID or genesis")
@@ -72,7 +66,7 @@ def connect(net: Intent.Network, +port: String, genesis: String) -> IO(Core.Node
 
 def read(node: Core.Node, method: String, address: String, tag: Json.Val) -> IO(String):
   do IO<String>:
-    value : Json.Val <- get(node, method, [W.string(address), tag])
+    value : Json.Val <- Rpc.get(node, method, [W.string(address), tag])
     s : String <- text(Some{value})
     decimal(s)
 

@@ -249,6 +249,18 @@ Take the result to the offline signer for review. Preparation does not submit it
 
 The wallet recovers the sender locally and checks the signed fields against the saved plan. If the reply is lost, check status first. Repeat submission with the same bytes only if the transaction is missing and the nonce is free. A successful receipt can change after a reorganization.
 
+## Solana snapshots
+
+Import the public fee-payer profile into a new database to restore it. Use a loopback RPC node for the profile's cluster. The wallet checks the [Solana SDK genesis hash](https://github.com/anza-xyz/solana-sdk/blob/master/cluster-type/src/lib.rs).
+
+```sh
+./sigmoid-wallet --db public.db import payer "$PUBLIC_PROFILE" && \
+  ./sigmoid-wallet --db public.db sol-sync payer 8899 100 && \
+  ./sigmoid-wallet --db public.db sol-show payer
+```
+
+Sync records finalized lamports, the recent blockhash and its last valid block height. It replaces the latest 1–1000 signatures. A full page or a node missing the first block gives incomplete history.
+
 ## Test
 
 Run `bend PROOF.bend --verdict` for the approval laws. CI checks each `PROOF.bend` and `*-proof.bend` at the root and in the chain directories with a 6144 KiB stack.
