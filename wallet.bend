@@ -17,6 +17,8 @@ import ./wallet/broadcast.bend as Broadcast
 import ./wallet/tracking.bend as Tracking
 import ./wallet/restore.bend as Restore
 import ./wallet/bump.bend as Bump
+import ./wallet/evm.bend as Evm
+import ./wallet/evm-sync.bend as EvmSync
 import ./input.bend as Input
 import ./decoding.bend as Decode
 
@@ -77,10 +79,23 @@ def local(report: Bool, args: List<String>, file: String) -> IO(Unit):
         case _:
           IO.die(Unit, 2, "Expected profile name")
 
+def account_cmd(evm: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
+  match evm:
+    case True{}:
+      match args:
+        case ["evm-sync", name, port, genesis, count]:
+          EvmSync.run(file, name, port, genesis, count)
+        case ["evm-show", name]:
+          Evm.local(file, name)
+        case _:
+          IO.die(Unit, 2, "Expected evm-sync NAME PORT GENESIS BLOCKS or evm-show NAME")
+    case False{}:
+      local(String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "status"), args, file)
+
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
-      local(String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "status"), args, file)
+      account_cmd(String.starts_with(cmd, "evm-"), args, file, cmd)
     case True{}:
       match args:
         case cmd <> name <> "--network" <> network <> "--port" <> port <> "--cookie" <> cookie <> rest:
