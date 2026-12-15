@@ -169,6 +169,12 @@ Arguments are the network, whole sat/vB, maximum fee in satoshis, P2WPKH input c
 `select NETWORK SAT_PER_VB MAX_FEE_SAT CHANGE_PURPOSE ADDRESS BTC COIN...` tries supplied coins in order. Each coin is `TXID:VOUT:SAT:PURPOSE:STATE`. Use a lowercase txid, purpose `84` or `86` and state `free`, `pending` or `locked`. Only free coins qualify. The first eligible prefix that covers the payment and fee wins. Excess below the change threshold goes to the fee only if the cap permits it. This calculation does not verify or reserve outpoints.
 
 ```sh
+./sigmoid-wallet build public.db savings regtest 2 1000 "$ADDRESS" 0.001 --inputs "$FUNDING" > regtest.psbt
+```
+
+`build` takes the database, change profile, network, sat/vB, fee cap in satoshis, recipient pairs and public funding records. Each record is `TXID:VOUT:PREVIOUS_TX_HEX:FINGERPRINT:ACCOUNT_PATH:XPUB:BRANCH:INDEX`. The builder checks the full funding transactions and derives each input script from the supplied public account. It reserves internal change only when needed. It does not check whether the coins are still unspent or lock them. Verify the change profile before use. Never supply private keys.
+
+```sh
 ./sigmoid btc review --network signet < unsigned.psbt
 ./sigmoid btc sign --network signet --approve CODE < unsigned.psbt > signed.psbt
 ```
