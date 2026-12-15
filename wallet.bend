@@ -6,6 +6,8 @@ import ./wallet/quote.bend as Quote
 import ./wallet/descriptors.bend as Descriptors
 import ./wallet/reserve.bend as Reserve
 import ./wallet/discover.bend as Discover
+import ./wallet/sync.bend as Sync
+import ./wallet/report.bend as Report
 import ./decoding.bend as Decode
 
 def usage() -> String:
@@ -20,6 +22,8 @@ def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
 
 def bitcoin(cmd: String, args: List<String>, file: String, name: String, network: String, port: String, cookie: String) -> IO(Unit):
   match cmd args:
+    case "sync" Con{wallet, Con{birthday, Con{gap, Nil{}}}}:
+      Sync.run(file, name, network, port, cookie, wallet, birthday, gap)
     case "discover" Con{wallet, Con{birthday, Con{gap, Nil{}}}}:
       Discover.run(file, name, network, port, cookie, wallet, birthday, gap)
     case "receive" Nil{}:
@@ -31,10 +35,21 @@ def bitcoin(cmd: String, args: List<String>, file: String, name: String, network
     case _ _:
       IO.die(Unit, 2, "Only import-btc takes a receive and change descriptor")
 
-def database(btc: Bool, args: List<String>, file: String) -> IO(Unit):
-  match btc:
+def local(report: Bool, args: List<String>, file: String) -> IO(Unit):
+  match report:
     case False{}:
       Profile.run(args, file)
+    case True{}:
+      match args:
+        case [cmd, name]:
+          Report.run(file, cmd, name)
+        case _:
+          IO.die(Unit, 2, "Expected profile name")
+
+def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
+  match btc:
+    case False{}:
+      local(String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos"), args, file)
     case True{}:
       match args:
         case cmd <> name <> "--network" <> network <> "--port" <> port <> "--cookie" <> cookie <> rest:
@@ -49,7 +64,7 @@ def run(args: List<String>) -> IO(Unit):
     case [_, "btc", "check", "--network", network, "--port", port, "--cookie", cookie]:
       Core.check(network, port, cookie)
     case Con{_, Con{"--db", Con{file, Con{+cmd, rest}}}}:
-      database(String.eq(cmd, "import-btc") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover"), cmd <> rest, file)
+      database(String.eq(cmd, "import-btc") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync"), cmd <> rest, file, cmd)
     case Con{_, Con{"--help", Nil{}}}:
       IO.print(usage())
     case Con{_, Con{"inspect", Con{chain, Con{"--network", Con{net, Con{address, Nil{}}}}}}}:

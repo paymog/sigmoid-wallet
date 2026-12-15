@@ -147,7 +147,7 @@ if [ "$mode" != signet ]; then
 fi
 
 check_spend() {
-    local kind=$1 wallet=$2 change=$3 inputs destination outputs options psbt code signed raw result
+    local kind=$1 wallet=$2 change=$3 inputs destination outputs options psbt code signed raw result pending
     inputs=$(wallet_rpc "$wallet" listunspent 1 9999999 "[\"$change\"]" false '{"minimumAmount":0.00002}' |
         jq -ce 'max_by(.amount) // empty | [{txid, vout}]') ||
         die "No confirmed $kind coin found in '$wallet' at $change."
@@ -174,6 +174,10 @@ check_spend() {
         mine 1 "$(signer address --path "m/84'/1'/0'/0/2")"
         rpc -named createwallet wallet_name=sigmoid-scan disable_private_keys=true blank=true >/dev/null
         python3 discovery_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie"
+        mine 1 "$miner"
+        pending=$(wallet_rpc sigmoid-miner -named sendtoaddress address="$wpkh_address" amount=0.00001234 fee_rate=2)
+        python3 ledger_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie" "$pending" \
+            "$(signer address --path "m/84'/1'/0'/1/3")"
     fi
 }
 

@@ -146,6 +146,16 @@ The last three arguments are a dedicated, loaded, watch-only Core descriptor wal
 
 Each descriptor rescan can take up to two hours. Run the same command after interruption to resume at the last committed window. A changed chain tip or scan configuration starts a new scan. Discovery refuses pruned or syncing nodes. Results are used indices, not balances.
 
+Replace `discover` with `sync` to update the local ledger. This requires SQLite 3.38 or newer with JSON support. Each report shows the saved block hash. Run `sync` again for current data.
+
+```sh
+./sigmoid-wallet --db public.db balance savings && \
+  ./sigmoid-wallet --db public.db utxos savings && \
+  ./sigmoid-wallet --db public.db history savings
+```
+
+`balance` counts only confirmed, mature, unspent outputs. `utxos` also shows pending and immature outputs. `history` includes spent outputs and the spending transaction IDs. Discovery advances each branch past observed addresses without rolling back local reservations.
+
 ```sh
 ./sigmoid btc review --network signet < unsigned.psbt
 ./sigmoid btc sign --network signet --approve CODE < unsigned.psbt > signed.psbt
