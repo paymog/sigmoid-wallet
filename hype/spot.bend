@@ -1,4 +1,5 @@
 import Base
+import ./preimage.bend as Typed
 import ./amount.bend as Amount
 import ./intent.bend as Intent
 import ./address.bend as Address
@@ -10,21 +11,6 @@ import bend-kit-int@0.2.0.0/int.bend as Int
 
 def field(xs: List<&2, Input.SpotField>, +name: String) -> IO(String):
   Input.require(String, Input.spot_field(xs, name), "Missing spotSend field: " ++ name)
-
-def preimage(parts: Intent.Preimage) -> IO(List<&2, Nat>):
-  match parts:
-    case Intent.End{}:
-      IO.pure(List<&2, Nat>, [])
-    case Intent.Raw{bytes, rest}:
-      do IO<List<&2, Nat>>:
-        tail : List<&2, Nat> <- preimage(rest)
-        return List.append(&2, Nat, bytes, tail)
-    case Intent.Hashed{input, rest}:
-      do IO<List<&2, Nat>>:
-        data : List<&2, Nat> <- preimage(input)
-        head : List<&2, Nat> <- Keys.keccak(data)
-        tail : List<&2, Nat> <- preimage(rest)
-        return List.append(&2, Nat, head, tail)
 
 def trim_hex(s: String) -> String:
   match s:
@@ -46,8 +32,7 @@ def encode_request(a: Intent.Action, +sig: List<&2, Nat>) -> IO(String):
 
 def submit(key: List<&2, Nat>, +a: Intent.Action) -> IO(Unit):
   do IO<Unit>:
-    data : List<&2, Nat> <- preimage(Intent.signing(a))
-    h : List<&2, Nat> <- Keys.keccak(data)
+    h : List<&2, Nat> <- Typed.digest(~Keys.keccak, a)
     sig : List<&2, Nat> <- Keys.recoverable(key, h)
     output : String <- encode_request(a, sig)
     IO.print(output)
