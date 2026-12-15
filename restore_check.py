@@ -1,0 +1,50 @@
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+
+from check import command
+from test_btc import ROOT
+
+
+def check(db, port, cookie):
+    node = ['--network', 'regtest', '--port', port, '--cookie', cookie]
+    for name, purpose, scan in [('wpkh', 84, 'sigmoid-scan'), ('tr', 86, 'sigmoid-tap')]:
+        export = command(['btc', 'xpub', '--network', 'regtest', '--path', f"m/{purpose}'/1'/0'"])
+        assert not export.returncode, export.stderr
+        key, receive, change = export.stdout.decode().splitlines()
+        with tempfile.TemporaryDirectory() as tmp:
+            fresh = str(Path(tmp) / 'wallet.db')
+
+            def run(path, cmd, *args, error=None):
+                result = subprocess.run(['./sigmoid-wallet', '--db', path, cmd, name, *args],
+                                        text=True, capture_output=True, timeout=120)
+                if error:
+                    assert result.returncode and error in result.stderr, result
+                else:
+                    assert not result.returncode, result
+                return result.stdout
+
+            run(db, 'sync', *node, scan, '0', '3')
+            with sqlite3.connect(db) as conn:
+                a, b = conn.execute('SELECT external,internal FROM cursors WHERE xpub=?', (key,)).fetchone()
+            run(fresh, 'import-btc', *node, receive, change)
+            args = [*node, 'restore-' + name, '0', '3']
+            fp = ROOT.my_fingerprint.hex()
+            run(fresh, 'restore', *args, '00000000', str(a), str(b), error='fingerprint mismatch')
+            run(fresh, 'restore', *args, fp, '1000000', str(b), error='Incomplete history')
+            run(fresh, 'restore', *node, 'not-loaded', '0', '3', fp, str(a), str(b), error='rejected')
+            run(fresh, 'receive', *node, error='Incomplete recovery')
+            result = run(fresh, 'restore', *args, fp, '0', '0')
+            assert 'Local labels' in result
+            for cmd in ('balance', 'utxos', 'history'):
+                assert run(db, cmd) == run(fresh, cmd), cmd
+            if name == 'wpkh':
+                assert run(fresh, 'history').count('spent by') >= 2
+            for cmd in ('receive', 'change'):
+                assert run(db, cmd, *node) == run(fresh, cmd, *node), cmd
+
+
+if __name__ == '__main__':
+    check(*sys.argv[1:])

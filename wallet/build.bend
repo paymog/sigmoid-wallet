@@ -121,7 +121,7 @@ def need_change(plan: S.Plan) -> Bool:
 def construct(+db: U32, +desc: String, net: Addr.Network, +funds: List<&2, B.Funding>, +payment: Payment.Payment) -> IO(String):
   do IO<String>:
     +xpub : String <- Reserve.identity(String.split(desc, ']'))
-    +state : Cursor.Cursors <- Reserve.cursors(db, xpub)
+    +state : Cursor.Cursors <- Reserve.ready(db, xpub)
     +key : B.Key <- reserved(net, desc, String.split(desc, ']'), Cursor.get(True{}, state))
     +plan : S.Plan <- Input.require(S.Plan, S.select(available(funds), payment, tap(key)), "Cannot fund payment")
     encoded : String <- encode(plan, funds, payment, key)

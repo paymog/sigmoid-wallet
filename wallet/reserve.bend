@@ -21,10 +21,18 @@ def read(db: U32, key: String, sql: String) -> IO(Nat):
 def cursors(+db: U32, +key: String) -> IO(C.Cursors):
   do IO<C.Cursors>:
     Store.execute(db, "CREATE TABLE IF NOT EXISTS cursors(xpub TEXT PRIMARY KEY NOT NULL, external INTEGER NOT NULL DEFAULT 0, internal INTEGER NOT NULL DEFAULT 0)", [])
+    Store.execute(db, "CREATE TABLE IF NOT EXISTS recovering(xpub TEXT PRIMARY KEY)", [])
     Store.execute(db, "INSERT OR IGNORE INTO cursors(xpub) VALUES(?)", [key])
     external : Nat <- read(db, key, "SELECT CAST(external AS TEXT) FROM cursors WHERE xpub=?")
     internal : Nat <- read(db, key, "SELECT CAST(internal AS TEXT) FROM cursors WHERE xpub=?")
     return C.Cursors{external, internal}
+
+def ready(+db: U32, +key: String) -> IO(C.Cursors):
+  do IO<C.Cursors>:
+    state : C.Cursors <- cursors(db, key)
+    active : String <- Store.scalar(db, "SELECT CAST(count(*) AS TEXT) FROM recovering WHERE xpub=?", [key])
+    Input.check(String.eq(active, "0"), "Incomplete recovery. Run restore again")
+    return state
 
 def commit(+db: U32, key: String, next: C.Cursors) -> IO(Unit):
   C.Cursors{external, internal} = next
@@ -46,7 +54,7 @@ def reserve(file: String, name: String, +network: String, node: Core.Node, +chan
     +db : U32 <- Store.open(file)
     +desc : String <- Store.scalar(db, "SELECT " ++ column ++ " FROM descriptors JOIN profiles USING(name) WHERE name=? AND chain='btc' AND network=?", [name, network])
     +key : String <- identity(String.split(desc, ']'))
-    state : C.Cursors <- cursors(db, key)
+    state : C.Cursors <- ready(db, key)
     picked : C.Reservation <- Input.require(C.Reservation, C.reserve(change, state), "Bitcoin branch exhausted")
     issue(picked, db, key, node, desc, network)
 

@@ -30,6 +30,20 @@ def later(+xs: List<&2, Bool>, +branch: Bool, +state: C.Cursors) ->
       +next = C.advance(step, state)
       N.le_trans(C.get(branch, state), C.get(branch, next), C.get(branch, trace(rest, next)), monotone(branch, step, state), later(rest, branch, next))
 
+law recovery_floor:
+  for +branch: Bool
+  for +current: C.Cursors
+  for +saved: C.Cursors
+  for +steps: List<&2, Bool>
+  N.le(Nat.max(C.get(branch, current), C.get(branch, saved)), C.get(branch, trace(steps, C.restore(current, saved))))
+
+def recovery_floor(branch, current, saved, steps):
+  match branch current saved:
+    case True{} C.Cursors{a, b} C.Cursors{c, d}:
+      later(steps, True{}, C.Cursors{Nat.max(a, c), Nat.max(b, d)})
+    case False{} C.Cursors{a, b} C.Cursors{c, d}:
+      later(steps, False{}, C.Cursors{Nat.max(a, c), Nat.max(b, d)})
+
 law reserve_exact:
   for +change: Bool
   for +receive_index: Nat
