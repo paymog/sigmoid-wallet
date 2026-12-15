@@ -178,6 +178,7 @@ check_spend() {
         pending=$(wallet_rpc sigmoid-miner -named sendtoaddress address="$wpkh_address" amount=0.00001234 fee_rate=2)
         python3 ledger_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie" "$pending" \
             "$(signer address --path "m/84'/1'/0'/1/3")"
+        python3 build_check.py "$node_dir/public.db"
     fi
 }
 

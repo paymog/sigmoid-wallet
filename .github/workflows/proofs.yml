@@ -49,7 +49,7 @@ jobs:
           public="$RUNNER_TEMP/public"
           mkdir -p "$public"
           cp --parents wallet.bend wallet/*.bend address.bend input.bend decoding{,-json}.bend \
-            bitcoin/{address,tx,bip32,sighash}.bend {btc,evm}/path.bend btc/{descriptor,intent}.bend \
+            bitcoin/{address,tx,bip32,sighash,psbt}.bend {btc,evm}/path.bend btc/{descriptor,intent}.bend \
             amount{,-word}.bend sol/address.bend "$public"
           (cd "$public" && timeout 300 bend wallet.bend -o sigmoid-wallet)
           cp "$public/sigmoid-wallet" .

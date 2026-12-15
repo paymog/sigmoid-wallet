@@ -10,6 +10,7 @@ import ./wallet/sync.bend as Sync
 import ./wallet/report.bend as Report
 import ./wallet/paycheck.bend as Pay
 import ./wallet/choose.bend as Choose
+import ./wallet/build.bend as Build
 import ./decoding.bend as Decode
 
 def usage() -> String:
@@ -70,6 +71,8 @@ def node(args: List<String>) -> IO(Unit):
 
 def run(args: List<String>) -> IO(Unit):
   match args:
+    case Con{_, Con{"build", rest}}:
+      Build.run(rest)
     case Con{_, Con{"select", rest}}:
       Choose.run(rest)
     case Con{_, Con{"payment", rest}}:

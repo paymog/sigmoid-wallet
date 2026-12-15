@@ -1,0 +1,65 @@
+import Base
+import ../bitcoin/tx.bend as Tx
+import ../bitcoin/psbt.bend as P
+
+def Octets() -> Data:
+  List<&2, Nat>
+
+type Key is Data:
+  OriginKey{tap: Bool, compressed: Octets, origin: Octets, script: Octets}
+
+type Funding is Data:
+  Funding{point: Tx.OutPoint, parent: Tx.Tx, output: Tx.TxOut, key: Key}
+
+type Change is Data:
+  Exact{}
+  Reserved{amount: Tx.Sats, key: Key}
+
+def script(key: Key) -> Octets:
+  OriginKey{_, _, _, bytes} = key
+  bytes
+
+def append_change(change: Change, outputs: List<&2, Tx.TxOut>) -> List<&2, Tx.TxOut>:
+  match change:
+    case Exact{}:
+      outputs
+    case Reserved{amount, key}:
+      List.append(&2, Tx.TxOut, outputs, [Tx.TxOut{amount, script(key)}])
+
+def inputs(xs: List<&2, Funding>) -> List<&2, Tx.TxIn>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{Funding{point, _, _, _}, tail}:
+      Tx.TxIn{point, [], 4294967293n, []} <> inputs(tail)
+
+def transaction(funding: List<&2, Funding>, outputs: List<&2, Tx.TxOut>, change: Change) -> Tx.Tx:
+  Tx.Tx{2n, inputs(funding), append_change(change, outputs), 0n}
+
+def derivation(key: Key, +input: Bool) -> List<&2, P.Entry>:
+  match key:
+    case OriginKey{False{}, pub, origin, _}:
+      [P.Entry{Bool.pick(Nat, input, 6n, 2n) <> pub, origin}]
+    case OriginKey{True{}, pub, origin, _}:
+      +x = List.drop(&2, Nat, pub, 1n)
+      [P.Entry{[Bool.pick(Nat, input, 23n, 5n)], x}, P.Entry{Bool.pick(Nat, input, 22n, 7n) <> x, 0n <> origin}]
+
+def maps(xs: List<&2, Funding>) -> List<&2, List<&2, P.Entry>>:
+  match xs:
+    case Nil{}:
+      []
+    case Con{Funding{_, parent, out, key}, tail}:
+      (P.Entry{[0n], Tx.serialize(parent)} <> P.Entry{[1n], Tx.txout(out)} <> derivation(key, True{})) <> maps(tail)
+
+def metadata(outputs: List<&2, Tx.TxOut>, change: Change) -> List<&2, List<&2, P.Entry>>:
+  match outputs change:
+    case Nil{} Exact{}:
+      []
+    case Nil{} Reserved{_, key}:
+      [derivation(key, False{})]
+    case Con{_, tail} _:
+      Nil{} <> metadata(tail, change)
+
+def build(+funding: List<&2, Funding>, +outputs: List<&2, Tx.TxOut>, +change: Change) -> P.Psbt:
+  tx = transaction(funding, outputs, change)
+  P.Psbt{[P.Entry{[0n], Tx.serialize.legacy(tx)}], maps(funding), metadata(outputs, change)}
