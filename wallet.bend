@@ -22,6 +22,7 @@ import ./wallet/evm-sync.bend as EvmSync
 import ./wallet/evm-pay.bend as EvmPay
 import ./wallet/evm-submit.bend as EvmSubmit
 import ./wallet/sol-sync.bend as SolSync
+import ./wallet/sol-pay.bend as SolPay
 import ./input.bend as Input
 import ./decoding.bend as Decode
 
@@ -88,6 +89,8 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
       match args:
         case ["sol-sync", name, port, limit]:
           SolSync.run(file, name, port, limit)
+        case Con{"sol-prepare", rest}:
+          SolPay.run(rest, file)
         case ["sol-show", name]:
           SolSync.local(file, name)
         case ["evm-sync", name, port, genesis, count]:

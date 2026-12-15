@@ -1,3 +1,4 @@
+import base64
 from http.server import HTTPServer
 from pathlib import Path
 import tempfile
@@ -5,6 +6,11 @@ from threading import Thread
 import unittest
 
 from solders.hash import Hash
+from solders.message import Message
+from solders.pubkey import Pubkey
+from solders.system_program import transfer, TransferParams
+from solders.transaction import Transaction
+from check import check_substitution, command, invoke
 from solders.signature import Signature
 
 from evm_check import Replay
@@ -33,6 +39,9 @@ class Solana(unittest.TestCase):
         self.first = 0
         self.balance = 2**64 - 1
         self.block = BLOCK
+        self.height = 190
+        self.valid = True
+        self.simulation = {'err': None}
         self.signatures = [dict(signature=sig, slot=50-i, confirmationStatus='finalized',
                                 err='AccountNotFound' if i else None) for i, sig in enumerate(SIGS)]
 
@@ -40,6 +49,8 @@ class Solana(unittest.TestCase):
         if method == 'getSignaturesForAddress':
             return self.signatures[:args[1]['limit']]
         return {'getGenesisHash': self.genesis, 'getFirstAvailableBlock': self.first,
+                'getBlockHeight': self.height, 'isBlockhashValid': dict(value=self.valid),
+                'getFeeForMessage': dict(value=5000), 'simulateTransaction': dict(value=self.simulation),
                 'getBalance': dict(context=dict(slot=50), value=self.balance),
                 'getLatestBlockhash': dict(context=dict(slot=50), value=dict(blockhash=self.block,
                     lastValidBlockHeight=190))}[method]
@@ -63,6 +74,61 @@ class Solana(unittest.TestCase):
                     f'50 {SIGS[0]} ok', f'49 {SIGS[1]} failed'])
                 self.assertEqual(wallet(*self.args, 'sol-show', 'payer').stdout, result.stdout)
         self.assertIn(('getSignaturesForAddress', [SOL.split(':')[3], {'commitment': 'finalized', 'limit': 3}]), self.server.calls)
+
+    def reference(self, value):
+        payer = Pubkey.from_string(SOL.split(':')[3])
+        dest = Pubkey.from_bytes(bytes(range(1, 33)))
+        ix = transfer(TransferParams(from_pubkey=payer, to_pubkey=dest, lamports=value))
+        message = Message.new_with_blockhash([ix], payer, Hash.from_string(BLOCK))
+        return str(dest), message, base64.b64encode(bytes(Transaction.new_unsigned(message)))
+
+    def prepare(self, value, cap=5000, block=BLOCK):
+        dest, _, _ = self.reference(value)
+        return wallet(*self.args, 'sol-prepare', 'payer', self.port, 'rent', dest, str(value), str(cap), block)
+
+    def payment(self, net):
+        self.genesis = MAIN if net == 'mainnet' else DEV
+        self.create(net, SOL.replace('devnet', net))
+        self.assertEqual(self.sync().returncode, 0)
+        value = 2**63 + 123
+        dest, message, raw = self.reference(value)
+        result = self.prepare(value)
+        self.assertEqual(result.stdout.strip(), raw, result.stderr)
+        self.assertIn(BLOCK.encode(), result.stderr)
+        self.assertIn(('getFeeForMessage', [base64.b64encode(bytes(message)).decode(), {'commitment': 'finalized'}]), self.server.calls)
+        self.assertIn(('simulateTransaction', [raw.decode(), dict(encoding='base64', sigVerify=False,
+            replaceRecentBlockhash=False, commitment='finalized')]), self.server.calls)
+        args = ['sol', 'sign', '--network', net, '--blockhash', BLOCK]
+        check_substitution(self, args, raw, self.reference(value-1)[2])
+        self.assertNotEqual(command(['sol', 'review', *args[2:-1], '1'*32], raw).returncode, 0)
+        signed = invoke(args, raw)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.assertIn(f'{dest}  {value} lamports'.encode(), signed.stderr)
+        tx = Transaction.from_bytes(base64.b64decode(signed.stdout))
+        self.assertEqual(tx.message, message)
+        tx.verify()
+        return signed.stdout
+
+    def test_prepare(self):
+        for net in ('devnet', 'mainnet'):
+            self.payment(net)
+
+    def test_payment_errors(self):
+        self.create('invalid')
+        self.assertEqual(self.sync().returncode, 0)
+        self.assertNotEqual(self.prepare(100, block='1'*32).returncode, 0)
+        self.assertNotEqual(self.prepare(100, cap=4999).returncode, 0)
+        self.assertNotEqual(self.prepare(self.balance-4999).returncode, 0)
+        self.height += 1
+        self.assertNotEqual(self.prepare(100).returncode, 0)
+        self.height -= 1
+        self.valid = False
+        self.assertNotEqual(self.prepare(100).returncode, 0)
+        self.valid = True
+        for self.simulation in ({'err': 'BlockhashNotFound'}, {'err': None, 'replacementBlockhash': {}}, {}):
+            self.assertNotEqual(self.prepare(100).returncode, 0)
+        self.simulation = {'err': None}
+        self.assertEqual(self.prepare(self.balance-5000).returncode, 0)
 
     def test_coverage(self):
         self.create('partial')

@@ -1,4 +1,5 @@
 import Base
+import ./build.bend as Build
 import ./wire.bend as Wire
 import ./message.bend as Message
 import ../approval.bend as Approval
@@ -101,4 +102,4 @@ def run(mode: Maybe<&2, Policy.Mode>, mainnet: Bool, +hash: String, path: String
         Input.check(Nat.is_le(List.length(&2, Nat, raw), 1232n), "Solana transaction exceeds 1232 bytes")
         message : List<&2, Nat> <- Input.accepted(List<&2, Nat>, Wire.unsigned(raw))
         bound : Derive.Signer <- signer(path)
-        review.bound(review, Bool.pick(String, mainnet, "sol:mainnet", "sol:devnet"), hash, text, message, bound)
+        review.bound(review, Build.scope(mainnet), hash, text, message, bound)
