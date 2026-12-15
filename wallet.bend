@@ -5,6 +5,7 @@ import ./wallet/core.bend as Core
 import ./wallet/quote.bend as Quote
 import ./wallet/descriptors.bend as Descriptors
 import ./wallet/reserve.bend as Reserve
+import ./wallet/discover.bend as Discover
 import ./decoding.bend as Decode
 
 def usage() -> String:
@@ -19,6 +20,8 @@ def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
 
 def bitcoin(cmd: String, args: List<String>, file: String, name: String, network: String, port: String, cookie: String) -> IO(Unit):
   match cmd args:
+    case "discover" Con{wallet, Con{birthday, Con{gap, Nil{}}}}:
+      Discover.run(file, name, network, port, cookie, wallet, birthday, gap)
     case "receive" Nil{}:
       Reserve.run(file, name, network, port, cookie, False{})
     case "change" Nil{}:
@@ -46,7 +49,7 @@ def run(args: List<String>) -> IO(Unit):
     case [_, "btc", "check", "--network", network, "--port", port, "--cookie", cookie]:
       Core.check(network, port, cookie)
     case Con{_, Con{"--db", Con{file, Con{+cmd, rest}}}}:
-      database(String.eq(cmd, "import-btc") || String.eq(cmd, "receive") || String.eq(cmd, "change"), cmd <> rest, file)
+      database(String.eq(cmd, "import-btc") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover"), cmd <> rest, file)
     case Con{_, Con{"--help", Nil{}}}:
       IO.print(usage())
     case Con{_, Con{"inspect", Con{chain, Con{"--network", Con{net, Con{address, Nil{}}}}}}}:

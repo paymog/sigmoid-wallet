@@ -39,6 +39,8 @@ def check(db, name, network, port, cookie, receive, change):
         conn.execute('UPDATE cursors SET external=2147483648 WHERE xpub=?', (key,))
     issue('receive', fail=True)
     assert issue('change') == internal.derive(1).address(net)
+    with sqlite3.connect(db) as conn:
+        conn.execute('UPDATE cursors SET external=6 WHERE xpub=?', (key,))
 
 
 if __name__ == '__main__':

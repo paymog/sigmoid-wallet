@@ -139,6 +139,14 @@ Use `receive` to reserve a fresh address. `change` reserves an internal address 
 ```
 
 ```sh
+./sigmoid-wallet --db public.db discover savings --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" sigmoid-scan 0 20
+```
+
+The last three arguments are a dedicated, loaded, watch-only Core descriptor wallet, a birthday in Unix seconds and a gap limit (1–1000). Use `0` for full history. Discovery imports both public branches and checks historical receipts, including spent coins. It stops after at least the requested gap beyond activity and existing reservations. A later payment beyond that gap may go undetected. Use a larger gap if needed.
+
+Each descriptor rescan can take up to two hours. Run the same command after interruption to resume at the last committed window. A changed chain tip or scan configuration starts a new scan. Discovery refuses pruned or syncing nodes. Results are used indices, not balances.
+
+```sh
 ./sigmoid btc review --network signet < unsigned.psbt
 ./sigmoid btc sign --network signet --approve CODE < unsigned.psbt > signed.psbt
 ```

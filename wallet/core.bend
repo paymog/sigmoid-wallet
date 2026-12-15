@@ -103,13 +103,16 @@ def received(r: Result<&1, &1, U32 & String, U32 & Bytes.Bytes & Bytes.Bytes>) -
     case _:
       Fail{Transport{}}
 
-def call(node: Node, method: String, params: List<&1, Json.Val>) -> IO(Reply):
+def request(node: Node, method: String, params: List<&1, Json.Val>, +seconds: U32) -> IO(Reply):
   Node{url, auth} = node
   request : Json.Val = Json.Obj{[(Json.utf8("jsonrpc"), Json.Str{Json.utf8("2.0")}), (Json.utf8("id"), Json.Str{Json.utf8("sigmoid")}), (Json.utf8("method"), Json.Str{Json.utf8(method)}), (Json.utf8("params"), Json.Arr{params})]}
-  args : List<&2, String> = ["-q", "--silent", "--noproxy", "*", "--max-time", "2", "--header", "@-", "--header", "Content-Type: application/json", "--data-binary", Bytes.to_string(Json.encode.bytes(request)), "--write-out", "%{stderr}%{http_code}", url]
+  args : List<&2, String> = ["-q", "--silent", "--noproxy", "*", "--max-time", U32.show(seconds), "--header", "@-", "--header", "Content-Type: application/json", "--data-binary", Bytes.to_string(Json.encode.bytes(request)), "--write-out", "%{stderr}%{http_code}", url]
   do IO<Reply>:
-    reply : Result<&1, &1, U32 & String, U32 & Bytes.Bytes & Bytes.Bytes> <- Process.run.bounded("/usr/bin/curl", args, [], ".", Bytes.from_string(auth), 3000, 65536)
+    reply : Result<&1, &1, U32 & String, U32 & Bytes.Bytes & Bytes.Bytes> <- Process.run.bounded("/usr/bin/curl", args, [], ".", Bytes.from_string(auth), (seconds * 1000 + 1000 : U32), 65536)
     return received(reply)
+
+def call(node: Node, method: String, params: List<&1, Json.Val>) -> IO(Reply):
+  request(node, method, params, 2)
 
 def require(reply: Reply) -> IO(Json.Val):
   match reply:

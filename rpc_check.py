@@ -85,6 +85,16 @@ class Core(unittest.TestCase):
         high = rpc({'mempoolminfee': 0.00011, 'minrelaytxfee': 0.0001})
         self.assertIn(b'below', self.query(node + [high], 'fees', '--rate', '10').stderr)
 
+    def test_incomplete_history(self):
+        for statuses, message in [([{'pruned': True}], b'pruned'),
+                                  ([{'pruned': False}, {'initialblockdownload': True}], b'syncing')]:
+            self.server.responses = [rpc({'chain': 'regtest'}), rpc(GENESIS), *map(rpc, statuses)]
+            result = wallet('--db', ':memory:', 'discover', 'test', '--network', 'regtest',
+                            '--port', str(self.server.server_port), '--cookie', str(self.path), 'watch', '0', '3')
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(message, result.stderr)
+            self.assertFalse(result.stdout)
+
     def test_refusals(self):
         for replies, error in [([rpc({'chain': 'main'})], b'Wrong Bitcoin network'),
                                ([rpc({'chain': 'regtest'}), rpc('0' * 64)], b'genesis'),

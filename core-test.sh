@@ -157,6 +157,9 @@ check_spend() {
     fi
     outputs=$(jq -nc --arg address "$destination" '[{($address): 0.00001}]')
     # Use the same owned address for change to avoid reserving an address in the signet wallet.
+    if [ "$mode" = regtest ] && [ "$kind" = P2WPKH ]; then
+        change=$(signer address --path "m/84'/1'/0'/1/2")
+    fi
     options=$(jq -nc --arg address "$change" '{add_inputs: false, fee_rate: 2, change_address: $address}')
     psbt=$(wallet_rpc "$wallet" walletcreatefundedpsbt "$inputs" "$outputs" 0 "$options" true | jq -er '.psbt')
     code=$(printf '%s\n' "$psbt" | signer review)
@@ -166,6 +169,12 @@ check_spend() {
     result=$(jq -nc --arg raw "$raw" '[$raw]' | rpc -stdin testmempoolaccept)
     jq -e '.[0].allowed == true' <<<"$result" >/dev/null || die "$kind: Core rejected the spend: $result"
     printf '%s %s: testmempoolaccept allowed the signed transaction\n' "$mode" "$kind"
+    if [ "$mode" = regtest ] && [ "$kind" = P2WPKH ]; then
+        rpc sendrawtransaction "$raw" >/dev/null
+        mine 1 "$(signer address --path "m/84'/1'/0'/0/2")"
+        rpc -named createwallet wallet_name=sigmoid-scan disable_private_keys=true blank=true >/dev/null
+        python3 discovery_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie"
+    fi
 }
 
 check_spend P2WPKH "$wallet84" "$wpkh_address"
