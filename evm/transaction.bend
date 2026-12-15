@@ -1,4 +1,5 @@
 import Base
+import ./token.bend as Token
 import ../approval.bend as Approval
 import ../input.bend as Input
 import ../keys.bend as Keys
@@ -26,6 +27,21 @@ def sign_approved(key: Octets, +plan: Intent.Plan) -> IO(Unit):
     rs : Octets <- Keys.recoverable(key, digest)
     sig : Octets <- Input.require(Octets, Wire.signature(rs), "Invalid recoverable signature")
     IO.print("0x" ++ Keys.hex(Intent.signed(plan, sig)))
+
+def sign_token(key: Octets, +p: Token.Payment) -> IO(Unit):
+  do IO<Unit>:
+    digest : Octets <- Keys.keccak(Token.raw(p))
+    rs : Octets <- Keys.recoverable(key, digest)
+    sig : Octets <- Input.require(Octets, Wire.signature(rs), "Invalid recoverable signature")
+    IO.print("0x" ++ Keys.hex(Token.signed(p, sig)))
+
+def token(mode: Policy.Mode, signer: String, key: Octets, +network: Intent.Network, +text: String) -> IO(Unit):
+  do IO<Unit>:
+    Input.check(Nat.is_le(String.length(text), 390n), "Oversize ERC-20 request")
+    raw : Octets <- Keys.unhex(String.drop(text, 8n))
+    +p : Token.Payment <- Input.accepted(Token.Payment, Token.prepare(raw, network))
+    display(Token.lines(~Keys.hex, p))
+    Approval.authorize(mode, Intent.scope(network) ++ ":erc20", signer, text, _ => sign_token(key, p))
 
 def sign(mode: Policy.Mode, signer: String, key: Octets, network: Intent.Network, +text: String) -> IO(Unit):
   do IO<Unit>:

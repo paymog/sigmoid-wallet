@@ -229,6 +229,8 @@ BIP143 does not commit to the amounts of other inputs. When Sigmoid signs a P2WP
 
 ## Ethereum and HyperEVM snapshots
 
+For offline ERC-20 review and signing, prefix the unsigned type 2 hex with `erc20:`. Plain `0x` requests still require empty calldata. The signer accepts only `transfer(address,uint256)` with zero native value and an empty access list. Check the chain ID, contract, recipient and integer base units. The signer cannot verify what the contract does.
+
 Use an `eth` or `hype` profile and a loopback JSON-RPC endpoint. Supply the genesis hash from an independent trusted source on the first sync. The database pins it to the profile.
 
 ```sh
