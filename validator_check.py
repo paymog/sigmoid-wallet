@@ -14,6 +14,9 @@ from solders.transaction import Transaction
 from check import BINARY, invoke
 from sol_check import DEV, SOL
 from test_wallet import wallet
+from test_spl import MINT, OWNER, PAYER, PROGRAM, ata, packet
+from solders.hash import Hash
+from solders.keypair import Keypair
 
 
 def port():
@@ -49,14 +52,29 @@ class Validator(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.node_port = port()
+        accounts = []
+
+        def preload(key, data):
+            path = self.root / (str(key) + '.json')
+            account = dict(lamports=10000000, owner=str(PROGRAM), executable=False, rentEpoch=0,
+                           data=[base64.b64encode(data).decode(), 'base64'], space=len(data))
+            path.write_text(json.dumps(dict(pubkey=str(key), account=account)))
+            accounts.extend(['--account', str(key), str(path)])
+
+        preload(MINT, bytes(36) + (1000000).to_bytes(8, 'little') + bytes([9, 1]) + bytes(36))
+        for owner, balance in ((PAYER, 1000000), (OWNER, 0)):
+            preload(ata(owner), bytes(MINT) + bytes(owner) + balance.to_bytes(8, 'little') +
+                    bytes(36) + bytes([1]) + bytes(56))
         self.node = subprocess.Popen(['solana-test-validator', '--quiet', '--bind-address', '127.0.0.1',
             '--gossip-host', '127.0.0.1', '--rpc-port', str(self.node_port), '--faucet-port', str(port()),
-            '--mint', SOL.split(':')[3], '--ledger', str(self.root / 'ledger')], cwd=tmp.name)
+            '--mint', SOL.split(':')[3], *accounts, '--ledger', str(self.root / 'ledger')], cwd=tmp.name)
         self.addCleanup(self.node.wait, 30)
         self.addCleanup(self.node.terminate)
         self.until(lambda: self.rpc('getHealth') == 'ok')
         self.assertNotEqual(self.rpc('getGenesisHash'), DEV)
+        self.until(lambda: self.rpc('getSlot', {'commitment': 'finalized'}) > 0)
         self.sends = []
+        self.fault = None
         owner = self
 
         class Bridge(BaseHTTPRequestHandler):
@@ -76,6 +94,12 @@ class Validator(unittest.TestCase):
                         reply = json.load(conn.getresponse())
                     finally:
                         conn.close()
+                if method == 'getMultipleAccounts' and owner.fault == 'scale':
+                    reply['result']['value'][0]['data']['parsed']['info']['decimals'] = 8
+                if method == 'getMultipleAccounts' and owner.fault == 'owner':
+                    reply['result']['value'][2]['data']['parsed']['info']['owner'] = str(PAYER)
+                if method == 'simulateTransaction' and owner.fault == 'simulation':
+                    reply['result']['value']['err'] = 'AccountNotFound'
                 if method == 'sendTransaction':
                     owner.sends.append(reply)
                     if len(owner.sends) == 1 and 'result' in reply:
@@ -111,6 +135,44 @@ class Validator(unittest.TestCase):
     def submit(self, plan, data):
         return subprocess.run([BINARY.with_name('sigmoid-wallet'), '--db', self.db, 'sol-submit', plan, self.port],
                               input=data, capture_output=True, timeout=20)
+
+    def test_spl(self):
+        track = ('sol-token', 'payer', self.port, 'coin', str(MINT), str(ata(PAYER)))
+        self.assertIn('base units: 1000000', self.ok(*track))
+        block = self.ok('sol-sync', 'payer', self.port, '10').splitlines()[1].split()[-1]
+        prepare = ('sol-token-prepare', 'payer', self.port, 'rent', 'coin', str(OWNER))
+        for amount, cap in [('1000001', '5000'), ('42', '4999')]:
+            self.assertNotEqual(wallet('--db', self.db, *prepare, amount, cap, block).returncode, 0)
+        expected = packet(amount=42, block=Hash.from_string(block))
+        simulation = self.rpc('simulateTransaction', expected[4:].decode(),
+                              {'encoding': 'base64', 'commitment': 'finalized', 'sigVerify': False})
+        self.assertIsNone(simulation['value']['err'], simulation)
+        raw = self.ok(*prepare, '42', '5000', block).encode()
+        self.assertEqual(raw, expected)
+        signed = invoke(['sol', 'sign', '--network', 'devnet', '--blockhash', block], raw)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        tx = Transaction.from_bytes(base64.b64decode(signed.stdout))
+        tx.verify()
+        wrong = Keypair.from_seed(bytes(32)).sign_message(bytes(tx.message))
+        bad = Transaction.populate(tx.message, [wrong])
+        self.assertNotEqual(self.submit('rent', base64.b64encode(bytes(bad))).returncode, 0)
+        for self.fault in ('scale', 'owner', 'simulation'):
+            self.assertNotEqual(self.submit('rent', signed.stdout).returncode, 0)
+        self.assertFalse(self.sends)
+        self.fault = None
+        sig = str(tx.signatures[0])
+        self.assertNotEqual(self.submit('rent', signed.stdout).returncode, 0)
+        self.assertEqual(self.sends[0]['result'], sig)
+        self.until(lambda: (self.rpc('getSignatureStatuses', [sig])['value'][0] or {}).get('confirmationStatus') == 'finalized')
+        self.assertEqual(self.ok('sol-status', 'rent', self.port), sig + ' finalized')
+        receipt = self.rpc('getTransaction', sig, {'commitment': 'finalized', 'encoding': 'json'})
+        self.assertIsNone(receipt['meta']['err'])
+        self.assertEqual(receipt['meta']['fee'], 5000)
+        for owner, units in ((PAYER, '999958'), (OWNER, '42')):
+            result = self.rpc('getTokenAccountBalance', str(ata(owner)), {'commitment': 'finalized'})
+            self.assertEqual(result['value']['amount'], units)
+        self.assertIn('base units: 999958', self.ok(*track))
+        self.assertEqual(len(self.sends), 1)
 
     def test_lifecycle(self):
         signed, _ = self.prepare('rent')

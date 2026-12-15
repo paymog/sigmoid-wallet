@@ -1,4 +1,5 @@
 import Base
+import ./spl-pay.bend as Spl
 import ./rpc.bend as Rpc
 import ./core.bend as Core
 import ./store.bend as Store
@@ -35,8 +36,8 @@ def attempt(submit: Bool, +db: U32, +id: String) -> IO(String):
         +raw : D.Octets <- Input.require(D.Octets, D.base64(text), "Invalid signed base64")
         payer : String <- Store.scalar(db, "SELECT payer FROM sol_plans WHERE id=?", [id])
         key : D.Octets <- S.fixed(payer, 32n)
-        msg : String <- Store.scalar(db, "SELECT message FROM sol_plans WHERE id=?", [id])
-        saved : D.Octets <- Input.require(D.Octets, D.base64(msg), "Invalid saved message")
+        +msg : String <- Store.scalar(db, "SELECT message FROM sol_plans WHERE id=?", [id])
+        saved : D.Octets <- Input.require(D.Octets, D.base64(String.drop(msg, Bool.pick(Nat, String.starts_with(msg, "spl:"), 4n, 0n))), "Invalid saved message")
         +body : D.Octets = List.drop(&2, Nat, raw, 1n)
         +sig : D.Octets = List.take(&2, Nat, body, 64n)
         Input.check(Nat.is_eq(List.length(&2, Nat, sig), 64n) && R.matches(saved, sig, raw), "Modified Solana message")
@@ -45,7 +46,7 @@ def attempt(submit: Bool, +db: U32, +id: String) -> IO(String):
         Store.execute(db, "INSERT OR IGNORE INTO sol_attempts(plan,signature,raw) VALUES(?,?,?)", [id, signature, text])
         Store.scalar(db, "SELECT signature FROM sol_attempts WHERE plan=? AND signature=?", [id, signature])
 
-def unknown(submit: Bool, expired: Bool, +db: U32, id: String, +node: Core.Node, signature: String, hash: String, expiry: String) -> IO(String):
+def unknown(submit: Bool, expired: Bool, +db: U32, +id: String, +node: Core.Node, signature: String, hash: String, expiry: String) -> IO(String):
   match submit expired:
     case _ True{}:
       IO.pure(String, "expired")
@@ -54,7 +55,9 @@ def unknown(submit: Bool, expired: Bool, +db: U32, id: String, +node: Core.Node,
     case True{} False{}:
       do IO<String>:
         Pay.live(node, hash, expiry)
-        raw : String <- Store.scalar(db, "SELECT raw FROM sol_attempts WHERE plan=?", [id])
+        +raw : String <- Store.scalar(db, "SELECT raw FROM sol_attempts WHERE plan=?", [id])
+        +msg : String <- Store.scalar(db, "SELECT message FROM sol_plans WHERE id=?", [id])
+        Spl.recheck(String.starts_with(msg, "spl:"), db, node, msg, raw)
         options : Json.Val = Json.Obj{[(Json.utf8("encoding"), W.string("base64")), (Json.utf8("skipPreflight"), Json.Flag{False{}}), (Json.utf8("preflightCommitment"), W.string("finalized"))]}
         result : Json.Val <- Rpc.get(node, "sendTransaction", [W.string(raw), options])
         Input.check(Core.equals(result, signature), "Unexpected Solana signature")

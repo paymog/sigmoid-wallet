@@ -290,6 +290,8 @@ Use `sol-token NAME PORT ID MINT TOKEN_ACCOUNT` to track one classic SPL account
 
 For offline SPL signing, use `spl:` before the base64 unsigned transaction. The signer checks a single classic `TransferChecked` and derives both associated token addresses. The message includes the recipient owner as a read-only key. Check the mint, owner, decimals and base units. Account state still requires an online check.
 
+After `sol-sync` and `sol-token`, run `sol-token-prepare NAME PORT PLAN ASSET RECIPIENT_OWNER UNITS FEE_CAP BLOCKHASH`. Both associated accounts must already exist. Use integer base units and a lamport fee cap. Sign offline, then use `sol-submit` and `sol-status`. The wallet checks finalized account ownership, mint precision and simulation again before sending. Account state can still change before execution.
+
 ## HyperCore spot snapshots
 
 Use a `hype` profile and a loopback proxy for the selected Hyperliquid network. The wallet checks the HYPE token ID and eight decimal places before reading the spot balance and subtracting holds.
