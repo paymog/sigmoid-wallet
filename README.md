@@ -288,6 +288,8 @@ After a lost reply, check status by signature. A missing transaction can be subm
 
 Use `sol-token NAME PORT ID MINT TOKEN_ACCOUNT` to track one classic SPL account. `sol-token-show NAME ID` shows its last finalized balance in base units. The ID pins the cluster, mint, account and decimals. The account must belong to the profile. Symbols and names are ignored. Token-2022 is not supported.
 
+For offline SPL signing, use `spl:` before the base64 unsigned transaction. The signer checks a single classic `TransferChecked` and derives both associated token addresses. The message includes the recipient owner as a read-only key. Check the mint, owner, decimals and base units. Account state still requires an online check.
+
 ## HyperCore spot snapshots
 
 Use a `hype` profile and a loopback proxy for the selected Hyperliquid network. The wallet checks the HYPE token ID and eight decimal places before reading the spot balance and subtracting holds.

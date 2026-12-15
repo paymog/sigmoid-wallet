@@ -1,4 +1,5 @@
 import Base
+import ./checked.bend as Checked
 import ./build.bend as Build
 import ./wire.bend as Wire
 import ./message.bend as Message
@@ -87,6 +88,19 @@ def review.bound(mode: Policy.Mode, scope: String, hash: String, text: String, m
     request : Message.Request <- Input.accepted(Message.Request, Message.prepare(message, pub))
     review.request(mode, scope, hash, text, secret, request)
 
+def review.token(mode: Policy.Mode, scope: String, hash: String, text: String, message: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
+  Derive.Signer{secret, pub} = bound
+  do IO<Unit>:
+    request : Message.Request <- Checked.request(message, pub)
+    review.request(mode, scope ++ ":spl", hash, text, secret, request)
+
+def review.dispatch(token: Bool, mode: Policy.Mode, scope: String, hash: String, text: String, message: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
+  match token:
+    case True{}:
+      review.token(mode, scope, hash, text, message, bound)
+    case False{}:
+      review.bound(mode, scope, hash, text, message, bound)
+
 def run(mode: Maybe<&2, Policy.Mode>, mainnet: Bool, +hash: String, path: String) -> IO(Unit):
   match mode:
     case None{}:
@@ -98,8 +112,9 @@ def run(mode: Maybe<&2, Policy.Mode>, mainnet: Bool, +hash: String, path: String
         Input.check(Nat.is_le(32n, String.length(hash)) && Nat.is_le(String.length(hash), 44n), "Supply --blockhash HASH from the selected Solana cluster")
         +text : String <- Input.stdin()
         Input.check(Nat.is_le(String.length(text), 1644n), "Solana transaction exceeds 1232 bytes")
-        +raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(text), "Invalid base64 Solana transaction")
+        +token : Bool = String.starts_with(text, "spl:")
+        +raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(String.drop(text, Bool.pick(Nat, token, 4n, 0n))), "Invalid base64 Solana transaction")
         Input.check(Nat.is_le(List.length(&2, Nat, raw), 1232n), "Solana transaction exceeds 1232 bytes")
         message : List<&2, Nat> <- Input.accepted(List<&2, Nat>, Wire.unsigned(raw))
         bound : Derive.Signer <- signer(path)
-        review.bound(review, Build.scope(mainnet), hash, text, message, bound)
+        review.dispatch(token, review, Build.scope(mainnet), hash, text, message, bound)
