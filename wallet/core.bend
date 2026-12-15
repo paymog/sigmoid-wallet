@@ -110,19 +110,19 @@ def received(r: Result<&1, &1, U32 & String, U32 & Bytes.Bytes & Bytes.Bytes>, r
     case _:
       Fail{Transport{}}
 
-def post(node: Node, request: Json.Val, +seconds: U32, rpc: Bool) -> IO(Reply):
+def post(node: Node, request: Json.Val, +seconds: U32, rpc: Bool, history: Bool) -> IO(Reply):
   Node{url, +auth} = node
   body = Bytes.to_string(Json.encode.bytes(Json.Str{Json.encode.bytes(request)}))
   +public = String.eq(auth, "")
   config = Bool.pick(String, public, "", "header = \"" ++ auth ++ "\"\n") ++ "data-binary = " ++ body ++ "\n"
   args : List<&2, String> = ["-q", "--silent", "--noproxy", "*", "--max-time", U32.show(seconds), "--config", "-", "--header", "Content-Type: application/json", "--write-out", "%{stderr}%{http_code}", url]
   do IO<Reply>:
-    reply : Result<&1, &1, U32 & String, U32 & Bytes.Bytes & Bytes.Bytes> <- Process.run.bounded("/usr/bin/curl", args, [], ".", Bytes.from_string(config), (seconds * 1000 + 1000 : U32), Bool.pick(U32, public, 4194304, 65536))
+    reply : Result<&1, &1, U32 & String, U32 & Bytes.Bytes & Bytes.Bytes> <- Process.run.bounded("/usr/bin/curl", args, [], ".", Bytes.from_string(config), (seconds * 1000 + 1000 : U32), Bool.pick(U32, public || history, 4194304, 65536))
     return received(reply, rpc)
 
-def request(node: Node, method: String, params: List<&1, Json.Val>, seconds: U32) -> IO(Reply):
+def request(node: Node, +method: String, params: List<&1, Json.Val>, seconds: U32) -> IO(Reply):
   request : Json.Val = Json.Obj{[(Json.utf8("jsonrpc"), Json.Str{Json.utf8("2.0")}), (Json.utf8("id"), Json.Str{Json.utf8("sigmoid")}), (Json.utf8("method"), Json.Str{Json.utf8(method)}), (Json.utf8("params"), Json.Arr{params})]}
-  post(node, request, seconds, True{})
+  post(node, request, seconds, True{}, String.eq(method, "listsinceblock"))
 
 def call(node: Node, method: String, params: List<&1, Json.Val>) -> IO(Reply):
   request(node, method, params, 2)

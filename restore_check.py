@@ -45,7 +45,9 @@ def check(db, port, cookie):
                 assert run(db, cmd) == run(fresh, cmd), cmd
             with sqlite3.connect(db) as conn:
                 txid, = conn.execute('SELECT txid FROM submissions WHERE plan=?', ('replacement-' + name,)).fetchone()
-            assert f'{txid}:1 ' in run(fresh, 'utxos')
+                kid, = conn.execute('SELECT txid FROM submissions WHERE plan=?', ('accelerate-' + name,)).fetchone()
+            assert f'{kid}:0 ' in run(fresh, 'utxos')
+            assert f'{txid}:1 ' in run(fresh, 'history') and f'spent by {kid}' in run(fresh, 'history')
             assert f'spent by {txid}' in run(fresh, 'history')
             if name == 'wpkh':
                 assert run(fresh, 'history').count('spent by') >= 2
