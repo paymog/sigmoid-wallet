@@ -14,6 +14,8 @@ import ./wallet/build.bend as Build
 import ./wallet/prepare.bend as Prepare
 import ./wallet/preflight.bend as Preflight
 import ./wallet/broadcast.bend as Broadcast
+import ./wallet/tracking.bend as Tracking
+import ./input.bend as Input
 import ./decoding.bend as Decode
 
 def usage() -> String:
@@ -60,6 +62,10 @@ def local(report: Bool, args: List<String>, file: String) -> IO(Unit):
       Profile.run(args, file)
     case True{}:
       match args:
+        case [cmd, name, id]:
+          do IO<Unit>:
+            Input.check(String.eq(cmd, "status"), "Expected status NAME TXID")
+            Tracking.run(file, name, id)
         case [+cmd, name]:
           saved(String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt"), file, cmd, name)
         case _:
@@ -68,7 +74,7 @@ def local(report: Bool, args: List<String>, file: String) -> IO(Unit):
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
-      local(String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt"), args, file)
+      local(String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "status"), args, file)
     case True{}:
       match args:
         case cmd <> name <> "--network" <> network <> "--port" <> port <> "--cookie" <> cookie <> rest:

@@ -1,6 +1,7 @@
 import Base
 import ./submission.bend as S
 import ./store.bend as Store
+import ./tracking.bend as Tracking
 import ./core.bend as Core
 import ./watch.bend as Watch
 import ./public.bend as Public
@@ -71,6 +72,7 @@ def run(+file: String, +id: String, +network: String, port: String, cookie: Stri
     supplied : String <- Input.stdin()
     node : Core.Node <- Core.connect(network, port, cookie)
     +db : U32 <- Store.open(file)
+    Tracking.schema(db)
     saved : String <- Store.scalar(db, "SELECT network FROM plans WHERE id=? AND state IN ('prepared','attempting','submitted')", [id])
     +raw : String <- Store.scalar(db, "SELECT raw FROM checked WHERE plan=?", [id])
     Input.check(S.authorized(saved, network, raw, supplied), "Wrong network or unchecked transaction")
@@ -78,7 +80,6 @@ def run(+file: String, +id: String, +network: String, port: String, cookie: Stri
     tx : Tx.Tx <- Input.require(Tx.Tx, Tx.parse(bytes), "Invalid checked transaction")
     hash : List<&2, Nat> <- Public.txid(tx)
     +txid : String = Decode.hex_encode(List.reverse(&2, Nat, hash))
-    Store.execute(db, "CREATE TABLE IF NOT EXISTS submissions(plan TEXT PRIMARY KEY,txid TEXT NOT NULL)", [])
     Store.execute(db, "INSERT OR IGNORE INTO submissions VALUES(?,?)", [id, txid])
     expected : String <- Store.scalar(db, "SELECT txid FROM submissions WHERE plan=?", [id])
     Input.check(String.eq(expected, txid), "Submission ID mismatch")

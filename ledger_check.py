@@ -67,6 +67,8 @@ def check(db, port, cookie, pending, next_change):
     wallet('sync', *node, 'sigmoid-scan', '0', '3')
     updated = wallet('history')
     assert pending not in updated and replacement in updated, updated
+    assert wallet('status', pending).endswith(f'replaced by {replacement}')
+    assert wallet('status', replacement).endswith(' pending')
     assert wallet('balance') == balance
 
 

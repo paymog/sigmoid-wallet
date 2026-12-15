@@ -1,6 +1,7 @@
 import Base
 import ./ledger.bend as L
 import ./store.bend as Store
+import ./tracking.bend as Tracking
 import ../input.bend as Input
 import bend-kit-int@0.2.0.0/int.bend as Int
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
@@ -9,6 +10,8 @@ def status(text: String, spender: String) -> IO(L.Status):
   match text:
     case "spent":
       IO.pure(L.Status, L.Spent{spender})
+    case "reserved":
+      IO.pure(L.Status, L.Reserved{})
     case "confirmed":
       IO.pure(L.Status, L.Confirmed{})
     case "pending":
@@ -38,7 +41,7 @@ def balance(+db: U32, +name: String) -> IO(String):
   do IO<String>:
     count : String <- Store.scalar(db, "SELECT CAST(count(*) AS TEXT) FROM ledger WHERE name=?", [name])
     n : Nat <- Input.require(Nat, Nat.read(count), "Invalid ledger size")
-    +stmt : U32 <- Store.prepare(db, "SELECT txid||':'||vout,CAST(sats AS TEXT),status,coalesce(spender,'') FROM ledger WHERE name=?", [name])
+    +stmt : U32 <- Store.prepare(db, "SELECT txid||':'||vout,CAST(sats AS TEXT),kind,coalesce(spender,'') FROM snapshot WHERE name=?", [name])
     coins : L.Ledger <- rows(n, stmt, [])
     IO.try(Unit, SQL.stmt.finalize(stmt))
     total : Int.U64 <- Input.require(Int.U64, L.spendable(coins), "Balance exceeds Bitcoin supply")
@@ -50,12 +53,14 @@ def report(command: String, db: U32, name: String) -> IO(String):
       balance(db, name)
     case _:
       filter = Bool.pick(String, String.eq(command, "utxos"), " AND spender IS NULL", "")
-      Store.scalar(db, "SELECT coalesce(group_concat(line,char(10)),'-') FROM (SELECT txid||':'||vout||' '||sats||' sat '||address||' '||status||coalesce(' by '||spender,'') AS line FROM ledger WHERE name=?" ++ filter ++ " ORDER BY depth DESC,txid,vout)", [name])
+      Store.scalar(db, "SELECT coalesce(group_concat(line,char(10)),'-') FROM (SELECT txid||':'||vout||' '||sats||' sat '||address||' '||kind||coalesce(' by '||spender,'') AS line FROM snapshot WHERE name=?" ++ filter ++ " ORDER BY depth DESC,txid,vout)", [name])
 
 def run(file: String, command: String, +name: String) -> IO(Unit):
   do IO<Unit>:
     +db : U32 <- Store.open(file)
     tip : String <- Store.scalar(db, "SELECT tip FROM checkpoints WHERE name=?", [name])
+    Tracking.schema(db)
+    Store.execute(db, "CREATE TEMP VIEW snapshot AS SELECT l.*,CASE WHEN status='confirmed' AND r.plan IS NOT NULL THEN 'reserved' ELSE status END AS kind FROM ledger l JOIN profiles p USING(name) LEFT JOIN reservations r ON r.network=p.network AND r.txid=l.txid AND r.vout=l.vout", [])
     result : String <- report(command, db, name)
     Store.finish(db)
     IO.print("Snapshot: " ++ tip ++ "\n" ++ result)

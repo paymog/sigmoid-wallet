@@ -1,6 +1,8 @@
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
+from decimal import Decimal
 import sqlite3
 import subprocess
 import sys
@@ -69,6 +71,35 @@ def check(db, port, cookie, address):
             assert sends == [(('attempting', txid), [raw.decode().strip()])], sends
         finally:
             server.shutdown()
+
+    def rpc(*args):
+        cli = os.path.join(os.getenv('CORE_BIN', ''), 'bitcoin-cli')
+        result = subprocess.check_output([cli, '-regtest', '-conf=/dev/null', f'-rpcport={port}',
+                                          f'-rpccookiefile={cookie}', '-rpcwallet=sigmoid-scan', *args])
+        return json.loads(result, parse_float=Decimal) if result.strip() else None
+
+    def report(cmd, *args):
+        return subprocess.check_output([*wallet, cmd, 'wpkh', *args], text=True, timeout=90).strip()
+
+    def snapshot(expected, locks):
+        report('sync', *node, 'sigmoid-scan', '0', '3')
+        status = report('status', txid)
+        assert status.splitlines()[1] == f'{txid} {expected}', status
+        sats = sum(int(o['amount'] * 100000000) for o in rpc('listunspent', '1'))
+        assert report('balance').endswith(f'Spendable: {sats} sat')
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT count(*) FROM reservations WHERE plan='send'").fetchone() == (locks,)
+
+    assert report('balance').endswith('Spendable: 0 sat')
+    snapshot('pending', 1)
+    block, = rpc('generatetoaddress', '1', address)
+    snapshot('mined 1', 0)
+    rpc('invalidateblock', block)
+    snapshot('detached pending', 1)
+    rpc('reconsiderblock', block)
+    snapshot('mined 1', 0)
+    rpc('generatetoaddress', '1', address)
+    snapshot('mined 2', 0)
 
 
 if __name__ == '__main__':
