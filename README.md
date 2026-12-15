@@ -174,6 +174,8 @@ Arguments are the network, whole sat/vB, maximum fee in satoshis, P2WPKH input c
 
 Use `freeze NAME TXID:VOUT` or `unfreeze NAME TXID:VOUT` with `--db FILE`. Frozen coins stay visible in `utxos` but do not count toward spendable balance. To limit `prepare`, put `--only TXID:VOUT,TXID:VOUT` after the fee cap. Every listed coin must be available. The wallet can use a subset.
 
+To accelerate a submitted payment without replacing it, sync first. Use `cpfp PARENT` with the same network, port and cookie flags, then `CHILD VOUT CHILD_FEE_SAT PACKAGE_CAP_SAT`. Choose the pending change output. The wallet prints the parent, child and combined fees to stderr. Review and sign the child PSBT separately, then preflight and broadcast it by its own plan ID.
+
 To recover a lost database, repeat `btc xpub` offline with the original mnemonic, passphrase, network and account path. Import the two descriptors with `import-btc` in a new database. Before issuing addresses, run the following command with a fresh Core watch-only wallet:
 
 ```sh

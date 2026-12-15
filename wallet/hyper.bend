@@ -13,7 +13,7 @@ import bend-kit-int@0.2.0.0/int.bend as Int
 def post(node: Core.Node, path: String, data: Json.Val) -> IO(String):
   Core.Node{url, auth} = node
   do IO<String>:
-    reply : Core.Reply <- Core.post(Core.Node{url ++ path, auth}, data, 10, False{})
+    reply : Core.Reply <- Core.post(Core.Node{url ++ path, auth}, data, 10, False{}, False{})
     result : Json.Val <- Rpc.require(reply)
     return Rpc.json(result)
 

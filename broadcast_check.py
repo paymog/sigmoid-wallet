@@ -109,7 +109,8 @@ def check(db, port, cookie, address, profile, scan):
         status = report('status', txid)
         assert status.splitlines()[1] == f'{txid} {expected}', status
         sats = sum(int(o['amount'] * 100000000) for o in rpc('listunspent', '1'))
-        assert report('balance').endswith(f'Spendable: {sats} sat')
+        balance = report('balance')
+        assert balance.endswith(f'Spendable: {sats} sat'), (balance, sats, report('history'), rpc('listunspent', '1'))
         with sqlite3.connect(db) as conn:
             assert conn.execute('SELECT count(*) FROM reservations WHERE plan=?', (plan,)).fetchone() == (locks,)
 
@@ -147,7 +148,27 @@ def check(db, port, cookie, address, profile, scan):
     assert txid != old and txid == Transaction.parse(bytes.fromhex(checked.decode())).txid().hex()
     snapshot('pending', 1)
     assert report('status', old).endswith(f'replaced by {txid}')
+    def cpfp(index, fee, cap):
+        return subprocess.run([*wallet, 'cpfp', child, *node, 'accelerate-' + profile,
+                               str(index), str(fee), str(cap)], capture_output=True, timeout=15)
+
+    assert cpfp(0, 2000, 3000).returncode
+    assert cpfp(1, 2000, 2999).returncode
+    assert cpfp(1, updated.tx.vout[1].value - 100, updated.tx.vout[1].value + 1000).returncode
+    package = cpfp(1, 2000, 3000)
+    assert not package.returncode and b'Parent: 1000 sat  Child: 2000 sat  Package: 3000 sat' in package.stderr, package
+    extra = psbt.PSBT.from_base64(package.stdout.decode().strip())
+    assert extra.fee() == 2000 and extra.tx.vin[0].txid.hex() == txid and extra.tx.vin[0].vout == 1
+    assert extra.tx.vout[0].script_pubkey != updated.tx.vout[1].script_pubkey
+    signed = invoke(['btc', 'sign', '--network', 'regtest'], package.stdout)
+    assert not signed.returncode, signed.stderr
+    kid = 'accelerate-' + profile
+    final = subprocess.check_output([*wallet, 'preflight', kid, *node], input=signed.stdout)
+    kid_id = subprocess.check_output([*wallet, 'broadcast', kid, *node], input=final).decode().strip()
+    entry = rpc('getmempoolentry', kid_id)
+    assert entry['fees']['ancestor'] * 100000000 == 3000, entry
     block, = rpc('generatetoaddress', '1', address)
+    assert {txid, kid_id} <= set(rpc('getblock', block)['tx'])
     snapshot('mined 1', 0)
     rpc('invalidateblock', block)
     snapshot('detached pending', 1)

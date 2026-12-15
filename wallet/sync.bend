@@ -12,28 +12,13 @@ import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
 def json(value: Json.Val) -> String:
   Bytes.to_string(Json.encode.bytes(value))
 
-def page(result: Json.Val, +db: U32) -> IO(Bool):
+# listtransactions omits spends that pay only wallet change.
+def history(result: Maybe<&1, Json.Val>, db: U32) -> IO(Unit):
   match result:
-    case Json.Arr{Nil{}}:
-      IO.pure(Bool, False{})
-    case Json.Arr{xs}:
-      do IO<Bool>:
-        Store.execute(db, "INSERT OR IGNORE INTO wanted SELECT value->>'txid' FROM json_each(?) WHERE value->>'confirmations'>=0 AND coalesce(value->>'abandoned',0)=0", [json(Json.Arr{xs})])
-        return True{}
+    case Some{Json.Arr{xs}}:
+      Store.execute(db, "INSERT OR IGNORE INTO wanted SELECT value->>'txid' FROM json_each(?) WHERE value->>'confirmations'>=0 AND coalesce(value->>'abandoned',0)=0", [json(Json.Arr{xs})])
     case _:
-      IO.die(Bool, 1, "Invalid Core history page")
-
-def pages(fuel: Nat, more: Bool, +db: U32, +node: Core.Node, +skip: Nat) -> IO(Unit):
-  match fuel more:
-    case _ False{}:
-      IO.pure(Unit, Unit{})
-    case 0n True{}:
-      IO.die(Unit, 1, "Incomplete history: too many transaction pages")
-    case 1n+k True{}:
-      do IO<Unit>:
-        result : Json.Val <- Watch.get(node, "listtransactions", [Watch.string("*"), Watch.number(16n), Watch.number(skip)])
-        next : Bool <- page(result, db)
-        pages(k, next, db, node, Nat.add(16n, skip))
+      IO.die(Unit, 1, "Invalid Core transaction history")
 
 def pending(check: String, +db: U32, node: Core.Node, +id: String) -> IO(Unit):
   match check:
@@ -65,7 +50,8 @@ def stage(+db: U32, +node: Core.Node, name: String) -> IO(Unit):
   do IO<Unit>:
     Store.execute(db, "CREATE TEMP TABLE wanted(txid TEXT PRIMARY KEY NOT NULL)", [])
     Store.execute(db, "CREATE TEMP TABLE observed(txid TEXT PRIMARY KEY, doc TEXT NOT NULL)", [])
-    pages(1000000n, True{}, db, node, 0n)
+    result : Json.Val <- Watch.get(node, "listsinceblock", [Watch.string(""), Watch.number(1n), Json.Flag{True{}}, Json.Flag{False{}}, Json.Flag{True{}}])
+    history(Json.get(result, "transactions"), db)
     size : String <- Store.scalar(db, "SELECT CAST(count(*) AS TEXT) FROM wanted", [])
     n : Nat <- Input.require(Nat, Nat.read(size), "Invalid history count")
     fetch(n, db, node)
