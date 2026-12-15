@@ -261,6 +261,12 @@ Import the public fee-payer profile into a new database to restore it. Use a loo
 
 Sync records finalized lamports, the recent blockhash and its last valid block height. It replaces the latest 1–1000 signatures. A full page or a node missing the first block gives incomplete history.
 
+Supply the trusted blockhash from the selected cluster. The last two numbers are the payment and maximum fee in lamports. The wallet simulates without replacing the blockhash. Take the unsigned base64 transaction to the offline signer. Review it with the same network and `--blockhash`.
+
+```sh
+./sigmoid-wallet --db public.db sol-prepare payer 8899 rent "$TO" 1000000 5000 "$BLOCKHASH"
+```
+
 ## Test
 
 Run `bend PROOF.bend --verdict` for the approval laws. CI checks each `PROOF.bend` and `*-proof.bend` at the root and in the chain directories with a 6144 KiB stack.
