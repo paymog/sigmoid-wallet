@@ -25,7 +25,7 @@ bend sigmoid.bend -o sigmoid && \
   ./sigmoid --help
 ```
 
-The CLI reads the mnemonic and optional BIP39 passphrase from the controlling terminal without echo. Each line must fit in 512 UTF-8 bytes. Press Enter at the passphrase prompt if you have none. A different passphrase derives different accounts. Check a known receive address before signing. Standard input remains available for the unsigned request.
+The offline `sigmoid` CLI reads the mnemonic and optional BIP39 passphrase from the controlling terminal without echo. Each line must fit in 512 UTF-8 bytes. Press Enter at the passphrase prompt if you have none. A different passphrase derives different accounts. Check a known receive address before signing. Standard input remains available for the unsigned request.
 
 For the test networks below, use a disposable phrase. Never fund an address derived from a public example.
 
@@ -36,6 +36,17 @@ For the test networks below, use a disposable phrase. Never fund an address deri
   ./sigmoid btc xpub --network signet --path "m/84'/1'/0'" && \
   ./sigmoid btc address --network signet --path "m/84'/1'/0'/0/0"
 ```
+
+## Inspect a public address
+
+Build `sigmoid-wallet` on the online machine. It accepts public addresses from `sigmoid <chain> address` without a terminal, wallet file or signing library. Keep the signer and mnemonic offline.
+
+```sh
+bend wallet.bend -o sigmoid-wallet && \
+  ./sigmoid-wallet inspect eth --network sepolia 0x9858EfFD232B4033E47d90003D41EC34EcaEda94
+```
+
+The first line shows the chain, selected network, address type and address. The second is the Bitcoin scriptPubKey (P2WPKH or P2TR), Solana public key or EVM address bytes in hex. EVM inspection checks the hex format, not EIP-55 casing. EVM and Solana addresses do not identify a network. Inspection does not check ownership, balances or on-chain activity.
 
 ## Signing
 
@@ -113,6 +124,7 @@ Failed validation stops the next IO operation. The approval gate selects the sig
 CI also runs the native CLI through a pseudo-terminal with public test phrases. The tests derive accounts independently and check signatures with embit, eth-account, solders and the Hyperliquid Python SDK. These checks use offline fixtures, not funded accounts. To run them locally with Python 3.12:
 
 ```sh
+bend wallet.bend -o sigmoid-wallet && \
 python3.12 -m venv /tmp/sigmoid-tests && \
   /tmp/sigmoid-tests/bin/pip install -r requirements-test.txt && \
   /tmp/sigmoid-tests/bin/python -m unittest check test_*.py

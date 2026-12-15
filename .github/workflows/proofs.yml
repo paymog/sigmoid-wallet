@@ -43,6 +43,14 @@ jobs:
             echo '::endgroup::'
           done
           timeout 300 bend sigmoid.bend -o sigmoid
+      - name: Build the public CLI without signer sources or effects
+        shell: bash
+        run: |
+          public="$RUNNER_TEMP/public"
+          mkdir -p "$public"
+          cp --parents wallet.bend wallet/*.bend address.bend decoding.bend bitcoin/{address,tx}.bend sol/address.bend "$public"
+          (cd "$public" && timeout 300 bend wallet.bend -o sigmoid-wallet)
+          cp "$public/sigmoid-wallet" .
       - name: Install native and reference libraries
         shell: bash
         run: |
@@ -61,7 +69,10 @@ jobs:
           make -s -j"$(nproc)" build_libs
           echo "BEND_LIBCRYPTO=$PWD/libcrypto.so.3" >> "$GITHUB_ENV"
       - name: Run native CLI and independent wallet checks
-        run: python -m unittest check test_*.py
+        shell: bash
+        run: |
+          sudo unshare --net -- sudo -u "$(id -un)" env BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
+            "$RUNNER_TEMP/references/bin/python" -m unittest check test_*.py
       - name: Check signed spends on disconnected Bitcoin Core nodes
         shell: bash
         run: |
