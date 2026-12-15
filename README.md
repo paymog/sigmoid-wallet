@@ -60,6 +60,14 @@ Use `--db FILE` to store public addresses and their derivation paths in SQLite. 
 
 `create` prints a portable `v1:chain:network:address:path` record. Use `./sigmoid-wallet --db other.db import savings "$RECORD"` to import that record under a new name. `list` marks the selected profile for each chain and network with `*`. Names are unique within a database. Use only public records, never a phrase or private key.
 
+## Check a local Bitcoin Core node
+
+```sh
+./sigmoid-wallet btc check --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie"
+```
+
+Use a trusted local Core node with cookie authentication. The client uses `/usr/bin/curl` on IPv4 loopback without proxies or redirects. It checks the chain name and genesis hash. Signet challenges share a genesis hash, so this does not identify a particular private signet. Each request has a two-second timeout and a 64 KiB response limit. The check does not open a wallet or submit a transaction.
+
 ## Signing
 
 Run `review` first. It prints the details to stderr and a SHA-256 code to stdout without signing. Check the signer, network, recipients, amounts and fees independently. Only then pass that code to `sign --network NETWORK --approve CODE` with the same input. The code covers the signing scope, public key or address and input text after trimming outer whitespace. A code is reusable and anyone can compute it. It detects changed requests, not permission from a person. Never accept a code from the transaction creator.

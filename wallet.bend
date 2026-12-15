@@ -1,10 +1,11 @@
 import Base
 import ./wallet/account.bend as Account
 import ./wallet/profile.bend as Profile
+import ./wallet/core.bend as Core
 import ./decoding.bend as Decode
 
 def usage() -> String:
-  "Usage: sigmoid-wallet inspect <btc|eth|sol|hype> --network NETWORK ADDRESS\n" ++ Profile.usage()
+  "Usage: sigmoid-wallet inspect <btc|eth|sol|hype> --network NETWORK ADDRESS\nsigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage()
 
 def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
   match result:
@@ -15,6 +16,8 @@ def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
 
 def run(args: List<String>) -> IO(Unit):
   match args:
+    case [_, "btc", "check", "--network", network, "--port", port, "--cookie", cookie]:
+      Core.check(network, port, cookie)
     case Con{_, Con{"--db", Con{file, args_tail}}}:
       Profile.run(args_tail, file)
     case Con{_, Con{"--help", Nil{}}}:
