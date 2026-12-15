@@ -1,4 +1,7 @@
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+from eth_utils import keccak
 import json
 from pathlib import Path
 import subprocess
@@ -8,7 +11,7 @@ import unittest
 from eth_account import Account
 import rlp
 
-from check import PHRASE, check_substitution, invoke
+from check import BINARY, PHRASE, check_substitution, invoke
 from test_profiles import ETH, PATH
 from test_wallet import wallet
 
@@ -88,11 +91,96 @@ class Anvil(unittest.TestCase):
         self.assertEqual(self.rpc('eth_getTransactionCount', ETH, 'pending'), '0x0')
         return result.stdout
 
+    def submit(self, data, port=None):
+        return subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'evm-submit', 'rent', port or self.port],
+                              input=data, capture_output=True, timeout=20)
+
+    def status(self):
+        return self.ok('evm-status', 'rent', self.port).decode().strip()
+
+    def lifecycle(self, chain, net, identity):
+        signed = self.payment(chain, net, identity)
+        raw = bytes.fromhex(signed.decode().strip()[2:])
+        txid = '0x' + keccak(raw).hex()
+        changed = rlp.decode(raw[1:])
+        changed[5] = b'\x23' * 20
+        self.assertNotEqual(self.submit(b'0x02' + rlp.encode(changed).hex().encode()).returncode, 0)
+        wrong = Account.from_key(b'\x11' * 32).sign_transaction(dict(type=2, chainId=identity, nonce=0,
+            gas=21000, to=TO, value=VALUE, maxFeePerGas=CAP, maxPriorityFeePerGas=TIP))
+        self.assertNotEqual(self.submit(b'0x' + wrong.raw_transaction.hex().encode()).returncode, 0)
+        snap = self.rpc('evm_snapshot')
+        calls = []
+        rpc = self.rpc
+
+        class Drop(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                method = data['method']
+                result = rpc(method, *data['params'])
+                if method == 'eth_sendRawTransaction':
+                    calls.append(result)
+                    return
+                body = json.dumps(dict(jsonrpc='2.0', id=data['id'], result=result)).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with HTTPServer(('127.0.0.1', 0), Drop) as server:
+            Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+            try:
+                port = str(server.server_port)
+                lost = self.submit(signed, port)
+                self.assertNotEqual(lost.returncode, 0, lost)
+                self.assertEqual(self.status(), txid + ' pending')
+                retry = self.submit(signed, port)
+                self.assertEqual(retry.stdout.decode().strip(), txid + ' pending', retry.stderr)
+                self.assertEqual(calls, [txid])
+            finally:
+                server.shutdown()
+        self.rpc('evm_mine')
+        self.assertTrue(self.status().startswith(txid + ' confirmed at 1 '))
+        self.assertEqual(int(self.rpc('eth_getBalance', TO, 'latest'), 16), VALUE)
+        history = self.sync()
+        self.assertIn(txid.encode(), history)
+        original = self.args
+        self.args = ('--db', original[1] + '.restored')
+        self.ok('create', 'alice', chain, '--network', net, ETH, '--path', PATH)
+        self.assertEqual(self.sync(), history)
+        self.args = original
+        self.assertTrue(self.rpc('evm_revert', snap))
+        self.assertNotIn('confirmed', self.status())
+        self.assertNotIn(txid.encode(), self.sync())
+
     def test_ethereum(self):
-        self.payment('eth', 'sepolia', 11155111)
+        self.lifecycle('eth', 'sepolia', 11155111)
 
     def test_hyperevm(self):
-        self.payment('hype', 'testnet', 998)
+        self.lifecycle('hype', 'testnet', 998)
+
+    def test_ethereum_mainnet_id(self):
+        self.lifecycle('eth', 'mainnet', 1)
+
+    def test_hyperevm_mainnet_id(self):
+        self.lifecycle('hype', 'mainnet', 999)
+
+    def test_conflict(self):
+        signed = self.payment('eth', 'sepolia', 11155111)
+        self.rpc('anvil_setNonce', ETH, '0x1')
+        self.assertTrue(self.submit(signed).stdout.endswith(b' nonce conflict\n'))
+        self.assertEqual(self.rpc('eth_getBlockByNumber', 'pending', False)['transactions'], [])
+
+    def test_reverted_execution(self):
+        signed = self.payment('eth', 'sepolia', 11155111)
+        result = self.submit(signed)
+        self.assertTrue(result.stdout.endswith(b' submitted\n'), result.stderr)
+        self.rpc('anvil_setCode', TO, '0x60006000fd')
+        self.rpc('evm_mine')
+        self.assertIn(' failed at 1 ', self.status())
+        self.assertNotIn(result.stdout.split()[0], self.sync())
 
     def test_refusals(self):
         self.start('eth', 'sepolia', 11155111)

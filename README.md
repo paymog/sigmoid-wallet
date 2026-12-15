@@ -240,7 +240,14 @@ Prepare a native payment after sync. The four numbers are canonical RPC hex quan
 ./sigmoid-wallet --db public.db evm-prepare alice 8545 rent "$TO" 0xde0b6b3a7640000 0x77359400 0x6fc23ac00 0x23cfb4e356000
 ```
 
-Take the result to the offline signer for review. Preparation does not submit it.
+Take the result to the offline signer for review. Preparation does not submit it. After approval, submit the signed hex explicitly. Query the outcome without resubmitting:
+
+```sh
+./sigmoid-wallet --db public.db evm-submit rent 8545 < signed.hex && \
+  ./sigmoid-wallet --db public.db evm-status rent 8545
+```
+
+The wallet recovers the sender locally and checks the signed fields against the saved plan. If the reply is lost, check status first. Repeat submission with the same bytes only if the transaction is missing and the nonce is free. A successful receipt can change after a reorganization.
 
 ## Test
 
