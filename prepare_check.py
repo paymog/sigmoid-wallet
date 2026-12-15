@@ -1,0 +1,51 @@
+from concurrent.futures import ThreadPoolExecutor
+import os
+import sqlite3
+import subprocess
+import sys
+
+from embit import psbt, script
+from test_btc import command
+from test_wallet import wallet
+
+
+def check(db, port, cookie, address):
+    node = ['--network', 'regtest', '--port', port, '--cookie', cookie]
+    cli = [os.path.join(os.getenv('CORE_BIN', ''), 'bitcoin-cli'), '-regtest', '-conf=/dev/null',
+           f'-rpcport={port}', f'-rpccookiefile={cookie}', 'getrawmempool']
+    before = subprocess.check_output(cli)
+
+    def prepare(name):
+        return wallet('--db', db, 'prepare', 'wpkh', *node, name, '--rate', '2', '1000', address, '0.0001')
+
+    with sqlite3.connect(db) as conn:
+        tip, = conn.execute("SELECT tip FROM checkpoints WHERE name='wpkh'").fetchone()
+        conn.execute("UPDATE checkpoints SET tip='stale' WHERE name='wpkh'")
+    stale = prepare('old')
+    assert stale.returncode and not stale.stdout, stale
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE checkpoints SET tip=? WHERE name='wpkh'", (tip,))
+    names = ['first', 'second']
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(prepare, names))
+    assert sum(r.returncode == 0 for r in results) == 1, results
+    winner, = [name for name, result in zip(names, results) if not result.returncode]
+    unsigned = results[names.index(winner)].stdout
+    assert wallet('--db', db, 'export-psbt', winner).stdout == unsigned
+    assert prepare('third').returncode
+    payment = psbt.PSBT.from_base64(unsigned.decode().strip())
+    assert len(payment.inputs) == 1 and not payment.inputs[0].partial_sigs
+    assert payment.tx.vout[0].script_pubkey == script.address_to_scriptpubkey(address)
+    assert payment.tx.vout[0].value == 10000
+    review = command(['btc', 'review', '--network', 'regtest'], unsigned)
+    assert not review.returncode and address.encode() in review.stderr and f'{payment.fee()} sat'.encode() in review.stderr, review
+    assert not wallet('--db', db, 'abandon', winner).returncode
+    assert wallet('--db', db, 'export-psbt', winner).returncode
+    retry = prepare('retry')
+    assert not retry.returncode and retry.stdout != unsigned, retry
+    assert not wallet('--db', db, 'abandon', 'retry').returncode
+    assert subprocess.check_output(cli) == before
+
+
+if __name__ == '__main__':
+    check(*sys.argv[1:])
