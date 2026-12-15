@@ -1,4 +1,5 @@
 import Base
+import ./token-pay.bend as Token
 import ./evm.bend as E
 import ./rpc.bend as Rpc
 import ./core.bend as Core
@@ -24,7 +25,7 @@ def attempt(submit: Bool, +db: U32, +id: String, sender: String) -> IO(String):
         Store.execute(db, "INSERT OR IGNORE INTO evm_attempts(plan,txid,signed) VALUES(?,?,?)", [id, hash, signed])
         Store.scalar(db, "SELECT txid FROM evm_attempts WHERE plan=? AND txid=?", [id, hash])
 
-def send(submit: Bool, free: Bool, +db: U32, id: String, node: Core.Node, hash: String) -> IO(String):
+def send(submit: Bool, free: Bool, +db: U32, +id: String, +node: Core.Node, hash: String) -> IO(String):
   match submit free:
     case _ False{}:
       IO.pure(String, "nonce conflict")
@@ -32,6 +33,8 @@ def send(submit: Bool, free: Bool, +db: U32, id: String, node: Core.Node, hash: 
       IO.pure(String, "missing")
     case True{} True{}:
       do IO<String>:
+        saved : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
+        Token.recheck(String.starts_with(saved, "erc20:"), db, id, node)
         raw : String <- Store.scalar(db, "SELECT signed FROM evm_attempts WHERE plan=?", [id])
         ack : Json.Val <- Rpc.get(node, "eth_sendRawTransaction", [W.string(raw)])
         Input.check(Core.equals(ack, hash), "Unexpected submission hash")
