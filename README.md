@@ -180,6 +180,12 @@ After offline signing, check the signed PSBT against the saved plan. This prints
 ./sigmoid-wallet --db public.db preflight order1 --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" < signed.psbt > checked.hex
 ```
 
+Only `broadcast` submits a payment. Pass the exact preflight hex on stdin. If the reply is lost, retry with the same plan and file. The wallet checks the saved transaction ID with the watch-only Core wallet first. A transaction ID is not proof of confirmation.
+
+```sh
+./sigmoid-wallet --db public.db broadcast order1 --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" < checked.hex
+```
+
 For supplied public funding records instead of the saved ledger:
 
 ```sh
