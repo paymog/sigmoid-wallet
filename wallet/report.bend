@@ -1,4 +1,5 @@
 import Base
+import ./coins.bend as Coins
 import ./ledger.bend as L
 import ./store.bend as Store
 import ./tracking.bend as Tracking
@@ -10,6 +11,8 @@ def status(text: String, spender: String) -> IO(L.Status):
   match text:
     case "spent":
       IO.pure(L.Status, L.Spent{spender})
+    case "frozen":
+      IO.pure(L.Status, L.Reserved{})
     case "reserved":
       IO.pure(L.Status, L.Reserved{})
     case "confirmed":
@@ -60,7 +63,8 @@ def run(file: String, command: String, +name: String) -> IO(Unit):
     +db : U32 <- Store.open(file)
     tip : String <- Store.scalar(db, "SELECT tip FROM checkpoints WHERE name=?", [name])
     Tracking.schema(db)
-    Store.execute(db, "CREATE TEMP VIEW snapshot AS SELECT l.*,CASE WHEN status='confirmed' AND r.plan IS NOT NULL THEN 'reserved' ELSE status END AS kind FROM ledger l JOIN profiles p USING(name) LEFT JOIN reservations r ON r.network=p.network AND r.txid=l.txid AND r.vout=l.vout", [])
+    Coins.schema(db)
+    Store.execute(db, "CREATE TEMP VIEW snapshot AS SELECT l.*,CASE WHEN status='confirmed' AND EXISTS(SELECT 1 FROM frozen f WHERE f.name=l.name AND f.point=l.txid||':'||l.vout) THEN 'frozen' WHEN status='confirmed' AND r.plan IS NOT NULL THEN 'reserved' ELSE status END AS kind FROM ledger l JOIN profiles p USING(name) LEFT JOIN reservations r ON r.network=p.network AND r.txid=l.txid AND r.vout=l.vout", [])
     result : String <- report(command, db, name)
     Store.finish(db)
     IO.print("Snapshot: " ++ tip ++ "\n" ++ result)
