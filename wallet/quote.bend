@@ -72,10 +72,14 @@ def policy(result: Json.Val) -> IO(Policy):
     case _:
       IO.die(Policy, 1, "Invalid mempool policy")
 
+def check(p: Policy, +n: Nat) -> IO(Unit):
+  Policy{m, r} = p
+  Input.check(Nat.is_le(Fee.sat_vb(m), n) && Nat.is_le(Fee.sat_vb(r), n), "Rate below mempool or relay minimum")
+
 def show(p: Policy, +n: Nat) -> IO(Unit):
   Policy{+m, +r} = p
   do IO<Unit>:
-    Input.check(Nat.is_le(Fee.sat_vb(m), n) && Nat.is_le(Fee.sat_vb(r), n), "Rate below mempool or relay minimum")
+    check(Policy{m, r}, n)
     IO.print("Rate: " ++ Nat.show(n) ++ " sat/vB\nMempool minimum: " ++ Nat.show(m) ++ " sat/kvB\nRelay minimum: " ++ Nat.show(r) ++ " sat/kvB")
 
 def run(network: String, port: String, path: String, mode: String, text: String) -> IO(Unit):

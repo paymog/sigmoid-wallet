@@ -179,6 +179,7 @@ check_spend() {
         python3 ledger_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie" "$pending" \
             "$(signer address --path "m/84'/1'/0'/1/3")"
         python3 build_check.py "$node_dir/public.db"
+        python3 prepare_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie" "$miner"
     fi
 }
 

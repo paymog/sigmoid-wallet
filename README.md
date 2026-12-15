@@ -169,6 +169,14 @@ Arguments are the network, whole sat/vB, maximum fee in satoshis, P2WPKH input c
 `select NETWORK SAT_PER_VB MAX_FEE_SAT CHANGE_PURPOSE ADDRESS BTC COIN...` tries supplied coins in order. Each coin is `TXID:VOUT:SAT:PURPOSE:STATE`. Use a lowercase txid, purpose `84` or `86` and state `free`, `pending` or `locked`. Only free coins qualify. The first eligible prefix that covers the payment and fee wins. Excess below the change threshold goes to the fee only if the cap permits it. This calculation does not verify or reserve outpoints.
 
 ```sh
+./sigmoid-wallet --db public.db prepare savings --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" order1 --rate 2 1000 "$ADDRESS" 0.001 > unsigned.psbt
+```
+
+Run `sync` first. Use a unique plan name, then `--rate` in sat/vB or `--blocks` with a confirmation target, a fee cap in satoshis and one or more `ADDRESS BTC` pairs. Preparation checks the saved tip and live outpoints. It reserves inputs and change before exporting the unsigned PSBT. It does not sign or broadcast. Use `--db public.db export-psbt order1` to recover the file or `--db public.db abandon order1` to release inputs. Abandonment cannot invalidate copies you already exported.
+
+For supplied public funding records instead of the saved ledger:
+
+```sh
 ./sigmoid-wallet build public.db savings regtest 2 1000 "$ADDRESS" 0.001 --inputs "$FUNDING" > regtest.psbt
 ```
 
