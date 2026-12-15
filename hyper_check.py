@@ -5,6 +5,8 @@ import tempfile
 from threading import Thread
 import unittest
 import time
+import subprocess
+from check import BINARY
 
 from eth_account import Account
 from hyperliquid.utils.signing import sign_spot_transfer_action
@@ -45,10 +47,15 @@ class Hyper(unittest.TestCase):
         self.action = ACTION
         self.scale = 8
         self.balance = dict(coin='HYPE', token=150, total='1000000000.12345678', hold='0.00000001')
+        self.posts = []
+        self.reply = None
         self.rows = [dict(time=1000, hash='0x' + '12'*32, delta=dict(type='spotTransfer', token='HYPE',
             user=ETH, destination=ACTION['destination'], amount='1.23'))]
 
     def respond(self, path, data):
+        if path == '/exchange':
+            self.posts.append(data)
+            return self.reply
         assert path == '/info'
         if data['type'] == 'spotMeta':
             return dict(tokens=[dict(name='HYPE', index=150, tokenId=self.action['token'][5:], weiDecimals=self.scale)])
@@ -89,6 +96,47 @@ class Hyper(unittest.TestCase):
         signature = sign_spot_transfer_action(account, action.copy(), net == 'mainnet')
         self.assertEqual(json.loads(signed.stdout), dict(action=action, nonce=action['time'], signature=signature))
         return signed.stdout
+
+    def submit(self, data):
+        return subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'hyper-submit', 'rent', self.port],
+                              input=data, capture_output=True, timeout=15)
+
+    def test_lost(self):
+        signed = self.payment('testnet')
+        doc = json.loads(signed)
+        altered = json.loads(signed)
+        altered['action']['amount'] = '2'
+        self.assertNotEqual(self.submit(json.dumps(altered, separators=(',', ':')).encode()).returncode, 0)
+        altered = json.loads(signed)
+        altered['signature']['r'] = '0x1'
+        self.assertNotEqual(self.submit(json.dumps(altered, separators=(',', ':')).encode()).returncode, 0)
+        self.assertFalse(self.posts)
+        self.assertNotEqual(self.submit(signed).returncode, 0)
+        self.assertEqual(self.submit(signed).stdout, b'ambiguous\n')
+        self.assertEqual(self.posts, [doc])
+        delta = dict(self.rows[0]['delta'], nonce=doc['nonce']-1, amount=doc['action']['amount'])
+        self.rows = [dict(time=doc['nonce']+5, hash='0x'+'56'*32, delta=delta)]
+        self.assertEqual(wallet(*self.args, 'hyper-status', 'rent', self.port).stdout, b'ambiguous\n')
+        delta['nonce'] += 1
+        self.assertEqual(self.submit(signed).stdout, b'confirmed\n')
+        self.assertEqual(self.posts, [doc])
+        self.create('restored')
+        self.assertIn(self.rows[0]['hash'].encode(), self.sync().stdout)
+
+    def test_exchange(self):
+        for i, (reply, status) in enumerate([
+                (dict(status='ok', response=dict(type='default')), b'accepted\n'),
+                (dict(status='err', response='insufficient balance'), b'rejected\n'),
+                (dict(status='err', response='Duplicate nonce'), b'ambiguous\n'),
+                (dict(status='ok', response={}), b'ambiguous\n')]):
+            self.root = self.root / str(i)
+            self.root.mkdir()
+            self.reply = reply
+            signed = self.payment('mainnet')
+            for _ in range(2):
+                result = self.submit(signed)
+                self.assertEqual(result.stdout, status, result.stderr)
+            self.assertEqual(len(self.posts), i+1)
 
     def test_prepare(self):
         for net in ('mainnet', 'testnet'):

@@ -295,6 +295,15 @@ Prepare a `spotSend` using the current system time in milliseconds. Use a lowerc
 
 Take the JSON action to the offline `hype` signer. Check the network, recipient, amount and nonce before approval.
 
+Use `hyper-submit` for the signed exchange request. `hyper-status` checks the ledger without sending. The wallet records the attempt before posting. A retry does not post a second time.
+
+```sh
+./sigmoid-wallet --db public.db hyper-submit rent 8080 < signed.json && \
+  ./sigmoid-wallet --db public.db hyper-status rent 8080
+```
+
+An exchange acknowledgment is not confirmation. A matching spot transfer must have the saved nonce, sender, recipient and exact HYPE amount. A lost or duplicate reply stays ambiguous without that evidence.
+
 ## Test
 
 Run `bend PROOF.bend --verdict` for the approval laws. CI checks each `PROOF.bend` and `*-proof.bend` at the root and in the chain directories with a 6144 KiB stack.
