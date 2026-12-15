@@ -234,6 +234,14 @@ Use an `eth` or `hype` profile and a loopback JSON-RPC endpoint. Supply the gene
 
 The last argument selects the most recent 1–10000 blocks. Each sync replaces that window. History is incomplete unless the window reaches genesis. It includes successful top-level native transfers, not contract-internal movements. Balances and base fees are in wei at the displayed block. The pending nonce is a separate mempool observation.
 
+Prepare a native payment after sync. The four numbers are canonical RPC hex quantities in wei: value, priority fee per gas, maximum fee per gas and maximum total gas cost. The wallet checks the recipient code and simulates a 21,000-gas transfer at the saved block. It reserves the pending nonce before it prints the unsigned transaction.
+
+```sh
+./sigmoid-wallet --db public.db evm-prepare alice 8545 rent "$TO" 0xde0b6b3a7640000 0x77359400 0x6fc23ac00 0x23cfb4e356000
+```
+
+Take the result to the offline signer for review. Preparation does not submit it.
+
 ## Test
 
 Run `bend PROOF.bend --verdict` for the approval laws. CI checks each `PROOF.bend` and `*-proof.bend` at the root and in the chain directories with a 6144 KiB stack.

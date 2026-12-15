@@ -3,6 +3,7 @@ import ./wire.bend as Wire
 import ./intent.bend as Intent
 import ./review.bend as Review
 import ./transfer-proof.bend as Transfer
+import ./encode.bend as Encode
 import ./parse-proof.bend as P
 
 def size(+payload: Wire.Octets, +sig: Wire.Octets) -> Nat:
@@ -83,7 +84,7 @@ def expected_lines(hex: Wire.Octets -> String, +network: Intent.Network, t: Inte
 
 def agreement(+raw: Wire.Octets, +network: Intent.Network, +signature: Wire.Octets, hex: Wire.Octets -> String, +plan: Intent.Plan) -> Type:
   Intent.Plan{_, _, _, +t} = plan
-  +payload = Transfer.fields(t)
+  +payload = Encode.fields(t)
   +n = size(payload, signature)
   +framing = header(Nat.is_lt(n, 56n), n)
   {Transfer.chain_id(t) == expected_chain(network) : Wire.Octets} &

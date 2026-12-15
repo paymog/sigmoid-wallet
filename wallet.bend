@@ -19,6 +19,7 @@ import ./wallet/restore.bend as Restore
 import ./wallet/bump.bend as Bump
 import ./wallet/evm.bend as Evm
 import ./wallet/evm-sync.bend as EvmSync
+import ./wallet/evm-pay.bend as EvmPay
 import ./input.bend as Input
 import ./decoding.bend as Decode
 
@@ -85,6 +86,8 @@ def account_cmd(evm: Bool, args: List<String>, file: String, +cmd: String) -> IO
       match args:
         case ["evm-sync", name, port, genesis, count]:
           EvmSync.run(file, name, port, genesis, count)
+        case Con{"evm-prepare", rest}:
+          EvmPay.run(rest, file)
         case ["evm-show", name]:
           Evm.local(file, name)
         case _:

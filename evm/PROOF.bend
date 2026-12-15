@@ -5,6 +5,7 @@ import ./intent.bend as Intent
 import ./parse-proof.bend as P
 import ./frame-proof.bend as Framing
 import ./transfer-proof.bend as Transfer
+import ./encode.bend as Encode
 import ./review.bend as Review
 
 def append_size(+xs: Wire.Octets, +ys: Wire.Octets) -> {Laws.size(xs, ys) == List.length(&2, Nat, List.append(&2, Nat, xs, ys)) : Nat}:
@@ -112,9 +113,31 @@ def displayed(+raw: Wire.Octets, +payload: Wire.Octets, +network: Intent.Network
     case Intent.HyperEVMMainnet{} Intent.Transfer{_, _, _, _, _, _, _}:
       {==}
 
+law native_payment:
+  for +network: Intent.Network
+  for +nonce: Wire.Octets
+  for +priority: Wire.Octets
+  for +maximum: Wire.Octets
+  for +recipient: Wire.Octets
+  for +amount: Wire.Octets
+  for -hex: Wire.Octets -> String
+  {Intent.preimage(Encode.native(network, nonce, priority, maximum, recipient, amount)) ==
+    Wire.packet(Encode.fields(Intent.Transfer{Laws.expected_chain(network), nonce, priority, maximum, [82n, 8n], recipient, amount})) : Wire.Octets} &
+  {Review.scope(Encode.native(network, nonce, priority, maximum, recipient, amount)) == Laws.expected_scope(network) : String} &
+  {Review.lines(hex, Encode.native(network, nonce, priority, maximum, recipient, amount)) ==
+    Laws.expected_lines(hex, network, Intent.Transfer{Intent.chain(network), nonce, priority, maximum, [82n, 8n], recipient, amount}) : List<&2, String>}
+
+def native_payment(network, nonce, priority, maximum, recipient, amount, hex):
+  +t : Intent.Transfer = Intent.Transfer{Intent.chain(network), nonce, priority, maximum, [82n, 8n], recipient, amount}
+  +payload = Encode.fields(t)
+  +raw = Wire.packet(payload)
+  wire : {raw == Wire.packet(Encode.fields(Intent.Transfer{Laws.expected_chain(network), nonce, priority, maximum, [82n, 8n], recipient, amount})) : Wire.Octets} =
+    (%chain_matches(network) : {raw == Wire.packet(Encode.fields(Intent.Transfer{_, nonce, priority, maximum, [82n, 8n], recipient, amount})) : Wire.Octets}; {==})
+  (wire, (scope_matches(raw, payload, network, t), displayed(raw, payload, network, hex, t)))
+
 def agreement(+raw: Wire.Octets, +payload: Wire.Octets, +signature: Wire.Octets, +network: Intent.Network, -hex: Wire.Octets -> String, +t: Intent.Transfer, framed: Framing.Framed(raw, payload), decoded: Transfer.Decoded(payload, network, t)) -> Laws.agreement(raw, network, signature, hex, Intent.Plan{raw, payload, network, t}):
   (+encoded, chain) = decoded
-  +fields = Transfer.fields(t)
+  +fields = Encode.fields(t)
   exact : {Wire.packet(fields) == raw : Wire.Octets} = (%Equal.sym(Wire.Octets, fields, payload, encoded) : {Wire.packet(_) == raw : Wire.Octets}; framed)
   %encoded : Laws.agreement(raw, network, signature, hex, Intent.Plan{raw, _, network, t})
   (Equal.trans(Wire.Octets, Transfer.chain_id(t), Intent.chain(network), Laws.expected_chain(network), chain, chain_matches(network)), (scope_matches(raw, fields, network, t), (displayed(raw, fields, network, hex, t), ({==}, (exact, signed_prefix(fields, signature))))))
