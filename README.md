@@ -196,6 +196,14 @@ Only `broadcast` submits a payment. Pass the exact preflight hex on stdin. If th
 
 Run `sync` again, then `--db public.db status savings TXID`. The snapshot shows confirmation depth, pending or detached payments, and competing spends. A mempool rival is a replacement. A mined rival is a conflict. The spendable balance excludes reserved inputs. A confirmed spend releases its reservation. A reorg restores it if the spend leaves the chain.
 
+To replace a pending payment, use the original plan ID, a new plan ID, the new **total fee** and its absolute cap, both in satoshis:
+
+```sh
+./sigmoid-wallet --db public.db bump order1 --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" order2 800 1000 > replacement.psbt
+```
+
+This reduces only wallet change. It refuses to add inputs or leave dust. Review and approve the replacement offline, then preflight and broadcast the new plan. Abandoning an unsigned replacement leaves the original payment active.
+
 For supplied public funding records instead of the saved ledger:
 
 ```sh
