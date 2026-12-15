@@ -1,0 +1,90 @@
+import Base
+import ./rpc.bend as Rpc
+import ./core.bend as Core
+import ./store.bend as Store
+import ./watch.bend as W
+import ./sol-sync.bend as S
+import ./sol-pay.bend as Pay
+import ../sol/returned.bend as R
+import ../sol/address.bend as Sol
+import ../decoding.bend as D
+import ../input.bend as Input
+import ../bitcoin/tx.bend as Tx
+import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
+import bend-kit-json@0.7.3.3/json.bend as Json
+import bend-kit-int@0.2.0.0/int.bend as Int
+
+def verify.words(n: U32, data: Array<U32>) -> IO(Result<&1, &1, U32 & String, U32>):
+  import "./verify.c"
+  import "./verify.js"
+
+def verify(bytes: Bytes.Bytes) -> IO(Unit):
+  Bytes.Bytes{n, a} = bytes
+  do IO<Unit>:
+    _ : U32 <- IO.try(U32, verify.words(n, a))
+    return Unit{}
+
+def attempt(submit: Bool, +db: U32, +id: String) -> IO(String):
+  match submit:
+    case False{}:
+      Store.scalar(db, "SELECT signature FROM sol_attempts WHERE plan=?", [id])
+    case True{}:
+      do IO<String>:
+        +text : String <- Input.stdin()
+        Input.check(Nat.is_le(String.length(text), 1644n), "Oversize Solana transaction")
+        +raw : D.Octets <- Input.require(D.Octets, D.base64(text), "Invalid signed base64")
+        payer : String <- Store.scalar(db, "SELECT payer FROM sol_plans WHERE id=?", [id])
+        key : D.Octets <- S.fixed(payer, 32n)
+        msg : String <- Store.scalar(db, "SELECT message FROM sol_plans WHERE id=?", [id])
+        saved : D.Octets <- Input.require(D.Octets, D.base64(msg), "Invalid saved message")
+        +body : D.Octets = List.drop(&2, Nat, raw, 1n)
+        +sig : D.Octets = List.take(&2, Nat, body, 64n)
+        Input.check(Nat.is_eq(List.length(&2, Nat, sig), 64n) && R.matches(saved, sig, raw), "Modified Solana message")
+        verify(Tx.to_bytes(List.append(&2, Nat, key, body)))
+        +signature : String = Sol.encode(sig)
+        Store.execute(db, "INSERT OR IGNORE INTO sol_attempts(plan,signature,raw) VALUES(?,?,?)", [id, signature, text])
+        Store.scalar(db, "SELECT signature FROM sol_attempts WHERE plan=? AND signature=?", [id, signature])
+
+def unknown(submit: Bool, expired: Bool, +db: U32, id: String, +node: Core.Node, signature: String, hash: String, expiry: String) -> IO(String):
+  match submit expired:
+    case _ True{}:
+      IO.pure(String, "expired")
+    case False{} False{}:
+      IO.pure(String, "missing")
+    case True{} False{}:
+      do IO<String>:
+        Pay.live(node, hash, expiry)
+        raw : String <- Store.scalar(db, "SELECT raw FROM sol_attempts WHERE plan=?", [id])
+        options : Json.Val = Json.Obj{[(Json.utf8("encoding"), W.string("base64")), (Json.utf8("skipPreflight"), Json.Flag{False{}}), (Json.utf8("preflightCommitment"), W.string("finalized"))]}
+        result : Json.Val <- Rpc.get(node, "sendTransaction", [W.string(raw), options])
+        Input.check(Core.equals(result, signature), "Unexpected Solana signature")
+        return "submitted"
+
+def reconcile(missing: Bool, state: String, submit: Bool, +db: U32, +id: String, +node: Core.Node, signature: String) -> IO(String):
+  match missing:
+    case False{}:
+      IO.pure(String, state)
+    case True{}:
+      do IO<String>:
+        +expiry : String <- Store.scalar(db, "SELECT expiry FROM sol_plans WHERE id=?", [id])
+        hash : String <- Store.scalar(db, "SELECT hash FROM sol_plans WHERE id=?", [id])
+        height : Json.Val <- Rpc.get(node, "getBlockHeight", [S.finalized()])
+        now : Int.U64 <- S.amount(Rpc.json(height))
+        last : Int.U64 <- S.amount(expiry)
+        unknown(submit, Bool.not(Int.U64.is_le(now, last)), db, id, node, signature, hash, expiry)
+
+def run(+submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
+  do IO<Unit>:
+    +db : U32 <- Store.open(file)
+    network : String <- Store.scalar(db, "SELECT network FROM sol_plans WHERE id=?", [id])
+    +node : Core.Node <- S.connect(network, port)
+    Store.execute(db, "CREATE TABLE IF NOT EXISTS sol_attempts(plan TEXT PRIMARY KEY,signature TEXT UNIQUE,raw TEXT,state TEXT)", [])
+    +signature : String <- attempt(submit, db, id)
+    Store.finish(db)
+    +write : U32 <- Store.open(file)
+    result : Json.Val <- Rpc.get(node, "getSignatureStatuses", [Json.Arr{[W.string(signature)]}, Json.Obj{[(Json.utf8("searchTransactionHistory"), Json.Flag{True{}})]}])
+    +state : String <- Store.scalar(write, "SELECT CASE WHEN s='null' THEN 'missing' WHEN json_type(s,'$.err')='null' THEN s->>'confirmationStatus' ELSE 'failed' END FROM (SELECT ?1->'$.value[0]' AS s) WHERE json_array_length(?1,'$.value')=1 AND (s='null' OR (s->>'confirmationStatus' IN ('processed','confirmed','finalized') AND json_type(s,'$.err') IN ('object','text','null')))", [Rpc.json(result)])
+    +status : String <- reconcile(String.eq(state, "missing"), state, submit, write, id, node, signature)
+    Store.execute(write, "UPDATE sol_attempts SET state=? WHERE plan=?", [status, id])
+    Store.finish(write)
+    IO.print(signature ++ " " ++ status)
