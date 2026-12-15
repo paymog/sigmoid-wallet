@@ -8,7 +8,8 @@ import subprocess
 import sys
 from threading import Thread
 
-from check import invoke
+from check import command, invoke
+from embit import psbt
 from embit.transaction import Transaction
 
 
@@ -92,6 +93,38 @@ def check(db, port, cookie, address):
 
     assert report('balance').endswith('Spendable: 0 sat')
     snapshot('pending', 1)
+    def bump(fee, cap, error=None):
+        result = subprocess.run([*wallet, 'bump', 'send', *node, 'replacement', str(fee), str(cap)],
+                                capture_output=True, timeout=20)
+        if error:
+            assert result.returncode and error in result.stderr and not result.stdout, result
+        else:
+            assert not result.returncode, result.stderr
+        return result.stdout
+
+    bump(1000, 999, b'outside limits')
+    bump(5000000000, 5000000000, b'insufficient change')
+    original = psbt.PSBT.from_base64(unsigned.decode().strip())
+    original.inputs[0].sequence = 0xffffffff
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE plans SET psbt=? WHERE id='send'", (original.to_base64(),))
+    bump(1000, 1000, b'Nonreplaceable')
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE plans SET psbt=? WHERE id='send'", (unsigned.decode().strip(),))
+    replacement = bump(1000, 1000)
+    updated = psbt.PSBT.from_base64(replacement.decode().strip())
+    assert updated.fee() == 1000 and updated.tx.vout[0].serialize() == original.tx.vout[0].serialize()
+    approval = command(['btc', 'review', '--network', 'regtest'], unsigned)
+    stale = command(['btc', 'sign', '--network', 'regtest', '--approve', approval.stdout.decode().strip()], replacement)
+    assert stale.returncode and not stale.stdout, stale
+    signed = invoke(['btc', 'sign', '--network', 'regtest'], replacement)
+    assert not signed.returncode, signed.stderr
+    checked = subprocess.check_output([*wallet, 'preflight', 'replacement', *node], input=signed.stdout)
+    old = txid
+    txid = subprocess.check_output([*wallet, 'broadcast', 'replacement', *node], input=checked).decode().strip()
+    assert txid != old
+    snapshot('pending', 1)
+    assert report('status', old).endswith(f'replaced by {txid}')
     block, = rpc('generatetoaddress', '1', address)
     snapshot('mined 1', 0)
     rpc('invalidateblock', block)
@@ -100,6 +133,8 @@ def check(db, port, cookie, address):
     snapshot('mined 1', 0)
     rpc('generatetoaddress', '1', address)
     snapshot('mined 2', 0)
+    assert report('status', old).endswith(f'conflicted with {txid}')
+    bump(2000, 2000, b'rejected')
 
 
 if __name__ == '__main__':
