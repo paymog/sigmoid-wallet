@@ -3,7 +3,7 @@ import ./account.bend as Account
 import ./intent.bend as Intent
 import ./transaction.bend as Transaction
 import ../hype/spot.bend as Spot
-import ../source.bend as Source
+import ../input.bend as Input
 import ../policy.bend as Policy
 import ../derivation-key.bend as Key
 
@@ -41,7 +41,7 @@ def execute(action: Maybe<&2, Policy.Mode>, hype: Bool, mainnet: Bool, key: List
         print.signer(bound)
     case Some{mode}:
       do IO<Unit>:
-        +text : String <- Source.stdin()
+        +text : String <- Input.stdin()
         bound : Key.EvmSigner <- Account.signer(key)
         transfer.signer(hype, mainnet, mode, bound, text)
 

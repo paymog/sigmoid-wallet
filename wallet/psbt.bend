@@ -2,6 +2,9 @@ import Base
 import ../bitcoin/tx.bend as Tx
 import ../bitcoin/psbt.bend as P
 
+def matches(saved: Tx.Tx, actual: Tx.Tx) -> Bool:
+  P.same(Tx.serialize.legacy(saved), Tx.serialize.legacy(actual))
+
 def Octets() -> Data:
   List<&2, Nat>
 

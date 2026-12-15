@@ -4,7 +4,6 @@ import ./message.bend as Message
 import ../approval.bend as Approval
 import ../policy.bend as Policy
 import ../input.bend as Input
-import ../source.bend as Source
 import ../keys.bend as Keys
 import ../bitcoin/tx.bend as Tx
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
@@ -96,7 +95,7 @@ def run(mode: Maybe<&2, Policy.Mode>, mainnet: Bool, +hash: String, path: String
     case Some{review}:
       do IO<Unit>:
         Input.check(Nat.is_le(32n, String.length(hash)) && Nat.is_le(String.length(hash), 44n), "Supply --blockhash HASH from the selected Solana cluster")
-        +text : String <- Source.stdin()
+        +text : String <- Input.stdin()
         Input.check(Nat.is_le(String.length(text), 1644n), "Solana transaction exceeds 1232 bytes")
         +raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(text), "Invalid base64 Solana transaction")
         Input.check(Nat.is_le(List.length(&2, Nat, raw), 1232n), "Solana transaction exceeds 1232 bytes")

@@ -174,6 +174,12 @@ Arguments are the network, whole sat/vB, maximum fee in satoshis, P2WPKH input c
 
 Run `sync` first. Use a unique plan name, then `--rate` in sat/vB or `--blocks` with a confirmation target, a fee cap in satoshis and one or more `ADDRESS BTC` pairs. Preparation checks the saved tip and live outpoints. It reserves inputs and change before exporting the unsigned PSBT. It does not sign or broadcast. Use `--db public.db export-psbt order1` to recover the file or `--db public.db abandon order1` to release inputs. Abandonment cannot invalidate copies you already exported.
 
+After offline signing, check the signed PSBT against the saved plan. This prints the finalized transaction hex only if Core accepts it for the mempool. It does not broadcast.
+
+```sh
+./sigmoid-wallet --db public.db preflight order1 --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" < signed.psbt > checked.hex
+```
+
 For supplied public funding records instead of the saved ledger:
 
 ```sh
