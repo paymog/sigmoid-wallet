@@ -188,4 +188,5 @@ check_spend P2TR "$wallet86" "$tr_address"
 if [ "$mode" = regtest ]; then
     rpc -named createwallet wallet_name=sigmoid-tap disable_private_keys=true blank=true >/dev/null
     python3 preflight_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie" "$miner"
+    python3 broadcast_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie" "$miner"
 fi

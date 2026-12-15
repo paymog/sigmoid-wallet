@@ -13,6 +13,7 @@ import ./wallet/choose.bend as Choose
 import ./wallet/build.bend as Build
 import ./wallet/prepare.bend as Prepare
 import ./wallet/preflight.bend as Preflight
+import ./wallet/broadcast.bend as Broadcast
 import ./decoding.bend as Decode
 
 def usage() -> String:
@@ -27,6 +28,8 @@ def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
 
 def bitcoin(cmd: String, args: List<String>, file: String, name: String, network: String, port: String, cookie: String) -> IO(Unit):
   match cmd args:
+    case "broadcast" Nil{}:
+      Broadcast.run(file, name, network, port, cookie)
     case "preflight" Nil{}:
       Preflight.run(file, name, network, port, cookie)
     case "prepare" tail:
@@ -93,7 +96,7 @@ def run(args: List<String>) -> IO(Unit):
     case Con{_, Con{"btc", rest}}:
       node(rest)
     case Con{_, Con{"--db", Con{file, Con{+cmd, rest}}}}:
-      database(String.eq(cmd, "import-btc") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight"), cmd <> rest, file, cmd)
+      database(String.eq(cmd, "import-btc") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight") || String.eq(cmd, "broadcast"), cmd <> rest, file, cmd)
     case Con{_, Con{"--help", Nil{}}}:
       IO.print(usage())
     case Con{_, Con{"inspect", Con{chain, Con{"--network", Con{net, Con{address, Nil{}}}}}}}:
