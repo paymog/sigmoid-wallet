@@ -9,6 +9,7 @@ import ./wallet/discover.bend as Discover
 import ./wallet/sync.bend as Sync
 import ./wallet/report.bend as Report
 import ./wallet/paycheck.bend as Pay
+import ./wallet/choose.bend as Choose
 import ./decoding.bend as Decode
 
 def usage() -> String:
@@ -58,14 +59,23 @@ def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Un
         case _:
           IO.die(Unit, 2, "Expected NAME --network NETWORK --port PORT --cookie FILE")
 
+def node(args: List<String>) -> IO(Unit):
+  match args:
+    case ["fees", "--network", network, "--port", port, "--cookie", cookie, mode, value]:
+      Quote.run(network, port, cookie, mode, value)
+    case ["check", "--network", network, "--port", port, "--cookie", cookie]:
+      Core.check(network, port, cookie)
+    case _:
+      IO.die(Unit, 2, usage())
+
 def run(args: List<String>) -> IO(Unit):
   match args:
+    case Con{_, Con{"select", rest}}:
+      Choose.run(rest)
     case Con{_, Con{"payment", rest}}:
       Pay.run(rest)
-    case [_, "btc", "fees", "--network", network, "--port", port, "--cookie", cookie, mode, value]:
-      Quote.run(network, port, cookie, mode, value)
-    case [_, "btc", "check", "--network", network, "--port", port, "--cookie", cookie]:
-      Core.check(network, port, cookie)
+    case Con{_, Con{"btc", rest}}:
+      node(rest)
     case Con{_, Con{"--db", Con{file, Con{+cmd, rest}}}}:
       database(String.eq(cmd, "import-btc") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync"), cmd <> rest, file, cmd)
     case Con{_, Con{"--help", Nil{}}}:
