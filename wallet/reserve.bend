@@ -1,0 +1,57 @@
+import Base
+import ./account.bend as Account
+import ./descriptors.bend as D
+import ./core.bend as Core
+import ./cursor.bend as C
+import ./store.bend as Store
+import ../input.bend as Input
+
+def identity(fields: List<&2, String>) -> IO(String):
+  match fields:
+    case [_, suffix]:
+      IO.pure(String, String.take(suffix, 111n))
+    case _:
+      IO.die(String, 1, "Invalid stored descriptor")
+
+def read(db: U32, key: String, sql: String) -> IO(Nat):
+  do IO<Nat>:
+    text : String <- Store.scalar(db, sql, [key])
+    Input.require(Nat, Nat.read(text), "Invalid branch cursor")
+
+def cursors(+db: U32, +key: String) -> IO(C.Cursors):
+  do IO<C.Cursors>:
+    Store.execute(db, "CREATE TABLE IF NOT EXISTS cursors(xpub TEXT PRIMARY KEY NOT NULL, external INTEGER NOT NULL DEFAULT 0, internal INTEGER NOT NULL DEFAULT 0)", [])
+    Store.execute(db, "INSERT OR IGNORE INTO cursors(xpub) VALUES(?)", [key])
+    external : Nat <- read(db, key, "SELECT CAST(external AS TEXT) FROM cursors WHERE xpub=?")
+    internal : Nat <- read(db, key, "SELECT CAST(internal AS TEXT) FROM cursors WHERE xpub=?")
+    return C.Cursors{external, internal}
+
+def commit(+db: U32, key: String, next: C.Cursors) -> IO(Unit):
+  C.Cursors{external, internal} = next
+  do IO<Unit>:
+    Store.execute(db, "UPDATE cursors SET external=?,internal=? WHERE xpub=?", [Nat.show(external), Nat.show(internal), key])
+    Store.finish(db)
+
+def issue(reservation: C.Reservation, db: U32, key: String, node: Core.Node, desc: String, network: String) -> IO(String):
+  C.Reservation{index, next} = reservation
+  do IO<String>:
+    +text : String <- D.derive(node, desc, index)
+    _ : Account.Account <- Input.require(Account.Account, Account.inspect("btc", network, text), "Unexpected derived address")
+    commit(db, key, next)
+    return text
+
+def reserve(file: String, name: String, +network: String, node: Core.Node, +change: Bool) -> IO(String):
+  column = Bool.pick(String, change, "change", "receive")
+  do IO<String>:
+    +db : U32 <- Store.open(file)
+    +desc : String <- Store.scalar(db, "SELECT " ++ column ++ " FROM descriptors JOIN profiles USING(name) WHERE name=? AND chain='btc' AND network=?", [name, network])
+    +key : String <- identity(String.split(desc, ']'))
+    state : C.Cursors <- cursors(db, key)
+    picked : C.Reservation <- Input.require(C.Reservation, C.reserve(change, state), "Bitcoin branch exhausted")
+    issue(picked, db, key, node, desc, network)
+
+def run(file: String, name: String, +network: String, port: String, cookie: String, change: Bool) -> IO(Unit):
+  do IO<Unit>:
+    node : Core.Node <- Core.connect(network, port, cookie)
+    text : String <- reserve(file, name, network, node, change)
+    IO.print(text)

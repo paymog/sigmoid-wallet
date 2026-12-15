@@ -132,6 +132,12 @@ Transfer only the public output. Set `RECEIVE` and `CHANGE` to lines two and thr
 
 Compare the first address with the offline signer. The pair identifies the same account and origin, but the checksum does not authenticate the source. Signet and regtest share the same extended key format.
 
+Use `receive` to reserve a fresh address. `change` reserves an internal address instead. Both require a descriptor pair. Each successful call advances its branch before printing the address. The address in `list` identifies the profile. Do not use it as a fresh payment address. Profiles with the same account key share cursors within one database. Do not issue addresses from independent database copies.
+
+```sh
+./sigmoid-wallet --db public.db receive savings --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie"
+```
+
 ```sh
 ./sigmoid btc review --network signet < unsigned.psbt
 ./sigmoid btc sign --network signet --approve CODE < unsigned.psbt > signed.psbt
