@@ -1,6 +1,6 @@
 import Base
 import ./evm.bend as E
-import ./evm-sync.bend as Sync
+import ./rpc.bend as Rpc
 import ./core.bend as Core
 import ./watch.bend as W
 import ./store.bend as Store
@@ -33,7 +33,7 @@ def send(submit: Bool, free: Bool, +db: U32, id: String, node: Core.Node, hash: 
     case True{} True{}:
       do IO<String>:
         raw : String <- Store.scalar(db, "SELECT signed FROM evm_attempts WHERE plan=?", [id])
-        ack : Json.Val <- E.get(node, "eth_sendRawTransaction", [W.string(raw)])
+        ack : Json.Val <- Rpc.get(node, "eth_sendRawTransaction", [W.string(raw)])
         Input.check(Core.equals(ack, hash), "Unexpected submission hash")
         return "submitted"
 
@@ -51,8 +51,8 @@ def reconcile(missing: Bool, submit: Bool, +db: U32, +id: String, +payment: Paym
   match missing payment:
     case True{} Payment{node, sender, _, hash}:
       do IO<String>:
-        tx : Json.Val <- E.get(node, "eth_getTransactionByHash", [W.string(hash)])
-        found : String <- Store.scalar(db, "SELECT CASE WHEN t='null' THEN 'missing' ELSE 'pending' END FROM (SELECT ? AS t) WHERE t='null' OR (t->>'hash'=? AND lower(t->>'from')=? AND json_type(t,'$.blockHash')='null')", [Sync.json(tx), hash, sender])
+        tx : Json.Val <- Rpc.get(node, "eth_getTransactionByHash", [W.string(hash)])
+        found : String <- Store.scalar(db, "SELECT CASE WHEN t='null' THEN 'missing' ELSE 'pending' END FROM (SELECT ? AS t) WHERE t='null' OR (t->>'hash'=? AND lower(t->>'from')=? AND json_type(t,'$.blockHash')='null')", [Rpc.json(tx), hash, sender])
         pending(String.eq(found, "missing"), submit, db, id, payment)
     case False{} Payment{node, sender, _, hash}:
       do IO<String>:
@@ -74,8 +74,8 @@ def run(+submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
     +hash : String <- attempt(submit, db, id, sender)
     Store.finish(db)
     +write : U32 <- Store.open(file)
-    receipt : Json.Val <- E.get(node, "eth_getTransactionReceipt", [W.string(hash)])
-    +doc : String = Sync.json(receipt)
+    receipt : Json.Val <- Rpc.get(node, "eth_getTransactionReceipt", [W.string(hash)])
+    +doc : String = Rpc.json(receipt)
     +status : String <- reconcile(String.eq(doc, "null"), submit, write, id, Payment{node, sender, nonce, hash}, doc)
     Store.execute(write, "UPDATE evm_plans SET state=? WHERE id=?", [status, id])
     Store.finish(write)

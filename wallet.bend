@@ -21,6 +21,7 @@ import ./wallet/evm.bend as Evm
 import ./wallet/evm-sync.bend as EvmSync
 import ./wallet/evm-pay.bend as EvmPay
 import ./wallet/evm-submit.bend as EvmSubmit
+import ./wallet/sol-sync.bend as SolSync
 import ./input.bend as Input
 import ./decoding.bend as Decode
 
@@ -81,10 +82,14 @@ def local(report: Bool, args: List<String>, file: String) -> IO(Unit):
         case _:
           IO.die(Unit, 2, "Expected profile name")
 
-def account_cmd(evm: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
-  match evm:
+def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
+  match online:
     case True{}:
       match args:
+        case ["sol-sync", name, port, limit]:
+          SolSync.run(file, name, port, limit)
+        case ["sol-show", name]:
+          SolSync.local(file, name)
         case ["evm-sync", name, port, genesis, count]:
           EvmSync.run(file, name, port, genesis, count)
         case Con{"evm-prepare", rest}:
@@ -96,14 +101,14 @@ def account_cmd(evm: Bool, args: List<String>, file: String, +cmd: String) -> IO
         case ["evm-show", name]:
           Evm.local(file, name)
         case _:
-          IO.die(Unit, 2, "Expected evm-sync NAME PORT GENESIS BLOCKS or evm-show NAME")
+          IO.die(Unit, 2, "Invalid wallet account command or arguments")
     case False{}:
       local(String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "status"), args, file)
 
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
-      account_cmd(String.starts_with(cmd, "evm-"), args, file, cmd)
+      account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-"), args, file, cmd)
     case True{}:
       match args:
         case cmd <> name <> "--network" <> network <> "--port" <> port <> "--cookie" <> cookie <> rest:
