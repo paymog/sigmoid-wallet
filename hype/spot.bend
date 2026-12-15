@@ -1,4 +1,5 @@
 import Base
+import ./amount.bend as Amount
 import ./intent.bend as Intent
 import ./address.bend as Address
 import ../input.bend as Input
@@ -9,32 +10,6 @@ import bend-kit-int@0.2.0.0/int.bend as Int
 
 def field(xs: List<&2, Input.SpotField>, +name: String) -> IO(String):
   Input.require(String, Input.spot_field(xs, name), "Missing spotSend field: " ++ name)
-
-def digits(s: String) -> Bool:
-  match s:
-    case SNil{}:
-      True{}
-    case SCon{Chr{c}, t}:
-      Bool.and(U32.is_lt(U32.sub(c, 48), 10), digits(t))
-
-def amount_parts(+whole: String, +frac: String, has_frac: Bool) -> IO(Unit):
-  do IO<Unit>:
-    +places : Nat = String.length(frac)
-    Input.check(Bool.not(String.is_empty(whole)), "Missing whole part of HYPE amount")
-    Input.check(Bool.or(String.eq(whole, "0"), Bool.not(String.starts_with(whole, "0"))), "Leading zero in HYPE amount")
-    Input.check(Bool.and(Nat.is_le(places, 8n), Bool.or(Bool.not(has_frac), Nat.is_gt(places, 0n))), "Expected one to eight HYPE decimal places")
-    Input.check(Bool.and(digits(whole), digits(frac)), "Expected a plain decimal HYPE amount")
-    +units : Int.U64 <- Input.require(Int.U64, Int.U64.read(whole ++ frac ++ String.repeat("0", Nat.sub(8n, places))), "HYPE amount out of range")
-    Input.check(Bool.not(Int.U64.is_zero(units)), "HYPE amount must be positive")
-
-def amount_check(parts: List<&2, String>) -> IO(Unit):
-  match parts:
-    case [whole]:
-      amount_parts(whole, "", False{})
-    case [whole, frac]:
-      amount_parts(whole, frac, True{})
-    case _:
-      IO.die(Unit, 1, "Expected a plain decimal HYPE amount")
 
 def preimage(parts: Intent.Preimage) -> IO(List<&2, Nat>):
   match parts:
@@ -90,9 +65,10 @@ def sign(+mainnet: Bool, mode: Policy.Mode, signer: String, key: List<&2, Nat>, 
     Input.check(String.eq(asset, Intent.token(mainnet)), "Expected the HyperCore " ++ Intent.chain(mainnet) ++ " HYPE token")
     +dest : String <- field(xs, "destination")
     +amount : String <- field(xs, "amount")
-    amount_check(String.split(amount, '.'))
+    units : Int.U64 <- Amount.parse(amount)
+    Input.check(Bool.not(Int.U64.is_zero(units)), "HYPE amount must be positive")
     +time : String <- field(xs, "time")
-    Input.check(digits(time), "Expected a positive integer timestamp in milliseconds")
+    Input.check(Amount.digits(time), "Expected a positive integer timestamp in milliseconds")
     +a : Intent.Action <- IO.pass(Intent.Action, Address.prepare(mainnet, dest, amount, time))
     IO.print_err(Intent.review(a))
     Approval.authorize(mode, Intent.scope(a), signer, text, u => submit(key, a))
