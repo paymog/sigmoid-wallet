@@ -25,6 +25,23 @@ You can also use the signer alone with a supported request from another tool. Th
 
 ## How it compares
 
+### Features at a glance
+
+✅ = built in. ❌ = not built in. This compares the wallets themselves, without third-party plugins or connected apps. Hardware support means the wallet can use a signing device on at least one network.
+
+| Capability | Sigmoid | [Electrum](https://electrum.org/) | [Sparrow](https://sparrowwallet.com/features) | [MetaMask](https://support.metamask.io/configure/networks/bitcoin) | [Phantom](https://help.phantom.com/articles/supported-networks-chains-in-phantom-41372840389651) |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| Send Bitcoin | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Send ETH on Ethereum | ✅ | ❌ | ❌ | ✅ | ✅ |
+| Send SOL on Solana | ✅ | ❌ | ❌ | ✅ | ✅ |
+| Review and sign BTC, ETH and SOL offline with one CLI | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Sign Bitcoin PSBTs offline without a hardware wallet | ✅ | ✅ | ✅ | ❌ | ❌ |
+| Connect a hardware wallet | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Use a graphical interface | ❌ | ✅ | ✅ | ✅ | ✅ |
+| Swap tokens across networks in the wallet | ❌ | ❌ | ❌ | ✅ | ✅ |
+
+[Electrum](https://electrum.readthedocs.io/en/latest/coldstorage.html) and Sigmoid both support separate online and offline computers. The multichain CLI row requires the same offline workflow for all three assets. The swap row covers [MetaMask Swaps](https://support.metamask.io/trade/swap/user-guide-swaps) and [Phantom swaps](https://help.phantom.com/articles/swap-crypto-in-phantom-5985106844435), not every pair of networks.
+
 ### When to choose Sigmoid
 
 | Decision | Sigmoid is a better fit when… | Choose another tool when… |
