@@ -18,11 +18,13 @@ def network(hype: Bool, mainnet: Bool) -> Intent.Network:
     case True{} False{}:
       Intent.HyperEVM{}
 
-def transfer(hype: Bool, json: Bool, mainnet: Bool, mode: Policy.Mode, signer: String, key: List<&2, Nat>, text: String) -> IO(Unit):
-  match hype json:
-    case True{} True{}:
+def transfer(token: Bool, hype: Bool, json: Bool, mainnet: Bool, mode: Policy.Mode, signer: String, key: List<&2, Nat>, text: String) -> IO(Unit):
+  match token hype json:
+    case True{} _ _:
+      Transaction.token(mode, signer, key, network(hype, mainnet), text)
+    case False{} True{} True{}:
       Spot.sign(mainnet, mode, signer, key, text)
-    case _ _:
+    case _ _ _:
       Transaction.sign(mode, signer, key, network(hype, mainnet), text)
 
 def print.signer(bound: Key.EvmSigner) -> IO(Unit):
@@ -31,7 +33,7 @@ def print.signer(bound: Key.EvmSigner) -> IO(Unit):
 
 def transfer.signer(hype: Bool, mainnet: Bool, mode: Policy.Mode, bound: Key.EvmSigner, +text: String) -> IO(Unit):
   Key.EvmSigner{secret, address} = bound
-  transfer(hype, String.starts_with(text, "{"), mainnet, mode, address, secret, text)
+  transfer(String.starts_with(text, "erc20:0x"), hype, String.starts_with(text, "{"), mainnet, mode, address, secret, text)
 
 def execute(action: Maybe<&2, Policy.Mode>, hype: Bool, mainnet: Bool, key: List<&2, Nat>) -> IO(Unit):
   match action:
