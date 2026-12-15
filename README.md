@@ -25,7 +25,19 @@ You can also use the signer alone with a supported request from another tool. Th
 
 ## How it compares
 
-Choose Sigmoid for a file-based payment workflow across these networks. It has no graphical interface, hardware wallet integration, dapp connection or general contract signing. The links below describe specific alternatives, not security ratings.
+### When to choose Sigmoid
+
+| Decision | Sigmoid is a better fit when… | Choose another tool when… |
+| --- | --- | --- |
+| One wallet or a Bitcoin specialist? | You want the same offline `review` and `sign` steps for Bitcoin, Ethereum, Solana and Hyperliquid. | You mainly use Bitcoin and want to select coins visually or manage hardware keys in **Sparrow**. |
+| How will you check a payment? | You want to inspect the [machine-checked rules](#what-the-proofs-cover) that bind a payment to the bytes you sign. | You don't trust the computer displaying the payment. Use **Ledger** or **Trezor** to check supported transactions on a separate device. |
+| How much can the signer do? | You want the EVM signer to refuse arbitrary contract calls, even if the online machine requests one. | You need to call a contract or deploy one with **Foundry Cast**, or connect to a dapp with **MetaMask**. |
+| How long can signing take? | You can move a Solana payment offline and back before its blockhash expires. Sigmoid checks the saved message and tracks the result by signature. | Your offline approval may take hours or days. The **Solana CLI** supports durable nonces so you can prepare for that delay. |
+| Who runs the infrastructure? | You already run a node or local proxy and want to keep public profiles and payment plans in your own SQLite database. | You want a ready-to-use portfolio view and in-app swaps without managing a node or moving files. Consider **Exodus**. |
+
+### Workflows and sources
+
+These examples compare specific workflows. They do not rank wallet security. Sigmoid has no graphical interface, hardware wallet integration or dapp connection.
 
 | If you need… | Other tools | How Sigmoid differs |
 | --- | --- | --- |
