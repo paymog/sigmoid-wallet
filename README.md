@@ -1,24 +1,59 @@
 # Sigmoid
 
-Sigmoid is an offline transaction signer written in Bend. It derives addresses, reviews unsigned transactions and signs approved requests for Bitcoin, Ethereum, Solana and Hyperliquid. [Machine-checked proofs](#test) connect the review to the data passed to the signing functions.
+Sigmoid is a multichain command-line wallet written in Bend. You can track balances, prepare payments and check settlement on an online machine while keeping your signing keys offline.
+
+## How a payment works
+
+1. **Online · `sigmoid-wallet`** stores public profiles and payment plans in SQLite. Sync with a local node or proxy, check available funds and prepare an unsigned request. Transfer the request to the offline machine.
+2. **Offline · `sigmoid`** derives the key from your English BIP39 phrase and optional passphrase. Run `review`, check the details against an independent source, then `sign` the same request with the approval code. Transfer only the signed result back.
+3. **Online · `sigmoid-wallet`** checks the result against the saved plan. For Bitcoin, run `preflight` and then `broadcast`. For other chains, use `evm-submit`, `sol-submit` or `hyper-submit`. Check status separately. A submission reply does not establish settlement.
+
+You can also use the signer alone with a supported request from another tool. The signer never contacts a node. The online build excludes the signing code. **Keep the mnemonic off the online machine.** The offline host can read the mnemonic and private keys in memory. Hidden input only prevents terminal echo. Never enter a hardware wallet's recovery phrase into Sigmoid.
+
+[Build the CLIs](#build-and-try-it) · [Set up profiles](#named-watch-only-profiles) · [Review and sign](#signing) · [Run the checks](#test)
+
+## Supported payments
+
+| Network | What you can send | What the online wallet checks and tracks |
+| --- | --- | --- |
+| [Bitcoin](#bitcoin) | BTC from BIP84 SegWit or BIP86 Taproot accounts via PSBT v0 | Receive and change descriptors, address discovery, UTXOs, coin selection and freezes, fee caps, mempool acceptance, replacements (RBF), child fee bumps (CPFP), confirmations and reorganizations |
+| [Ethereum and HyperEVM](#ethereum-and-hyperevm-payments) | Native ETH or HYPE and ERC-20 `transfer` | Chain ID and genesis, balances, recent history, pending nonce, gas budget, simulation, recovered sender and receipts |
+| [Solana](#solana-payments) | Native SOL and classic SPL `TransferChecked` | Cluster genesis, finalized balances and signatures, blockhash expiry, fee cap, simulation, token mint, decimals and account owners |
+| [HyperCore](#hypercore-spot-payments) | HYPE `spotSend` | Available spot balance after holds, token ID, nonce, signed action and matching ledger transfer |
+
+**Recovery:** Keep the phrase, passphrase, network and derivation paths offline. For Bitcoin, also save the account fingerprint, scan birthday, gap limit and next unused receive and change indices. [Restore the descriptors and rescan](#bitcoin-recovery) before issuing new addresses. For other networks, import a public profile, sync again and add tracked tokens again. A chain scan cannot recover local plan names, reservations or unused addresses. Protect the database backup: it links your accounts and can contain signed payments.
 
 ## How it compares
 
-Use Sigmoid when you already have an unsigned request and want to inspect and sign it on a separate machine. Use a full wallet to track balances, construct transactions or broadcast them.
+Choose Sigmoid for a file-based payment workflow across these networks. It has no graphical interface, hardware wallet integration, dapp connection or general contract signing. The links below describe specific alternatives, not security ratings.
 
-| Wallet | Signing workflow | Where the keys live |
+| If you need… | Other tools | How Sigmoid differs |
 | --- | --- | --- |
-| **Sigmoid** | Offline CLI. Review a file, then sign the same request with its approval code. | Enter an English BIP39 phrase at the terminal. No wallet file or hardware wallet integration. |
-| [Electrum](https://electrum.readthedocs.io/en/latest/coldstorage.html) | Create a Bitcoin transaction in a watching-only wallet, sign offline, then broadcast online. | A separate offline wallet holds the keys in this workflow. |
-| [Sparrow](https://sparrowwallet.com/features) | Select Bitcoin inputs, review outputs and exchange PSBTs from a desktop wallet. | Software keystore or connected or air-gapped hardware wallet. |
-| [MetaMask](https://support.metamask.io/more-web3/wallets/hardware-wallet-hub) | Review requests from web apps in the extension and confirm them on a supported device. | Supports hardware wallets including Ledger and Trezor. |
-| [Phantom](https://help.phantom.com/articles/use-a-ledger-wallet-with-the-phantom-browser-extension-4406388670483) | Connect a Ledger account to the browser extension and approve transactions on the device. | In Ledger mode the keys stay on the device. |
+| Bitcoin cold storage | [Electrum](https://electrum.readthedocs.io/en/latest/coldstorage.html) pairs a watching-only wallet with an offline signer. [Sparrow](https://sparrowwallet.com/features) offers desktop coin control, PSBTs and hardware keystores. | Sigmoid uses separate CLIs. You select or freeze outpoints by ID and restore from descriptors and scan parameters. |
+| Bitcoin node and wallet RPCs | [Bitcoin Core](https://github.com/bitcoin/bitcoin/blob/master/doc/psbt.md) can fund, process and finalize PSBTs. | Sigmoid uses Core for chain data, finalization and mempool checks. It selects inputs, builds the PSBT and checks the returned payment against its own plan. |
+| Browser and mobile wallet workflows | [MetaMask](https://support.metamask.io/more-web3/wallets/how-to-connect-a-trezor-or-ledger-hardware-wallet) and [Phantom](https://help.phantom.com/articles/use-a-ledger-wallet-with-the-phantom-browser-extension-4406388670483) can connect to hardware wallets. [Rabby](https://support.rabby.io/en/articles/14134009-why-do-i-see-the-simulation-failed-error) simulates transactions before signing. [Exodus](https://www.exodus.com/support/en/articles/8598630-how-do-i-swap-crypto-in-exodus-swap) offers in-app swaps through third parties. | Sigmoid simulates supported EVM and Solana payments online. Offline review checks the request itself. It cannot predict contract behavior or execute swaps. |
+| A dedicated signing device | [Ledger](https://www.ledger.com/blog/clear-sign-your-worries-away) and [Trezor](https://trezor.io/learn/a/send-crypto-in-trezor-suite) let you check transactions on a device screen. [COLDCARD](https://coldcard.com/docs/ready-to-sign) signs Bitcoin PSBTs from an external wallet. | Sigmoid relies on the offline computer for both display and signing. Its proofs do not protect against a compromised computer. |
+| General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) supports durable nonces for offline signing. | Sigmoid limits EVM calldata to the ERC-20 transfer format. Solana plans use a recent blockhash and need fresh approval after expiry. |
 
-These are examples of supported workflows, not security ratings. Sigmoid handles the mnemonic and derived private keys in process memory. Hidden input prevents terminal echo, not access by a compromised host. Never enter a hardware wallet's recovery phrase into Sigmoid.
+## What the proofs cover
+
+Bend checks laws over arbitrary inputs and sequences of operations. For example, the Bitcoin input policy must reject a frozen input **and** accept every permitted input list. A function that always refuses would fail the second law.
+
+| Property | Machine-checked claim |
+| --- | --- |
+| Bitcoin address allocation | After a [reservation](wallet/cursor-proof.bend), later branch advances keep the cursor above the issued index. Restoring saved cursors cannot lower the recovery floor. |
+| Bitcoin spending | The [input policy](wallet/control-proof.bend) checks every outpoint against freezes and an optional allowlist. [Preflight](wallet/preflight-proof.bend) matches exactly when the two non-witness transaction serializations agree. |
+| EVM authorization | The [authorization check](wallet/evm-auth-proof.bend) requires the expected recovered sender and exact signed packet. The [ERC-20 review](evm/token-proof.bend) agrees with the canonical transfer fields. |
+| Solana authorization | The [SPL review](sol/token-proof.bend) agrees with the serialized account keys, amount and decimals. The [returned transaction check](sol/returned-proof.bend) binds the message to the saved bytes. |
+| HyperCore retries | Across any [sequence of status and submit commands](hype/attempt-proof.bend), the decision to post occurs once if submission was requested, otherwise never. This does not guarantee delivery. |
+
+These laws cover specific functions, not the entire wallet. They assume inputs such as the recovered sender or derived token address are correct. Native cryptography, terminal input, SQLite persistence, node replies and contract execution remain outside those proofs. [Integration tests](#test) exercise those boundaries with independent libraries and disposable nodes.
 
 ## Build and try it
 
 Use Bend 2.0.40, OpenSSL 3 with `KECCAK-256` (tested on 3.6.5), libsecp256k1 with Schnorr and recovery support, and libsodium for Ed25519. To override library discovery, set `BEND_LIBCRYPTO`, `BEND_LIBSECP256K1` or `BEND_LIBSODIUM` to a shared library path.
+
+The online wallet also uses SQLite 3.38 or newer with JSON support and `/usr/bin/curl`. Build each CLI on its own machine. Start with the offline signer:
 
 ```sh
 bend sigmoid.bend -o sigmoid && \
@@ -39,7 +74,7 @@ For the test networks below, use a disposable phrase. Never fund an address deri
 
 ## Inspect a public address
 
-Build `sigmoid-wallet` on the online machine. It accepts public addresses from `sigmoid <chain> address` without a terminal, wallet file or signing library. Keep the signer and mnemonic offline.
+Build `sigmoid-wallet` on the online machine. `inspect` takes a public address from `sigmoid <chain> address`. It needs no database or secret input.
 
 ```sh
 bend wallet.bend -o sigmoid-wallet && \
@@ -66,7 +101,7 @@ Use `--db FILE` to store public addresses and their derivation paths in SQLite. 
 ./sigmoid-wallet btc check --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie"
 ```
 
-Use a trusted local Core node with cookie authentication. The client uses `/usr/bin/curl` on IPv4 loopback without proxies or redirects. It checks the chain name and genesis hash. Signet challenges share a genesis hash, so this does not identify a particular private signet. Each request has a two-second timeout and a 64 KiB response limit. The check does not open a wallet or submit a transaction.
+Use a trusted local Core node with cookie authentication. The client uses `/usr/bin/curl` on IPv4 loopback without proxies or redirects. It checks the chain name and genesis hash. Signet challenges share a genesis hash, so this does not identify a particular private signet. The node check allows two seconds and 64 KiB per request. Bitcoin history sync allows up to 4 MiB for `listsinceblock`. The check does not open a wallet or submit a transaction.
 
 Use `btc fees` with the same connection flags and `--blocks 6` to request a six-block estimate. If Core has no estimate, supply `--rate 2` instead for an explicit 2 sat/vB. Sigmoid rounds estimates up to whole sat/vB, shows both policy minimums in sat/kvB and refuses rates below either. Core quotes must fit in 32-bit sat/kvB and use at most eight decimal places in BTC/kvB.
 
@@ -74,16 +109,16 @@ Use `btc fees` with the same connection flags and `--blocks 6` to request a six-
 
 Run `review` first. It prints the details to stderr and a SHA-256 code to stdout without signing. Check the signer, network, recipients, amounts and fees independently. Only then pass that code to `sign --network NETWORK --approve CODE` with the same input. The code covers the signing scope, public key or address and input text after trimming outer whitespace. A code is reusable and anyone can compute it. It detects changed requests, not permission from a person. Never accept a code from the transaction creator.
 
-On success, `sign` writes only the signed transaction or exchange request to stdout. Sigmoid never broadcasts it. It does not fetch balances, nonces, blockhashes or fee estimates.
+On success, `sign` writes only the signed transaction or exchange request to stdout. The offline signer never broadcasts it or fetches balances, nonces, blockhashes or fee estimates.
 
-Every operation requires `--network`. Choose `mainnet` explicitly for live transactions. Keep test and mainnet seeds separate. Solana messages and Bitcoin PSBTs do not carry a network ID.
+Each signer command requires `--network`. Choose `mainnet` explicitly for live transactions. Keep test and mainnet seeds separate. Solana messages and Bitcoin PSBTs do not carry a network ID.
 
 | Command | Networks | Accepted signing requests |
 | --- | --- | --- |
 | `btc` | `mainnet`, `signet`, `regtest` | PSBT v0, BIP84 or BIP86 |
-| `eth` | `mainnet` (1), `sepolia` (11155111) | EIP-1559 native ETH transfers |
-| `hype` | `mainnet` (HyperEVM 999), `testnet` (998) | HyperEVM native transfers or HyperCore HYPE `spotSend` |
-| `sol` | `mainnet`, `devnet` | Native SOL transfers, legacy or v0 |
+| `eth` | `mainnet` (1), `sepolia` (11155111) | EIP-1559 native ETH or `erc20:` transfers |
+| `hype` | `mainnet` (HyperEVM 999), `testnet` (998) | HyperEVM native HYPE or `erc20:` transfers, or HyperCore HYPE `spotSend` |
+| `sol` | `mainnet`, `devnet` | Native SOL (legacy or v0) or `spl:` classic checked transfer (legacy) |
 
 ### Ethereum and HyperEVM
 
@@ -95,7 +130,7 @@ Every operation requires `--network`. Choose `mainnet` explicitly for live trans
 ./sigmoid eth sign --network sepolia --approve CODE < eth.hex > eth.signed.hex
 ```
 
-Use `0x`-prefixed hex for an unsigned EIP-1559 type 2 transaction: `02` followed by the RLP list of chain ID, nonce, priority fee, max fee, gas limit, destination, value, empty data and empty access list. Sigmoid requires the chain ID for the selected network. It rejects contract creation, nonempty calldata and access lists. Even empty calldata can invoke code at the destination.
+Use `0x`-prefixed hex for an unsigned EIP-1559 type 2 transaction: `02` followed by the RLP list of chain ID, nonce, priority fee, max fee, gas limit, destination, value, empty data and empty access list. Sigmoid requires the chain ID for the selected network. For plain `0x` requests it rejects contract creation, nonempty calldata and access lists. [ERC-20 transfers](#ethereum-and-hyperevm-payments) use a separate `erc20:0x` format. Even empty calldata can invoke code at the destination.
 
 ### HyperCore
 
@@ -107,7 +142,7 @@ For a JSON `spotSend`, set `hyperliquidChain` to `Mainnet` or `Testnet` to match
 JSON
 ```
 
-Run `hype sign --network testnet --approve CODE` with the same input to produce the JSON exchange request with the action, nonce and EIP-712 signature. Sigmoid does not place orders or submit the request.
+Run `hype sign --network testnet --approve CODE` with the same input to produce the JSON exchange request with the action, nonce and EIP-712 signature. The signer does not place orders or submit the request. Use [the online wallet](#hypercore-spot-payments) to submit it.
 
 ### Solana
 
@@ -118,9 +153,9 @@ Run `hype sign --network testnet --approve CODE` with the same input to produce 
 
 Get a recent blockhash from a trusted node on the selected cluster and use it to build the transaction. Set `HASH` to that base58 value for review and signing. Sigmoid checks the message against it. It cannot verify the source or freshness of a blockhash offline. Do not copy it from an untrusted transaction.
 
-The default Ed25519 path is `m/44'/501'/0'/0'`. Use the same `--path` for address derivation and signing. Supply a base64 legacy or v0 transaction with one empty 64-byte signature slot. The derived key must be the fee payer and sole signer. Only native SOL transfers from that account through the System Program are accepted. No lookup tables, token programs or other instructions are supported.
+The default Ed25519 path is `m/44'/501'/0'/0'`. Use the same `--path` for address derivation and signing. Supply a base64 legacy or v0 transaction with one empty 64-byte signature slot. The derived key must be the fee payer and sole signer. Plain base64 requests allow only native SOL transfers from that account through the System Program. [Classic SPL transfers](#solana-payments) require the `spl:` prefix. Neither format accepts lookup tables or unrelated instructions.
 
-### Bitcoin
+## Bitcoin
 
 `xpub` prints three lines: the account public key, the checksummed receive descriptor and the checksummed change descriptor. Use `m/84'/0'/0'` on mainnet (`xpub`) or `m/84'/1'/0'` on signet and regtest (`tpub`). Replace `84'` with `86'` for Taproot. Address paths end in `/0/index` for receive or `/1/index` for change.
 
@@ -172,19 +207,16 @@ Arguments are the network, whole sat/vB, maximum fee in satoshis, P2WPKH input c
 ./sigmoid-wallet --db public.db prepare savings --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" order1 --rate 2 1000 "$ADDRESS" 0.001 > unsigned.psbt
 ```
 
+Run `sync` first. Use a unique plan name, then `--rate` in sat/vB or `--blocks` with a confirmation target, a fee cap in satoshis and one or more `ADDRESS BTC` pairs. Preparation checks the saved tip and live outpoints. It reserves inputs and change before exporting the unsigned PSBT. It does not sign or broadcast. Use `--db public.db export-psbt order1` to recover the file or `--db public.db abandon order1` to release inputs. Abandonment cannot invalidate copies you already exported.
+
 Use `freeze NAME TXID:VOUT` or `unfreeze NAME TXID:VOUT` with `--db FILE`. Frozen coins stay visible in `utxos` but do not count toward spendable balance. To limit `prepare`, put `--only TXID:VOUT,TXID:VOUT` after the fee cap. Every listed coin must be available. The wallet can use a subset.
 
-To accelerate a submitted payment without replacing it, sync first. Use `cpfp PARENT` with the same network, port and cookie flags, then `CHILD VOUT CHILD_FEE_SAT PACKAGE_CAP_SAT`. Choose the pending change output. The wallet prints the parent, child and combined fees to stderr. Review and sign the child PSBT separately, then preflight and broadcast it by its own plan ID.
-
-To recover a lost database, repeat `btc xpub` offline with the original mnemonic, passphrase, network and account path. Import the two descriptors with `import-btc` in a new database. Before issuing addresses, run the following command with a fresh Core watch-only wallet:
+Move `unsigned.psbt` to the offline machine. Check the review before replacing `CODE` with the approval code.
 
 ```sh
-./sigmoid-wallet --db public.db restore savings --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" restore-wallet 0 20 "$KNOWN_FINGERPRINT" 100 40
+./sigmoid btc review --network regtest < unsigned.psbt
+./sigmoid btc sign --network regtest --approve CODE < unsigned.psbt > signed.psbt
 ```
-
-The last two numbers are the next unissued receive and change indices. Use saved high-water marks if available. The scan covers both ranges and continues until the gap after activity. A birthday that is too late or a gap that is too small can hide funds. Compare the fingerprint with an independent backup. It detects mistakes but does not authenticate the whole descriptor. Retry interrupted recovery with `restore`. The chain cannot recover local labels, plans or addresses issued but never used.
-
-Run `sync` first. Use a unique plan name, then `--rate` in sat/vB or `--blocks` with a confirmation target, a fee cap in satoshis and one or more `ADDRESS BTC` pairs. Preparation checks the saved tip and live outpoints. It reserves inputs and change before exporting the unsigned PSBT. It does not sign or broadcast. Use `--db public.db export-psbt order1` to recover the file or `--db public.db abandon order1` to release inputs. Abandonment cannot invalidate copies you already exported.
 
 After offline signing, check the signed PSBT against the saved plan. This prints the finalized transaction hex only if Core accepts it for the mempool. It does not broadcast.
 
@@ -208,6 +240,10 @@ To replace a pending payment, use the original plan ID, a new plan ID, the new *
 
 This reduces only wallet change. It refuses to add inputs or leave dust. Review and approve the replacement offline, then preflight and broadcast the new plan. Abandoning an unsigned replacement leaves the original payment active.
 
+To accelerate a submitted payment without replacing it, sync first. Use `cpfp PARENT` with the same network, port and cookie flags, then `CHILD VOUT CHILD_FEE_SAT PACKAGE_CAP_SAT`. Choose the pending change output. The wallet prints the parent, child and combined fees to stderr. Review and sign the child PSBT separately, then preflight and broadcast it by its own plan ID.
+
+### Bitcoin signing requirements
+
 For supplied public funding records instead of the saved ledger:
 
 ```sh
@@ -216,18 +252,23 @@ For supplied public funding records instead of the saved ledger:
 
 `build` takes the database, change profile, network, sat/vB, fee cap in satoshis, recipient pairs and public funding records. Each record is `TXID:VOUT:PREVIOUS_TX_HEX:FINGERPRINT:ACCOUNT_PATH:XPUB:BRANCH:INDEX`. The builder checks the full funding transactions and derives each input script from the supplied public account. It reserves internal change only when needed. It does not check whether the coins are still unspent or lock them. Verify the change profile before use. Never supply private keys.
 
-```sh
-./sigmoid btc review --network signet < unsigned.psbt
-./sigmoid btc sign --network signet --approve CODE < unsigned.psbt > signed.psbt
-```
-
-Both files contain base64 PSBT v0 text. Sigmoid prints every output and the fee to stderr. Check change addresses as well as recipients. On mainnet each input must include the full previous transaction. Sigmoid checks its transaction ID and output against the outpoint. On test networks, a witness-only UTXO can make the fee depend on amounts supplied by the PSBT creator. Verify them independently.
+The unsigned and signed files contain base64 PSBT v0 text. Sigmoid prints every output and the fee to stderr. Check change addresses as well as recipients. On mainnet each input must include the full previous transaction. Sigmoid checks its transaction ID and output against the outpoint. On test networks, a witness-only UTXO can make the fee depend on amounts supplied by the PSBT creator. Verify them independently.
 
 Sigmoid signs matching BIP84 P2WPKH and BIP86 Taproot key-path inputs. It requires UTXO data for every input, checks derived public keys and scripts, and accepts only SIGHASH_ALL or the Taproot default. Unsupported output scripts stop signing. For reproducible tests, Schnorr signing uses zero auxiliary data.
 
 BIP143 does not commit to the amounts of other inputs. When Sigmoid signs a P2WPKH input, it requires the full previous transaction for each input it skips. Taproot default and ALL commit to all supplied input amounts and scripts. Neither signature type proves that a previous output exists on the network.
 
-## Ethereum and HyperEVM snapshots
+### Bitcoin recovery
+
+Repeat `btc xpub` offline with the original mnemonic, passphrase, network and account path. Import the two descriptors with `import-btc` in a new database. Before issuing addresses, run the following command with a fresh Core watch-only wallet:
+
+```sh
+./sigmoid-wallet --db public.db restore savings --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" restore-wallet 0 20 "$KNOWN_FINGERPRINT" 100 40
+```
+
+The last two numbers are the next unissued receive and change indices. Use saved high-water marks if available. The scan covers both ranges and continues until the gap after activity. A birthday that is too late or a gap that is too small can hide funds. Compare the fingerprint with an independent backup. It detects mistakes but does not authenticate the whole descriptor. Retry interrupted recovery with `restore`. The chain cannot recover local labels, plans or addresses issued but never used.
+
+## Ethereum and HyperEVM payments
 
 For offline ERC-20 review and signing, prefix the unsigned type 2 hex with `erc20:`. Plain `0x` requests still require empty calldata. The signer accepts only `transfer(address,uint256)` with zero native value and an empty access list. Check the chain ID, contract, recipient and integer base units. The signer cannot verify what the contract does.
 
@@ -259,7 +300,7 @@ After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refre
 
 Run `evm-sync` and refresh the token at the same block. Use `evm-token-prepare NAME PORT PLAN ASSET TO UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` with hex quantities. The gas limit is 100,000. Take the output to the offline signer. Use `evm-submit` and `evm-status` as for native transfers. Simulation must return ABI `true` at preparation and before submission. A successful receipt confirms execution. Refresh balances to check the transfer.
 
-## Solana snapshots
+## Solana payments
 
 Import the public fee-payer profile into a new database to restore it. Use a loopback RPC node for the profile's cluster. The wallet checks the [Solana SDK genesis hash](https://github.com/anza-xyz/solana-sdk/blob/master/cluster-type/src/lib.rs).
 
@@ -292,7 +333,7 @@ For offline SPL signing, use `spl:` before the base64 unsigned transaction. The 
 
 After `sol-sync` and `sol-token`, run `sol-token-prepare NAME PORT PLAN ASSET RECIPIENT_OWNER UNITS FEE_CAP BLOCKHASH`. Both associated accounts must already exist. Use integer base units and a lamport fee cap. Sign offline, then use `sol-submit` and `sol-status`. The wallet checks finalized account ownership, mint precision and simulation again before sending. Account state can still change before execution.
 
-## HyperCore spot snapshots
+## HyperCore spot payments
 
 Use a `hype` profile and a loopback proxy for the selected Hyperliquid network. The wallet checks the HYPE token ID and eight decimal places before reading the spot balance and subtracting holds.
 
@@ -322,7 +363,7 @@ An exchange acknowledgment is not confirmation. A matching spot transfer must ha
 
 ## Test
 
-Run `bend PROOF.bend --verdict` for the approval laws. CI checks each `PROOF.bend` and `*-proof.bend` at the root and in the chain directories with a 6144 KiB stack.
+Run `bend PROOF.bend --verdict` for the approval laws. [CI](.github/workflows/proofs.yml) requires `ALL PROOFS CHECK` for each `PROOF.bend` and `*-proof.bend` at the root and one directory below it, including `wallet/`. It uses a 6144 KiB stack. CI also builds `sigmoid-wallet` in a separate directory without signer sources or signing effects.
 
 The proofs cover decimal amounts, recipient recovery, normalized hex, canonical Base64 and unique decoded spotSend fields. They check BIP32 and SLIP10 requests from a seed and parsed path, and how the wallet uses the replies. The wallet still trusts the native cryptography, mnemonic-to-seed conversion, JSON syntax and escape decoding, and terminal IO.
 
@@ -331,11 +372,16 @@ Failed validation stops the next IO operation. The approval gate selects the sig
 CI also runs the native CLI through a pseudo-terminal with public test phrases. The tests derive accounts independently and check signatures with embit, eth-account, solders and the Hyperliquid Python SDK. These checks use offline fixtures, not funded accounts. To run them locally with Python 3.12:
 
 ```sh
-bend wallet.bend -o sigmoid-wallet && \
-python3.12 -m venv /tmp/sigmoid-tests && \
+bend sigmoid.bend -o sigmoid && \
+  bend wallet.bend -o sigmoid-wallet && \
+  python3.12 -m venv /tmp/sigmoid-tests && \
   /tmp/sigmoid-tests/bin/pip install -r requirements-test.txt && \
   /tmp/sigmoid-tests/bin/python -m unittest check test_*.py
 ```
+
+CI runs `rpc_check`, `evm_check`, `sol_check` and `hyper_check` against local replay servers. These tests cover failures such as stale metadata and lost replies. HyperCore uses replayed responses, not a live exchange.
+
+The [Anvil tests](anvil_check.py) exercise native EVM and ERC-20 payments. The [Agave tests](validator_check.py) exercise SOL and classic SPL payments. They check signed transactions, receipts and balances on disposable chains. The Solana test bridge supplies the expected devnet identity because the validator creates a fresh genesis. Neither test sends funds to a public network.
 
 For an end-to-end Bitcoin test, put Bitcoin Core 30.2 binaries and `jq` on PATH:
 
