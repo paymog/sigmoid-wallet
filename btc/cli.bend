@@ -5,6 +5,7 @@ import ../input.bend as Input
 import ../source.bend as Source
 import ../keys.bend as Keys
 import ./path.bend as Path
+import ./descriptor.bend as Descriptor
 import ./review.bend as Review
 import ./sign.bend as Sign
 import ./intent.bend as Intent
@@ -39,9 +40,10 @@ def show(account: Bool, tap: Bool, net: Addr.Network, path: String, root: Bip.Ex
         fp : List<&2, Nat> <- fingerprint(pub)
         public : Bip.Ext <- IO.try(Bip.Ext, Btc.neuter(key))
         +xpub : String <- IO.try(String, Btc.ext.encode(public))
-        prefix : String = Bool.pick(String, tap, "tr(", "wpkh(")
+        +prefix : String = Descriptor.prefix(tap, Bytes.to_hex(Tx.to_bytes(fp)), path, xpub)
         IO.print(xpub)
-        IO.print(prefix ++ "[" ++ Bytes.to_hex(Tx.to_bytes(fp)) ++ String.drop(path, 1n) ++ "]" ++ xpub ++ "/0/*)")
+        IO.print(Descriptor.branch(prefix, "0"))
+        IO.print(Descriptor.branch(prefix, "1"))
     case False{}:
       do IO<Unit>:
         bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(key))

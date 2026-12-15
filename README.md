@@ -122,7 +122,15 @@ The default Ed25519 path is `m/44'/501'/0'/0'`. Use the same `--path` for addres
 
 ### Bitcoin
 
-`xpub` prints the account extended public key and receive descriptor. Use `m/84'/0'/0'` on mainnet (`xpub`) or `m/84'/1'/0'` on signet and regtest (`tpub`). Use Bitcoin Core's `getdescriptorinfo` to add the checksum before import. Replace `84'` with `86'` for Taproot. Address paths end in `/0/index` for receive or `/1/index` for change.
+`xpub` prints three lines: the account public key, the checksummed receive descriptor and the checksummed change descriptor. Use `m/84'/0'/0'` on mainnet (`xpub`) or `m/84'/1'/0'` on signet and regtest (`tpub`). Replace `84'` with `86'` for Taproot. Address paths end in `/0/index` for receive or `/1/index` for change.
+
+Transfer only the public output. Set `RECEIVE` and `CHANGE` to lines two and three. Import them into a new named profile with a trusted local node:
+
+```sh
+./sigmoid-wallet --db public.db import-btc savings --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" "$RECEIVE" "$CHANGE"
+```
+
+Compare the first address with the offline signer. The pair identifies the same account and origin, but the checksum does not authenticate the source. Signet and regtest share the same extended key format.
 
 ```sh
 ./sigmoid btc review --network signet < unsigned.psbt

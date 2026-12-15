@@ -2,6 +2,7 @@ import hashlib
 import unittest
 
 from embit import bip32, bip39, descriptor, ec, networks, psbt, script
+from embit.descriptor.checksum import add_checksum
 from embit import transaction as tx
 
 from check import PHRASE, command, invoke
@@ -55,12 +56,33 @@ class BitcoinMainnet(unittest.TestCase):
                 address = command(['btc', 'address', *MAIN, '--path', path + '/0/7'], passphrase=password)
                 self.assertEqual(exported.returncode, 0, exported.stderr)
                 self.assertEqual(address.returncode, 0, address.stderr)
-                xpub, desc = exported.stdout.decode().splitlines()
+                xpub, receive, change = exported.stdout.decode().splitlines()
                 self.assertEqual(xpub, recovered.derive(path).to_public().to_base58())
-                self.assertEqual(desc, f'{wrapper}([{recovered.my_fingerprint.hex()}{path[1:]}]{xpub}/0/*)')
-                expected = encode(recovered.derive(path + '/0/7').get_public_key()).address(NETWORK)
-                self.assertEqual(address.stdout.decode().strip(), expected)
-                self.assertEqual(descriptor.Descriptor.from_string(desc).derive(7).address(NETWORK), expected)
+                for branch, desc in enumerate((receive, change)):
+                    self.assertEqual(desc, add_checksum(f'{wrapper}([{recovered.my_fingerprint.hex()}{path[1:]}]{xpub}/{branch}/*)'))
+                    for index in (0, 7, 30):
+                        expected = encode(recovered.derive(f'{path}/{branch}/{index}').get_public_key()).address(NETWORK)
+                        self.assertEqual(descriptor.Descriptor.from_string(desc).derive(index).address(NETWORK), expected)
+                        if (branch, index) == (0, 7):
+                            self.assertEqual(address.stdout.decode().strip(), expected)
+
+    def test_reject_bad_pairs_before_rpc(self):
+        from test_wallet import wallet
+        root = bip32.HDKey.from_seed(bip39.mnemonic_to_seed(PHRASE))
+        account = root.derive("m/84'/0'/0'")
+        public = account.to_public().to_base58()
+        def desc(branch, key=public, coin=0, fp='12345678'):
+            return add_checksum(f"wpkh([{fp}/84'/{coin}'/0']{key}/{branch}/*)")
+        for receive, change in [(desc(0), desc(1, fp='87654321')),
+                                (desc(0), desc(1)[:-1] + '!'),
+                                (desc(0, coin=1), desc(1, coin=1)),
+                                (desc(0, account.to_base58()), desc(1, account.to_base58())),
+                                (desc(1), desc(0))]:
+            result = wallet('--db', ':memory:', 'import-btc', 'test', '--network', 'mainnet',
+                            '--port', '0', '--cookie', 'missing', receive, change)
+            self.assertEqual(result.returncode, 1)
+            self.assertNotIn(b'RPC port', result.stderr)
+            self.assertNotIn(account.to_base58().encode(), result.stderr)
 
     def test_review_and_sign_mixed_psbt(self):
         unsigned, (segwit, _) = fixture()

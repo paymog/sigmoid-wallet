@@ -98,14 +98,24 @@ if [ "$wallet86" != "$wallet84" ]; then
 fi
 
 account() {
-    local purpose=$1 kind=$2 path desc
+    local purpose=$1 kind=$2 path export_text receive change desc branch index expected
     path="m/$purpose'/1'/0'"
-    desc=$(signer xpub --path "$path" | awk -v kind="$kind" '
-        NR == 1 && /^tpub[[:alnum:]]+$/ { xpub = $0 }
-        NR == 2 && xpub && index($0, kind "(") == 1 && index($0, xpub "/") { print }
-    ')
-    [ -n "$desc" ] || die "sigmoid did not print a tpub and its $kind descriptor."
-    rpc getdescriptorinfo "$desc" | jq -er '.descriptor'
+    export_text=$(signer xpub --path "$path")
+    receive=$(sed -n '2p' <<<"$export_text")
+    change=$(sed -n '3p' <<<"$export_text")
+    for branch in 0 1; do
+        desc=$receive
+        if [ "$branch" = 1 ]; then desc=$change; fi
+        for index in 0 7; do
+            expected=$(rpc deriveaddresses "$desc" "[$index,$index]" | jq -er '.[0]')
+            [ "$expected" = "$(signer address --path "$path/$branch/$index")" ] || die "Wrong $kind branch $branch index $index."
+        done
+    done
+    if [ "$mode" != signet ]; then
+        ./sigmoid-wallet --db "$node_dir/public.db" import-btc "$kind" --network "$network" \
+            --port "$port" --cookie "$node_dir/$network/.cookie" "$receive" "$change" >&2 || die "Descriptor import failed"
+    fi
+    printf '%s\n' "$receive"
 }
 
 first_address() {
