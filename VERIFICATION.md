@@ -1,5 +1,7 @@
 # Payment verification matrix
 
+**T** [Reproduction](release/reproduce.py) compares both Linux x86-64 executables and their manifests from two clean builds. This does not establish compiler correctness or runtime library identity.
+
 **T** [Linux release builds](release/build.py) check compiler and package hashes and compile the public CLI from an allowlist. **A** The reviewed source, pinned compiler image and host are trusted.
 
 **T** [Signer checks](check.py) exercise approval failures, successful signing and output isolation. Bitcoin jobs retain paths and digests, not private keys. Review drops signing material after identifying the signer. **A** Derivation is deterministic. **?** The runtime can retain discarded values.
