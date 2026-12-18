@@ -5,6 +5,7 @@ import ./wallet/core.bend as Core
 import ./wallet/quote.bend as Quote
 import ./wallet/descriptors.bend as Descriptors
 import ./wallet/device.bend as Device
+import ./wallet/multisig.bend as Multisig
 import ./wallet/reserve.bend as Reserve
 import ./wallet/discover.bend as Discover
 import ./wallet/sync.bend as Sync
@@ -73,8 +74,10 @@ def bitcoin(cmd: String, args: List<String>, file: String, name: String, network
       Descriptors.load(file, name, network, port, cookie, receive, change, None{})
     case "import-hardware" Con{receive, Con{change, Con{address, Nil{}}}}:
       Descriptors.load(file, name, network, port, cookie, receive, change, Some{address})
+    case "import-multisig" Con{receive, Con{change, Nil{}}}:
+      Multisig.load(file, name, network, port, cookie, receive, change)
     case _ _:
-      IO.die(Unit, 2, "Expected import-btc RECEIVE CHANGE or import-hardware RECEIVE CHANGE ADDRESS")
+      IO.die(Unit, 2, "Expected import-btc or import-multisig RECEIVE CHANGE, or import-hardware RECEIVE CHANGE ADDRESS")
 
 def saved(plan: Bool, file: String, +cmd: String, name: String) -> IO(Unit):
   match plan:
@@ -196,7 +199,7 @@ def run(args: List<String>) -> IO(Unit):
     case Con{_, Con{"btc", rest}}:
       node(rest)
     case Con{_, Con{"--db", Con{file, Con{+cmd, rest}}}}:
-      database(String.eq(cmd, "import-btc") || String.eq(cmd, "import-hardware") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight") || String.eq(cmd, "broadcast") || String.eq(cmd, "restore") || String.eq(cmd, "bump") || String.eq(cmd, "cpfp"), cmd <> rest, file, cmd)
+      database(String.eq(cmd, "import-btc") || String.eq(cmd, "import-hardware") || String.eq(cmd, "import-multisig") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight") || String.eq(cmd, "broadcast") || String.eq(cmd, "restore") || String.eq(cmd, "bump") || String.eq(cmd, "cpfp"), cmd <> rest, file, cmd)
     case Con{_, Con{"--help", Nil{}}}:
       IO.print(usage())
     case Con{_, Con{"inspect", Con{chain, Con{"--network", Con{net, Con{address, Nil{}}}}}}}:
