@@ -82,6 +82,15 @@ These laws cover specific functions, not the entire wallet. They assume inputs s
 
 ## Build and try it
 
+To reproduce the Linux x86-64 binaries, check out the exact revision on a clean
+Linux x86-64 host with AVX, Docker, Python 3.12, Git, curl and tar. From the
+repository root, run `python3 -m release.reproduce dist` with a new output path.
+The command downloads and checks the pinned inputs twice. It compiles in fresh
+containers without network access and compares both binaries and their JSON
+manifests in `dist/first` and `dist/second`. On mismatch, inspect the reported
+byte offset and digests. This comparison does not cover other targets or the
+shared libraries loaded at runtime.
+
 Use Bend 2.0.40, OpenSSL 3 with `KECCAK-256` (tested on 3.6.5), libsecp256k1 with Schnorr and recovery support, and libsodium for Ed25519. To override library discovery, set `BEND_LIBCRYPTO`, `BEND_LIBSECP256K1` or `BEND_LIBSODIUM` to a shared library path.
 
 The online wallet also uses SQLite 3.38 or newer with JSON support and `/usr/bin/curl`. Build each CLI on its own machine. Start with the offline signer:

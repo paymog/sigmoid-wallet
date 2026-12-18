@@ -248,10 +248,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Reject changed inputs and build pinned binaries
+      - name: Verify inputs and compare independent Linux builds
         run: |
           python3 -m unittest release.test_build
-          python3 release/build.py "$RUNNER_TEMP/dist"
+          python3 -m release.reproduce "$RUNNER_TEMP/dist"
+      - name: Retain mismatched files for inspection
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unverified-comparison
+          path: ${{ runner.temp }}/dist
+          retention-days: 1
 
   verify:
     if: always()
