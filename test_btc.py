@@ -226,6 +226,62 @@ class BitcoinMainnet(unittest.TestCase):
             self.assertFalse(reused.stdout)
         self.assertEqual(command([*args, '--approve', code], unsigned).returncode, 0)
 
+    def test_combine_multisig(self):
+        from embit.finalizer import finalize_psbt
+        from multisig_check import pair
+        roots = [ROOT, bip32.HDKey.from_seed(b'\x02' * 32), bip32.HDKey.from_seed(b'\x03' * 32)]
+        path = 'm/48h/1h/0h/2h/0/4'
+        signers = [root.derive(path).get_public_key() for root in roots]
+        with tempfile.TemporaryDirectory() as tmp:
+            keys, parent, dest, record, build = multisig_plan(tmp, roots)
+            unsigned = build('380', record).stdout.decode().strip()
+            db = os.path.join(tmp, 'public.db')
+            with sqlite3.connect(db) as conn:
+                conn.execute("CREATE TABLE plans(id TEXT PRIMARY KEY,name TEXT NOT NULL,network TEXT NOT NULL,tip TEXT NOT NULL,recipients TEXT NOT NULL,rate TEXT NOT NULL,cap TEXT NOT NULL,psbt TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'prepared')")
+                conn.execute("INSERT INTO plans(id,name,network,tip,recipients,rate,cap,psbt) VALUES('order','multi','regtest','','','2','380',?)", (unsigned,))
+
+            def run(command_name, *parts):
+                return subprocess.run([BINARY.with_name('sigmoid-wallet'), '--db', db, command_name, 'order'],
+                                      input='\n'.join(parts).encode(), capture_output=True, timeout=5)
+
+            def partial(root, base=unsigned):
+                reply = psbt.PSBT.from_base64(base)
+                self.assertEqual(reply.sign_with(root), 1)
+                return reply
+            own = invoke(['btc', 'sign', '--network', 'regtest', '--multisig', pair(keys)[0]], unsigned.encode())
+            self.assertEqual(own.returncode, 0, own.stderr)
+            a = own.stdout.decode().strip()
+            b, c = (partial(root).to_base64() for root in roots[1:])
+            finals = []
+            for parts, expected in [((a, b), signers[:2]), ((b, a), signers[:2]), ((c, '', a, b), signers), ((a, a, c), [signers[0], signers[2]])]:
+                result = run('combine', *parts)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                merged = psbt.PSBT.from_base64(result.stdout.decode().strip())
+                self.assertEqual(set(merged.inputs[0].partial_sigs), set(expected))
+                self.assertEqual(merged.tx.serialize(), psbt.PSBT.from_base64(unsigned).tx.serialize())
+                self.assertEqual(run('import-signed', result.stdout.decode().strip()).returncode, 0)
+                finals.append(finalize_psbt(merged).serialize())
+            self.assertEqual(finals[0], finals[1])
+
+            clash = psbt.PSBT.from_base64(b)
+            signature = clash.inputs[0].partial_sigs[signers[1]]
+            clash.inputs[0].partial_sigs[signers[1]] = signature[:-2] + bytes([signature[-2] ^ 1]) + signature[-1:]
+            stranger = psbt.PSBT.from_base64(unsigned)
+            stranger.inputs[0].partial_sigs[roots[1].derive('m/48h/1h/0h/2h/0/5').get_public_key()] = signature
+            cheaper = psbt.PSBT.from_base64(unsigned)
+            cheaper.outputs[0].value -= 1
+            weak = psbt.PSBT.from_base64(b)
+            weak.inputs[0].partial_sigs[signers[1]] = signature[:-1] + b'\x02'
+            for parts, reason in [((a,), b'Not enough'), ((a, a), b'Not enough'), ((), b'Not enough'), ((a, b, clash.to_base64()), b'conflicts'),
+                                  ((a, stranger.to_base64()), b'outside'), ((a, partial(roots[1], cheaper.to_base64()).to_base64()), b'differs'),
+                                  ((a, weak.to_base64()), b'sighash'), ((a, 'not a psbt'), b'Invalid partial')]:
+                result = run('combine', *parts)
+                self.assertEqual(result.returncode, 1, reason)
+                self.assertFalse(result.stdout)
+                self.assertIn(reason, result.stderr)
+            for single in (a, unsigned):
+                self.assertEqual(run('import-signed', single).returncode, 1)
+
     def test_fund_multisig(self):
         from embit.finalizer import finalize_psbt
         from multisig_check import pair

@@ -82,11 +82,11 @@ def check(db, network, port, cookie):
 
 def spend(db, network, port, cookie, address):
     from embit import psbt, script
+    # Seeds 1 and 2 hold two of the three cosigner keys.
     node = ['--network', network, '--port', port, '--cookie', cookie]
     net = networks.NETWORKS['regtest']
     cli = [os.path.join(os.getenv('CORE_BIN', ''), 'bitcoin-cli'), f'-{network}', '-conf=/dev/null',
            f'-rpcport={port}', f'-rpccookiefile={cookie}', 'getrawmempool']
-    before = subprocess.check_output(cli)
     external, internal = (descriptor.Descriptor.from_string(text) for text in pair(cosigners(1, net['xpub'])))
 
     def run(*args):
@@ -108,8 +108,44 @@ def spend(db, network, port, cookie, address):
     refused = subprocess.run(['./sigmoid-wallet', '--db', db, 'prepare', 'multi_other', *node, 'other-pay', '--rate', '2', '2000', address, '0.1'],
                              capture_output=True, timeout=180)
     assert refused.returncode and not refused.stdout, refused
-    run('abandon', 'multi-pay')
-    assert subprocess.check_output(cli) == before
+
+    def partial(seed):
+        reply = psbt.PSBT.from_base64(payment.to_base64())
+        assert reply.sign_with(bip32.HDKey.from_seed(bytes([seed]) * 32)) == 1
+        return reply
+
+    def wallet_stdin(command_name, data, *extra):
+        return subprocess.run(['./sigmoid-wallet', '--db', db, command_name, 'multi-pay', *extra], input=data, capture_output=True, timeout=180)
+
+    def combine(*parts):
+        return wallet_stdin('combine', '\n'.join(part.to_base64() for part in parts).encode())
+    first, second = partial(1), partial(2)
+    clash = partial(1)
+    key, = clash.inputs[0].partial_sigs
+    signature = clash.inputs[0].partial_sigs[key]
+    clash.inputs[0].partial_sigs[key] = signature[:-2] + bytes([signature[-2] ^ 1]) + signature[-1:]
+    for parts in [(first,), (first, first), (first, clash), (first, second, clash)]:
+        refused = combine(*parts)
+        assert refused.returncode and not refused.stdout, refused
+    forged = combine(clash, second)
+    assert not forged.returncode, forged
+    assert wallet_stdin('preflight', forged.stdout, *node).returncode
+    orders = [combine(first, second), combine(second, first)]
+    raws = []
+    for merged in orders:
+        assert not merged.returncode, merged
+        checked = wallet_stdin('preflight', merged.stdout, *node)
+        assert not checked.returncode, checked
+        raws.append(checked.stdout)
+    assert raws[0] == raws[1]
+    sent = wallet_stdin('broadcast', raws[0], *node)
+    assert not sent.returncode, sent
+    txid = sent.stdout.decode().strip()
+    assert txid == payment.tx.txid().hex()
+    subprocess.check_call([*cli[:-1], '-rpcclienttimeout=180', 'generatetoaddress', '1', address, '2000000000'], stdout=subprocess.DEVNULL)
+    spent = json.loads(subprocess.check_output([*cli[:-1], 'gettxout', txid, '0']))
+    assert spent['confirmations'] == 1 and round(spent['value'] * 100_000_000) == 10_000_000, spent
+    assert txid not in subprocess.check_output(cli).decode()
 
 
 if __name__ == '__main__':

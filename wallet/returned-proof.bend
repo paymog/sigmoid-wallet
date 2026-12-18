@@ -1,6 +1,8 @@
 import Base
 import ./returned.bend as R
 import ./preflight-proof.bend as PF
+import ./multi-proof.bend as MP
+import ./multi.bend as M
 import ../bitcoin/tx.bend as Tx
 import ../bitcoin/psbt.bend as P
 import ../btc/intent.bend as I
@@ -32,13 +34,32 @@ def same_plan(a: Maybe<&2, Tx.Tx>, b: Maybe<&2, Tx.Tx>) -> Type:
     case _ _:
       Empty
 
+# Each signature is under a listed key and ends with SIGHASH_ALL.
+def every(sigs: List<&2, P.PartialSig>, allowed: List<&2, R.Octets>) -> Type:
+  match sigs:
+    case Nil{}:
+      Unit
+    case Con{P.PartialSig{pk, sig}, rest}:
+      {R.listed(pk, allowed) == True{} : Bool} & {R.last(sig, None{}) == Some{1n} : Maybe<&2, Nat>} & every(rest, allowed)
+
+# At least k signers, no two of them equal, each a listed key.
+def quorate(allowed: List<&2, R.Octets>, k: Nat, sigs: List<&2, P.PartialSig>) -> Type:
+  {Nat.is_le(1n, k) == True{} : Bool} & {Nat.is_le(k, List.length(&2, R.Octets, R.sig_keys(sigs))) == True{} : Bool} & every(sigs, allowed) & MP.nodup(R.sig_keys(sigs))
+
+def scripted(script: Maybe<&2, R.Octets>, s: List<&2, P.Entry>, r: List<&2, P.Entry>) -> Type:
+  match script:
+    case None{}:
+      keyed(R.key(P.in.bip32_derivations(s)), P.in.partial_sigs(r))
+    case Some{w}:
+      quorate(R.keys(P.in.bip32_derivations(s)), R.threshold(w), P.in.partial_sigs(r))
+
 # A Taproot key signature has no key field. Consensus checks it against the output key.
-def witness(tap: Bool, s: List<&2, P.Entry>, r: List<&2, P.Entry>) -> Type:
+def witness(tap: Bool, +s: List<&2, P.Entry>, r: List<&2, P.Entry>) -> Type:
   match tap:
     case True{}:
       Unit
     case False{}:
-      keyed(R.key(P.in.bip32_derivations(s)), P.in.partial_sigs(r))
+      scripted(P.get(s, [5n]), s, r)
 
 def checked(ss: List<&2, List<&2, P.Entry>>, rs: List<&2, List<&2, P.Entry>>) -> Type:
   match ss rs:
@@ -95,13 +116,48 @@ def returned_plan(+a: Maybe<&2, Tx.Tx>, +b: Maybe<&2, Tx.Tx>, ok: {R.agree(a, b)
     case None{} None{}:
       no(Empty, ok)
 
+def listed_each(+sigs: List<&2, P.PartialSig>, +allowed: List<&2, R.Octets>, +h: {R.listed_all(sigs, allowed) == True{} : Bool}) -> every(sigs, allowed):
+  match sigs:
+    case Nil{}:
+      Unit{}
+    case Con{P.PartialSig{+pk, +sig}, +rest}:
+      +named = R.listed(pk, allowed)
+      +flag = R.all_flag(R.last(sig, None{}))
+      +first = B.eq_true_of_and_left(Bool.and(named, flag), R.listed_all(rest, allowed), h)
+      (B.eq_true_of_and_left(named, flag, first), (flag_eq(R.last(sig, None{}), B.eq_true_of_and_right(named, flag, first)), listed_each(rest, allowed, B.eq_true_of_and_right(Bool.and(named, flag), R.listed_all(rest, allowed), h))))
+
+# Duplicate or unlisted signatures cannot meet the threshold: an accepted input has at least k
+# signers, no two equal, each a key that the saved plan lists.
+law threshold_admission:
+  for +allowed: List<&2, R.Octets>
+  for +k: Nat
+  for +sigs: List<&2, P.PartialSig>
+  for +ok: {R.quorum(allowed, k, sigs) == True{} : Bool}
+  quorate(allowed, k, sigs)
+
+def threshold_admission(allowed, k, sigs, ok):
+  +signers = R.sig_keys(sigs)
+  +a = Nat.is_le(1n, k)
+  +b = Nat.is_le(k, List.length(&2, R.Octets, signers))
+  +c = R.listed_all(sigs, allowed)
+  +d = M.distinct(signers)
+  +t = B.eq_true_of_and_right(a, Bool.and(b, Bool.and(c, d)), ok)
+  +u = B.eq_true_of_and_right(b, Bool.and(c, d), t)
+  (B.eq_true_of_and_left(a, Bool.and(b, Bool.and(c, d)), ok), (B.eq_true_of_and_left(b, Bool.and(c, d), t), (listed_each(sigs, allowed, B.eq_true_of_and_left(c, d, u)), MP.distinct_nodup(signers, B.eq_true_of_and_right(c, d, u)))))
+
+def scripted_sound(+script: Maybe<&2, R.Octets>, +s: List<&2, P.Entry>, +r: List<&2, P.Entry>, +h: {R.keyed(script, s, r) == True{} : Bool}) -> scripted(script, s, r):
+  match script:
+    case None{}:
+      signed_by_saved_key(R.key(P.in.bip32_derivations(s)), P.in.partial_sigs(r), h)
+    case Some{+w}:
+      threshold_admission(R.keys(P.in.bip32_derivations(s)), R.threshold(w), P.in.partial_sigs(r), h)
+
 def signed_witness(+tap: Bool, +s: List<&2, P.Entry>, +r: List<&2, P.Entry>, h: {R.signed(tap, s, r) == True{} : Bool}) -> witness(tap, s, r):
   match tap:
     case True{}:
       Unit{}
     case False{}:
-      +sigs = R.plain(R.key(P.in.bip32_derivations(s)), P.in.partial_sigs(r))
-      signed_by_saved_key(R.key(P.in.bip32_derivations(s)), P.in.partial_sigs(r), B.eq_true_of_and_left(sigs, Bool.not(P.is_some(R.Octets, P.in.tap_key_sig(r))), h))
+      scripted_sound(P.get(s, [5n]), s, r, B.eq_true_of_and_left(R.keyed(P.get(s, [5n]), s, r), Bool.not(P.is_some(R.Octets, P.in.tap_key_sig(r))), h))
 
 def inputs_checked(+ss: List<&2, List<&2, P.Entry>>, +rs: List<&2, List<&2, P.Entry>>, +ok: {R.inputs(ss, rs) == True{} : Bool}) -> checked(ss, rs):
   match ss rs:
@@ -117,8 +173,9 @@ def inputs_checked(+ss: List<&2, List<&2, P.Entry>>, +rs: List<&2, List<&2, P.En
     case Con{s, st} Nil{}:
       no(Empty, ok)
 
-# An accepted return has the saved transaction. Each ECDSA signature is under the one key that the
-# saved plan lists for its input, and it commits to every input and output.
+# An accepted return has the saved transaction. Each ECDSA signature of a single-key input is under
+# the one key that the saved plan lists, and it commits to every input and output. A multisig input
+# has a quorum of distinct listed signers.
 law returned_signatures:
   for +saved: P.Psbt
   for +returned: P.Psbt

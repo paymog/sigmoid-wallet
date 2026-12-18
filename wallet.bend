@@ -5,6 +5,7 @@ import ./wallet/core.bend as Core
 import ./wallet/quote.bend as Quote
 import ./wallet/descriptors.bend as Descriptors
 import ./wallet/device.bend as Device
+import ./wallet/combine.bend as Combine
 import ./wallet/multisig.bend as Multisig
 import ./wallet/reserve.bend as Reserve
 import ./wallet/discover.bend as Discover
@@ -92,6 +93,8 @@ def plan_command(kind: String, file: String, +cmd: String, name: String) -> IO(U
       Device.run(file, name)
     case "import-signed":
       Preflight.imported(file, name)
+    case "combine":
+      Combine.run(file, name)
     case _:
       saved(String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt"), file, cmd, name)
 
@@ -166,7 +169,7 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
         case _:
           IO.die(Unit, 2, "Invalid wallet account command or arguments")
     case False{}:
-      local(String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "import-signed") || String.eq(cmd, "status"), args, file)
+      local(String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "import-signed") || String.eq(cmd, "combine") || String.eq(cmd, "status"), args, file)
 
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:

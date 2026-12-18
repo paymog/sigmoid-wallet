@@ -1,5 +1,6 @@
 import Base
 import ./psbt.bend as B
+import ./multi.bend as M
 import ../bitcoin/tx.bend as Tx
 import ../bitcoin/psbt.bend as P
 import ../btc/intent.bend as I
@@ -49,6 +50,55 @@ def plain(key: Maybe<&2, Octets>, sigs: List<&2, P.PartialSig>) -> Bool:
     case _ _:
       False{}
 
+def listed(+pk: Octets, keys: List<&2, Octets>) -> Bool:
+  match keys:
+    case Nil{}:
+      False{}
+    case Con{key, rest}:
+      Bool.or(P.same(pk, key), listed(pk, rest))
+
+def listed_all(sigs: List<&2, P.PartialSig>, +allowed: List<&2, Octets>) -> Bool:
+  match sigs:
+    case Nil{}:
+      True{}
+    case Con{P.PartialSig{pk, sig}, rest}:
+      Bool.and(Bool.and(listed(pk, allowed), all_flag(last(sig, None{}))), listed_all(rest, allowed))
+
+def sig_keys(sigs: List<&2, P.PartialSig>) -> List<&2, Octets>:
+  match sigs:
+    case Nil{}:
+      []
+    case Con{P.PartialSig{pk, _}, rest}:
+      pk <> sig_keys(rest)
+
+def keys(ds: List<&2, P.Derivation>) -> List<&2, Octets>:
+  match ds:
+    case Nil{}:
+      []
+    case Con{P.Derivation{pk, _}, rest}:
+      pk <> keys(rest)
+
+# OP_k opens a multisig witness script.
+def threshold(script: Octets) -> Nat:
+  match script:
+    case Nil{}:
+      0n
+    case Con{op, _}:
+      Nat.sub(op, 80n)
+
+# At least k signatures, each under a different key that the saved plan lists for the input.
+def quorum(+allowed: List<&2, Octets>, +k: Nat, +sigs: List<&2, P.PartialSig>) -> Bool:
+  +signers = sig_keys(sigs)
+  Bool.and(Nat.is_le(1n, k), Bool.and(Nat.is_le(k, List.length(&2, Octets, signers)), Bool.and(listed_all(sigs, allowed), M.distinct(signers))))
+
+# A saved input with a witness script is multisig. Any other input has one key.
+def keyed(script: Maybe<&2, Octets>, +s: List<&2, P.Entry>, +r: List<&2, P.Entry>) -> Bool:
+  match script:
+    case None{}:
+      plain(key(P.in.bip32_derivations(s)), P.in.partial_sigs(r))
+    case Some{w}:
+      quorum(keys(P.in.bip32_derivations(s)), threshold(w), P.in.partial_sigs(r))
+
 def schnorr(sig: Maybe<&2, Octets>) -> Bool:
   match sig:
     case None{}:
@@ -68,7 +118,7 @@ def signed(tap: Bool, +s: List<&2, P.Entry>, +r: List<&2, P.Entry>) -> Bool:
     case True{}:
       Bool.and(schnorr(P.in.tap_key_sig(r)), empty(P.in.partial_sigs(r)))
     case False{}:
-      Bool.and(plain(key(P.in.bip32_derivations(s)), P.in.partial_sigs(r)), Bool.not(P.is_some(Octets, P.in.tap_key_sig(r))))
+      Bool.and(keyed(P.get(s, [5n]), s, r), Bool.not(P.is_some(Octets, P.in.tap_key_sig(r))))
 
 def taproot(ds: List<&2, P.TapDerivation>) -> Bool:
   match ds:
