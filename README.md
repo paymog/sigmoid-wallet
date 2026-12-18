@@ -144,6 +144,13 @@ means they matched. No wallet file is created. Do not use a recorded terminal.
 Each BIP39 passphrase selects a different wallet, including the empty passphrase.
 If you use one, back it up separately. You need both to recover that wallet.
 
+The signer clears its native entropy buffer, terminal input and confirmation buffers,
+packed signing keys, secp256k1 blinding seed and expanded Ed25519 key on normal
+and error returns. The mnemonic, normalized passphrase, BIP39 seed and derived
+keys can remain in Bend values, runtime allocations and external libraries.
+Clearing a buffer does not erase terminal history, swap or crash dumps. A forced
+exit can prevent cleanup.
+
 Run `review` first. It prints the details to stderr and a SHA-256 code to stdout without signing. Check the signer, network, recipients, amounts and fees independently. Only then pass that code to `sign --network NETWORK --approve CODE` with the same input. The code covers the signing scope, public key or address and input text after trimming outer whitespace. A code is reusable and anyone can compute it. It detects changed requests, not permission from a person. Never accept a code from the transaction creator.
 
 On success, `sign` writes only the signed transaction or exchange request to stdout. The offline signer never broadcasts it or fetches balances, nonces, blockhashes or fee estimates.

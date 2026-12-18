@@ -139,8 +139,7 @@ def route(btc: Bool, eth: Bool, sol: Bool, hype: Bool, help: Bool, args: List<St
 def create(strength: Keys.Strength) -> IO(Unit):
   do IO<Unit>:
     words : String <- Keys.generate(strength)
-    _ : String & String <- IO.try(String & String, Source.tty.read(words))
-    return Unit{}
+    Source.confirm(words)
 
 def dispatch(args: List<String>) -> IO(Unit):
   match args:

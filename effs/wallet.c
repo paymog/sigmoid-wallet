@@ -83,6 +83,10 @@ static Term wallet_words_run(Env e, Term *f, IoWork *w) {
   unsigned char key[32], msg[1232], out[68] = {0};
   bool valid = kn == 32 && op <= 3 && (op == 3 ? n <= sizeof msg : n == (op == 1 ? 32 : 0))
     && wallet_unpack(e, f[2], kn, key) && wallet_unpack(e, f[4], n, msg);
+  if (term_tag(f[2]) == TAG_BUF) {
+    u64 loc = blk_loc(e.mem, f[2]);
+    wallet_clear((unsigned char *)blk_ptr(e.mem, loc, 0), 4ull << blk_cls(f[2]));
+  }
   term_drop(e, f[2]);
   term_drop(e, f[4]);
   int len = 0;

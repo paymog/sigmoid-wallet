@@ -1,5 +1,7 @@
 # Payment verification matrix
 
+**T** [Instrumented native cleanup](cleanup_check.py) checks owned buffers after use. **?** No guarantee covers runtime copies, foreign libraries or forced exits.
+
 **T** [Offline confirmation](check.py) checks terminal-only display, hidden input, interruption, refusal without a terminal and the first Ethereum address. **A** The terminal and its scrollback are private.
 
 **Offline generation.** **P** [generated_indices](bitcoin/PROOF.bend) recovers the original 16 or 32 octets and the checksum prefix from the generated indices for any SHA-256 result. **T** [English vectors and entropy failures](entropy-check.bend). **A** The OS supplies unpredictable bytes. The digest provider implements SHA-256. The runtime can retain copies of secrets.

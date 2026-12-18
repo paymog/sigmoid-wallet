@@ -103,7 +103,11 @@ async function hidden_tty(parent, creating) {
   }
 }
 
-function hidden_read(generated) {
+function hidden_read(n, words) {
+  if (n > 512 || n > words.length * 4) return io_fail(22);
+  const generated = Buffer.alloc(n);
+  for (let j = 0; j < n; j++) generated[j] = words[j >> 2] >>> (8 * (j % 4));
+  words.fill(0);
   let output;
   // Keep the session leader alive until the foreground reader restores echo.
   const signals = ['SIGINT', 'SIGQUIT', 'SIGTSTP'];
@@ -111,12 +115,12 @@ function hidden_read(generated) {
   for (const signal of signals) process.on(signal, interrupt);
   try {
     const child = Bun.spawnSync({
-      cmd: [process.execPath, '-e', `(${hidden_tty})(${process.pid},${!!generated}).then(code => process.exit(code), () => process.exit(1))`],
-      stdin: generated ? Buffer.from(generated) : 'ignore', stdout: 'pipe', stderr: 'ignore',
+      cmd: [process.execPath, '-e', `(${hidden_tty})(${process.pid},${n > 0}).then(code => process.exit(code), () => process.exit(1))`],
+      stdin: n ? generated : 'ignore', stdout: 'pipe', stderr: 'ignore',
     });
     output = child.stdout;
     if (!child.success) return io_fail(5);
-    if (generated) return io_done(io_tup('', ''));
+    if (n) return io_done(io_tup('', ''));
     const split = output.indexOf(10);
     if (split <= 0 || output.at(-1) !== 10 || output.includes(0)) return io_fail(5);
     const utf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
@@ -126,6 +130,7 @@ function hidden_read(generated) {
   } finally {
     for (const signal of signals) process.off(signal, interrupt);
     output?.fill(0);
+    generated.fill(0);
   }
 }
 

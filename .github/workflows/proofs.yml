@@ -103,6 +103,12 @@ jobs:
           timeout 300 bend sigmoid.bend -o sigmoid
           timeout 300 bend entropy-check.bend -o "$RUNNER_TEMP/entropy-check"
           "$RUNNER_TEMP/entropy-check"
+      - name: Check native secret cleanup
+        if: matrix.binary == 'sigmoid'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y libsecp256k1-dev libsodium-dev
+          python3 cleanup_check.py
       - name: Build the public CLI without signer sources or effects
         if: matrix.binary == 'sigmoid-wallet'
         shell: bash
