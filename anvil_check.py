@@ -74,6 +74,9 @@ class Anvil(unittest.TestCase):
         self.start(chain, net, identity)
         self.refused(*self.prepare(budget=CAP * 21000 - 1))
         self.refused(*self.prepare(value=VALUE + 1))
+        maximum = 2**256 - 1
+        self.refused(*self.prepare(value=maximum))
+        self.refused(*self.prepare(budget=maximum)[:-2], hex(maximum), hex(maximum))
         unsigned = self.ok(*self.prepare())
         self.refused(*self.prepare(plan='duplicate'))
         fields = [identity, 0, TIP, CAP, 21000, bytes.fromhex(TO[2:]), VALUE, b'', []]
@@ -181,6 +184,17 @@ class Anvil(unittest.TestCase):
         self.ok(*track)
         self.refused(*plan[:-1], hex(CAP * 100000 - 1))
         self.refused(*plan[:6], hex(VALUE + 6), *plan[7:])
+        self.refused(*plan[:6], '0x0', *plan[7:])
+        self.rpc('anvil_setBalance', ETH, hex(CAP * 100000 - 1))
+        self.rpc('evm_mine')
+        self.sync()
+        self.ok(*track)
+        self.refused(*plan)
+        self.rpc('anvil_setBalance', ETH, hex(CAP * 100000))
+        self.rpc('anvil_setStorageAt', TO, '0x' + ETH[2:].zfill(64), '0x' + f'{VALUE:064x}')
+        self.rpc('evm_mine')
+        self.sync()
+        self.ok(*track)
         unsigned = self.ok(*plan)
         self.refused(*self.prepare(plan='native'))
         args = ['eth', 'sign', '--network', 'sepolia']
@@ -201,10 +215,10 @@ class Anvil(unittest.TestCase):
         receipt = self.rpc('eth_getTransactionReceipt', txid)
         self.assertEqual(receipt['status'], '0x1')
         self.assertIn(txid + ' confirmed at ', self.status())
-        for owner, units in ((ETH, 5), (recipient, VALUE)):
+        for owner, units in ((ETH, 0), (recipient, VALUE)):
             data = '0x70a08231' + owner[2:].zfill(64)
             self.assertEqual(int(self.rpc('eth_call', {'to': TO, 'data': data}, 'latest'), 16), units)
-        self.assertIn(b'base units: 5 ', self.ok(*track))
+        self.assertIn(b'base units: 0 ', self.ok(*track))
 
     def test_token_balances(self):
         self.start('eth', 'sepolia', 11155111)

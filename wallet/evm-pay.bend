@@ -1,5 +1,6 @@
 import Base
 import ./rpc.bend as Rpc
+import ./evm-budget.bend as Budget
 import ./evm.bend as E
 import ./core.bend as Core
 import ./watch.bend as W
@@ -17,24 +18,6 @@ def number(s: String) -> IO(I.Octets):
   do IO<I.Octets>:
     bytes : I.Octets <- E.quantity(s)
     return Wire.trim_zero(bytes)
-
-def digit(xs: I.Octets) -> Nat:
-  match xs:
-    case Nil{}:
-      0n
-    case Con{x, _}:
-      x
-
-def cost(fuel: Nat, +gas: Nat, +price: I.Octets, +value: I.Octets, carry: Nat, acc: I.Octets) -> I.Octets:
-  match fuel:
-    case 0n:
-      Wire.trim_zero(acc)
-    case 1n+k:
-      +sum = Nat.add(carry, Nat.add(digit(value), Nat.mul(gas, digit(price))))
-      cost(k, gas, List.drop(&2, Nat, price, 1n), List.drop(&2, Nat, value, 1n), Nat.div(sum, 256n), Nat.mod(sum, 256n) <> acc)
-
-def maximum(gas: Nat, price: I.Octets, value: I.Octets) -> I.Octets:
-  cost(35n, gas, List.reverse(&2, Nat, price), List.reverse(&2, Nat, value), 0n, [])
 
 def pending(node: Core.Node, address: String, expected: String) -> IO(I.Octets):
   do IO<I.Octets>:
@@ -74,7 +57,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
         tip : I.Octets <- number(priority)
         +price : I.Octets <- number(cap)
         limit : I.Octets <- number(budget)
-        Input.check(Nat.is_lt(0n, List.length(&2, Nat, amount)) && I.ordered(maximum(21000n, price, []), limit), "Zero value or gas budget exceeded")
+        Input.check(Budget.permitted(21000n, price, amount, limit), "Zero value or gas budget exceeded")
         +db : U32 <- Store.open(file)
         domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
         +net : I.Network <- E.network(domain)
@@ -86,7 +69,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
         balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.pinned(block)])
         raw : String <- E.text(Some{balance})
         funds : I.Octets <- number(raw)
-        Input.check(I.ordered(maximum(21000n, price, amount), funds), "Insufficient balance for value and gas")
+        Input.check(Budget.covers(21000n, price, amount, funds), "Insufficient balance for value and gas")
         simulate(node, block, sender, to, value, priority, cap)
         nonce : I.Octets <- pending(node, sender, expected)
         +payload : I.Octets = I.preimage(Encode.native(net, nonce, tip, price, recipient, amount))
