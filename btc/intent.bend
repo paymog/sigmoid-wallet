@@ -147,3 +147,19 @@ def bip143(s: Spend, key_hash: List<&2, Nat>) -> Maybe<&2, List<&2, Sig.Piece>>:
 def bip341(s: Spend, t: Mode) -> Maybe<&2, List<&2, Sig.Piece>>:
   Spend{Plan{tx, prevs}, i, _} = s
   Sig.bip341(tx, i, prevs, mode.byte(t), None{})
+
+type Key is Data:
+  Witness{hash: List<&2, Nat>}
+  Tap{output: List<&2, Nat>, mode: Mode}
+
+def commitment(s: Maybe<&2, Spend>, key: Key) -> Maybe<&2, List<&2, Sig.Piece>>:
+  match s key:
+    case None{} _:
+      None{}
+    case Some{+spend} Witness{+h}:
+      Bool.pick(Unit -> Maybe<&2, List<&2, Sig.Piece>>, matches(spend, Addr.P2WPKH{h}), _ => bip143(spend, h), _ => None{})(Unit{})
+    case Some{+spend} Tap{output, t}:
+      Bool.pick(Unit -> Maybe<&2, List<&2, Sig.Piece>>, matches(spend, Addr.P2TR{output}), _ => bip341(spend, t), _ => None{})(Unit{})
+
+def preimage(p: Plan, i: Nat, key: Key) -> Maybe<&2, List<&2, Sig.Piece>>:
+  commitment(input(p, i), key)
