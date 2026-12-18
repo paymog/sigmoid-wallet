@@ -41,6 +41,17 @@ def check(db, name, network, port, cookie, receive, change):
     assert issue('change') == internal.derive(1).address(net)
     with sqlite3.connect(db) as conn:
         conn.execute('UPDATE cursors SET external=6 WHERE xpub=?', (key,))
+    device = name + '_device'
+    hardware = ['--db', db, 'import-hardware', device, *node, receive, change]
+    for wrong in (external.derive(1).address(net), internal.derive(0).address(net)):
+        result = wallet(*hardware, wrong)
+        assert result.returncode == 1 and b'does not match' in result.stderr, result
+    with sqlite3.connect(db) as conn:
+        assert not conn.execute('SELECT 1 FROM profiles WHERE name=?', (device,)).fetchall()
+    result = wallet(*hardware, external.derive(0).address(net))
+    assert result.returncode == 0, result.stderr
+    with sqlite3.connect(db) as conn:
+        assert conn.execute('SELECT receive,change FROM descriptors WHERE name=?', (device,)).fetchone() == (receive, change)
 
 
 if __name__ == '__main__':
