@@ -305,6 +305,8 @@ Move `unsigned.psbt` to the offline machine. Check the review before replacing `
 ./sigmoid btc sign --network regtest --approve CODE < unsigned.psbt > signed.psbt
 ```
 
+When a device returns a PSBT, run `--db public.db import-signed order1 < returned.psbt > signed.psbt`. The command needs no node. It refuses a return whose transaction differs from the saved plan, an input with no signature, an ECDSA signature under a key that the saved plan does not list for that input, and any sighash type other than ALL or the Taproot default. It does not verify the signatures. `preflight` applies the same policy and then verifies the signatures with Core.
+
 After offline signing, check the signed PSBT against the saved plan. This prints the finalized transaction hex only if Core accepts it for the mempool. It does not broadcast.
 
 ```sh
