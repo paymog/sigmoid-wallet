@@ -1,5 +1,7 @@
 # Payment verification matrix
 
+**T** [Linux release builds](release/build.py) check compiler and package hashes and compile the public CLI from an allowlist. **A** The reviewed source, pinned compiler image and host are trusted.
+
 **T** [Signer checks](check.py) exercise approval failures, successful signing and output isolation. Bitcoin jobs retain paths and digests, not private keys. Review drops signing material after identifying the signer. **A** Derivation is deterministic. **?** The runtime can retain discarded values.
 
 **T** [Instrumented native cleanup](cleanup_check.py) checks owned buffers after use. **?** No guarantee covers runtime copies, foreign libraries or forced exits.

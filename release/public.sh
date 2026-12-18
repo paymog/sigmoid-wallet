@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+tar cf - wallet.bend wallet/*.bend wallet/{recover,verify}.{c,js} address.bend input.bend decoding{,-json}.bend \
+  bitcoin/{address,tx,bip32,sighash,psbt}.bend {btc,evm}/path.bend btc/{descriptor,intent}.bend evm/{intent,wire,encode,asset,token}.bend \
+  amount{,-word}.bend hype/{intent,amount,asset,address,preimage,attempt}.bend sol/{address,asset,ata,build,checked,intent,message,token,wire,returned}.bend sol/curve.{c,js} | tar xf - -C "$1"
