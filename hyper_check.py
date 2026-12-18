@@ -153,6 +153,17 @@ class Hyper(unittest.TestCase):
         self.action = ACTION
         self.assertEqual(self.prepare('1000000000.12345677').returncode, 0)
 
+    def test_exact_units(self):
+        self.create('limits')
+        self.balance.update(total='184467440737.09551615', hold='184467440737.09551616')
+        self.assertNotEqual(self.prepare('0.00000001').returncode, 0)
+        self.balance.update(total='1', hold='1.00000001')
+        self.assertNotEqual(self.prepare('0.00000001').returncode, 0)
+        self.balance.update(total='184467440737.09551615', hold='0')
+        for bad in ('184467440737.09551616', '0.000000001', '01', '1.', '.1', '1.1.1'):
+            self.assertNotEqual(self.prepare(bad).returncode, 0)
+        self.assertEqual(self.prepare(self.balance['total']).returncode, 0)
+
     def test_restore(self):
         for net, self.action in [('mainnet', MAINNET_ACTION), ('testnet', ACTION)]:
             for db in ('saved', 'fresh'):
