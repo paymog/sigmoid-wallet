@@ -118,7 +118,22 @@ class Hyper(unittest.TestCase):
         self.rows = [dict(time=doc['nonce']+5, hash='0x'+'56'*32, delta=delta)]
         self.assertEqual(wallet(*self.args, 'hyper-status', 'rent', self.port).stdout, b'ambiguous\n')
         delta['nonce'] += 1
+        for change in (dict(type='deposit'), dict(user=ACTION['destination']), dict(destination=ETH),
+                       dict(token='USDC'), dict(amount='1.23456788'), dict(nonce=str(doc['nonce']))):
+            self.rows[0]['delta'] = dict(delta, **change)
+            self.assertEqual(self.submit(signed).stdout, b'ambiguous\n', change)
+        self.action = MAINNET_ACTION
+        self.assertNotEqual(self.submit(signed).returncode, 0)
+        self.action = ACTION
+        self.rows[0]['delta'] = delta
+        self.rows.append(self.rows[0])
+        self.assertNotEqual(self.submit(signed).returncode, 0)
+        self.rows.pop()
         self.assertEqual(self.submit(signed).stdout, b'confirmed\n')
+        evidence = self.rows
+        self.rows = []
+        self.assertEqual(self.submit(signed).stdout, b'confirmed\n')
+        self.rows = evidence
         self.assertEqual(self.posts, [doc])
         self.create('restored')
         self.assertIn(self.rows[0]['hash'].encode(), self.sync().stdout)
