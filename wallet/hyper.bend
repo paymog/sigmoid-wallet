@@ -1,4 +1,5 @@
 import Base
+import ./snapshot.bend as Snapshot
 import ./core.bend as Core
 import ./rpc.bend as Rpc
 import ./watch.bend as W
@@ -66,8 +67,9 @@ def run(file: String, +name: String, port: String, +since: String) -> IO(Unit):
     +doc : String <- ledger(node, user, start)
     Store.execute(db, "CREATE TABLE IF NOT EXISTS hyper_accounts(name TEXT PRIMARY KEY,token TEXT,idx TEXT,units TEXT,coverage TEXT)", [])
     Store.execute(db, "CREATE TABLE IF NOT EXISTS hyper_history(name TEXT,time INTEGER,hash TEXT,sender TEXT,destination TEXT,amount TEXT,PRIMARY KEY(name,hash))", [])
-    coverage : String <- Store.scalar(db, "SELECT CASE WHEN ?2='0' AND json_array_length(?1)<2000 THEN 'complete' ELSE 'incomplete' END WHERE json_type(?1)='array' AND NOT EXISTS(SELECT 1 FROM json_each(?1) WHERE json_type(value,'$.delta.type') IS NOT 'text' OR json_type(value,'$.time') IS NOT 'integer' OR value->>'time'<CAST(?2 AS INTEGER))", [doc, since])
+    length : String <- Store.scalar(db, "SELECT CAST(json_array_length(?1) AS TEXT) WHERE json_type(?1)='array' AND NOT EXISTS(SELECT 1 FROM json_each(?1) WHERE json_type(value,'$.delta.type') IS NOT 'text' OR json_type(value,'$.time') IS NOT 'integer' OR value->>'time'<CAST(?2 AS INTEGER))", [doc, since])
+    rows : Nat <- Input.require(Nat, Nat.read(length), "Invalid ledger length")
     Store.execute(db, "DELETE FROM hyper_history WHERE name=?", [name])
     Store.execute(db, "INSERT INTO hyper_history SELECT ?1,value->>'time',value->>'hash',lower(value->>'$.delta.user'),lower(value->>'$.delta.destination'),value->>'$.delta.amount' FROM json_each(?2) WHERE value->>'$.delta.type'='spotTransfer' AND value->>'$.delta.token'='HYPE' AND (lower(value->>'$.delta.user')=?3 OR lower(value->>'$.delta.destination')=?3)", [name, doc, user])
-    Store.execute(db, "INSERT OR REPLACE INTO hyper_accounts VALUES(?,?,?,?,?)", [name, I.token(main), index, units, coverage])
+    Store.execute(db, "INSERT OR REPLACE INTO hyper_accounts VALUES(?,?,?,?,?)", Snapshot.hyper(name, main, index, units, start, rows))
     show(db, name)

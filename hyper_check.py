@@ -175,6 +175,13 @@ class Hyper(unittest.TestCase):
                     f"1000 {self.rows[0]['hash']} {ETH.lower()} -> {ACTION['destination']} 1.23 HYPE"])
                 self.assertEqual(wallet(*self.args, 'hyper-show', 'alice').stdout, report.stdout)
 
+    def test_ledger_window(self):
+        self.create('window')
+        self.rows = [dict(time=1, delta=dict(type='deposit'))] * 2000
+        self.assertIn(b'history: incomplete', self.sync().stdout)
+        self.rows.pop()
+        self.assertIn(b'history: complete', self.sync().stdout)
+
     def test_partial_and_invalid(self):
         self.create('partial')
         report = self.sync('1001')

@@ -3,7 +3,7 @@ import ./rpc.bend as Rpc
 import ./watch.bend as W
 import ./core.bend as Core
 import ./store.bend as Store
-import ./sol-history.bend as H
+import ./snapshot.bend as Snapshot
 import ../input.bend as Input
 import ../sol/address.bend as Sol
 import ../decoding.bend as D
@@ -56,15 +56,15 @@ def rows(xs: List<&1, Json.Val>, +db: U32, +name: String, +index: Nat) -> IO(Lis
         tail : List<&2, String> <- rows(rest, db, name, 1n+index)
         return sig <> tail
 
-def history(result: Json.Val, db: U32, name: String, first: Nat, +limit: Nat) -> IO(String):
+def history(result: Json.Val, db: U32, name: String, +limit: Nat) -> IO(List<&2, String>):
   match result:
     case Json.Arr{items}:
-      do IO<String>:
+      do IO<List<&2, String>>:
         +signatures : List<&2, String> <- rows(items, db, name, 0n)
         Input.check(Nat.is_le(List.length(&2, String, signatures), limit), "Too many Solana signatures")
-        return Bool.pick(String, H.complete(first, limit, signatures), "complete", "incomplete")
+        return signatures
     case _:
-      IO.die(String, 1, "Invalid signature history")
+      IO.die(List<&2, String>, 1, "Invalid signature history")
 
 def show(+db: U32, +name: String) -> IO(Unit):
   do IO<Unit>:
@@ -102,6 +102,6 @@ def run(file: String, +name: String, port: String, +count: String) -> IO(Unit):
     options : Json.Val = Json.Obj{[(Json.utf8("commitment"), W.string("finalized")), (Json.utf8("limit"), W.number(limit))]}
     page : Json.Val <- Rpc.get(node, "getSignaturesForAddress", [W.string(address), options])
     Store.execute(db, "DELETE FROM sol_history WHERE name=?", [name])
-    coverage : String <- history(page, db, name, first, limit)
-    Store.execute(db, "INSERT OR REPLACE INTO sol_accounts VALUES(?,?,?,?,?)", [name, balance, hash, expiry, coverage])
+    signatures : List<&2, String> <- history(page, db, name, limit)
+    Store.execute(db, "INSERT OR REPLACE INTO sol_accounts VALUES(?,?,?,?,?)", Snapshot.sol(name, balance, hash, expiry, first, limit, signatures))
     show(db, name)
