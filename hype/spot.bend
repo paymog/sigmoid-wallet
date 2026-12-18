@@ -21,21 +21,20 @@ def trim_hex(s: String) -> String:
     case _:
       s
 
-def encode_request(a: Intent.Action, +sig: List<&2, Nat>) -> IO(String):
-  do IO<String>:
+def encode_request(+sig: List<&2, Nat>, next: String -> String -> Nat -> IO(Unit)) -> IO(Unit):
+  do IO<Unit>:
     Input.check(Nat.is_eq(List.length(&2, Nat, sig), 65n), "Invalid recoverable signature length")
     +j : Nat <- Input.require(Nat, List.get(&2, Nat, sig, 64n), "Missing signature parity")
     Input.check(Nat.is_le(j, 1n), "Invalid signature parity")
     r : String = trim_hex(Keys.hex(List.take(&2, Nat, sig, 32n)))
     s : String = trim_hex(Keys.hex(List.take(&2, Nat, List.drop(&2, Nat, sig, 32n), 32n)))
-    return Intent.request(a, r, s, Nat.add(j, 27n))
+    next(r, s, Nat.add(j, 27n))
 
-def submit(key: List<&2, Nat>, +a: Intent.Action) -> IO(Unit):
+def sign_parts(key: List<&2, Nat>, parts: Intent.Preimage, next: String -> String -> Nat -> IO(Unit)) -> IO(Unit):
   do IO<Unit>:
-    h : List<&2, Nat> <- Typed.digest(~Keys.keccak, a)
+    h : List<&2, Nat> <- Typed.digest_parts(~Keys.keccak, parts)
     sig : List<&2, Nat> <- Keys.recoverable(key, h)
-    output : String <- encode_request(a, sig)
-    IO.print(output)
+    encode_request(sig, next)
 
 def sign(+mainnet: Bool, mode: Policy.Mode, signer: String, key: List<&2, Nat>, +text: String) -> IO(Unit):
   do IO<Unit>:
@@ -56,4 +55,5 @@ def sign(+mainnet: Bool, mode: Policy.Mode, signer: String, key: List<&2, Nat>, 
     Input.check(Amount.digits(time), "Expected a positive integer timestamp in milliseconds")
     +a : Intent.Action <- IO.pass(Intent.Action, Address.prepare(mainnet, dest, amount, time))
     IO.print_err(Intent.review(a))
-    Approval.authorize(mode, Intent.scope(a), signer, text, u => submit(key, a))
+    Approval.authorize(mode, Intent.scope(a), signer, text, u =>
+      Intent.exchange(IO(Unit), a, parts => next => sign_parts(key, parts, next), output => IO.print(output)))

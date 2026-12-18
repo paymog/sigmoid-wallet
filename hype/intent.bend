@@ -119,3 +119,6 @@ def message(a: Action) -> Preimage:
 
 def signing(a: Action) -> Preimage:
   Raw{[25n, 1n], Hashed{domain(), Hashed{message(a), End{}}}}
+
+def exchange(-A: Type, +a: Action, provider: Preimage -> (String -> String -> Nat -> A) -> A, emit: String -> A) -> A:
+  provider(signing(a), r => s => v => emit(request(a, r, s, v)))
