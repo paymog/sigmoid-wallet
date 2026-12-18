@@ -41,7 +41,7 @@ def token(mode: Policy.Mode, signer: String, key: Octets, +network: Intent.Netwo
     raw : Octets <- Keys.unhex(String.drop(text, 8n))
     +p : Token.Payment <- Input.accepted(Token.Payment, Token.prepare(raw, network))
     display(Token.lines(~Keys.hex, p))
-    Approval.authorize(mode, Intent.scope(network) ++ ":erc20", signer, text, _ => sign_token(key, p))
+    Approval.authorize(mode, Token.scope(network), signer, text, _ => sign_token(key, p))
 
 def sign(mode: Policy.Mode, signer: String, key: Octets, network: Intent.Network, +text: String) -> IO(Unit):
   do IO<Unit>:

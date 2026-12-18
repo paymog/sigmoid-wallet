@@ -36,13 +36,29 @@ def unpack(t: I.Transfer, net: I.Network, +suffix: I.Octets) -> Payment:
 def canonical(input: I.Octets, p: Payment) -> Bool:
   I.equal_bytes(input, raw(p))
 
-def prepare(+input: I.Octets, +net: I.Network) -> I.Parse(Payment):
+def scope(net: I.Network) -> String:
+  I.scope(net) ++ ":erc20"
+
+def admit(input: I.Octets, +p: Payment) -> I.Parse(Payment):
   do Result<&2, &2, String, Payment>:
-    +payload : I.Octets <- I.body(input)
-    +size : Nat = List.length(&2, Nat, payload)
-    _ : Unit <- I.check(Nat.is_le(71n, size) && Nat.is_le(size, 188n), "Invalid ERC-20 payload length")
-    +offset : Nat = Nat.sub(size, 71n)
-    t : I.Transfer <- I.decode(List.append(&2, Nat, List.take(&2, Nat, payload, offset), [128n, 192n]), net)
-    +p : Payment = unpack(t, net, List.drop(&2, Nat, payload, offset))
     _ : Unit <- I.check(canonical(input, p), "Expected canonical ERC-20 transfer with zero native value")
     return p
+
+def prefix(payload: I.Octets, offset: Nat) -> I.Octets:
+  List.append(&2, Nat, List.take(&2, Nat, payload, offset), [128n, 192n])
+
+def fields_at(input: I.Octets, +net: I.Network, +payload: I.Octets, +offset: Nat) -> I.Parse(Payment):
+  do Result<&2, &2, String, Payment>:
+    t : I.Transfer <- I.decode(prefix(payload, offset), net)
+    admit(input, unpack(t, net, List.drop(&2, Nat, payload, offset)))
+
+def body(input: I.Octets, net: I.Network, +payload: I.Octets) -> I.Parse(Payment):
+  +size = List.length(&2, Nat, payload)
+  do Result<&2, &2, String, Payment>:
+    _ : Unit <- I.check(Nat.is_le(71n, size) && Nat.is_le(size, 188n), "Invalid ERC-20 payload length")
+    fields_at(input, net, payload, Nat.sub(size, 71n))
+
+def prepare(+input: I.Octets, net: I.Network) -> I.Parse(Payment):
+  do Result<&2, &2, String, Payment>:
+    payload : I.Octets <- I.body(input)
+    body(input, net, payload)
