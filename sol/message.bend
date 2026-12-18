@@ -18,6 +18,24 @@ type Request is Data:
 def address(key: List<&2, Nat>) -> String:
   Address.encode(key)
 
+def header_hash(xs: List<&2, Nat>) -> String:
+  match xs:
+    case Con{_, Con{_, Con{_, Con{n, tail}}}}:
+      address(List.take(&2, Nat, List.drop(&2, Nat, tail, Nat.mul(n, 32n)), 32n))
+    case _:
+      ""
+
+def recent_hash(+xs: List<&2, Nat>) -> String:
+  match xs:
+    case Con{128n, tail}:
+      header_hash(tail)
+    case _:
+      header_hash(xs)
+
+def bind_hash(-A: Type, request: Request, hash: String, reject: Unit -> A, next: List<&2, Nat> -> String -> List<&2, String> -> A) -> A:
+  Request{+message, payer, lines} = request
+  Bool.pick(Unit -> A, String.eq(recent_hash(message), hash), _ => next(message, payer, lines), reject)(Unit{})
+
 def amount.word(xs: List<&2, Nat>) -> Int.U64:
   Amount.le64(xs)
 

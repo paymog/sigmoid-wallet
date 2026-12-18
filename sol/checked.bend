@@ -20,5 +20,4 @@ def request(+raw: B.Bytes, +payer: B.Bytes) -> IO(M.Request):
     Input.check(Nat.is_eq(List.length(&2, Nat, raw), 246n), "Expected a single SPL TransferChecked")
     decimals : Nat <- Input.require(Nat, List.get(&2, Nat, raw, 245n), "Missing decimals")
     +t : T.Transfer <- transfer(payer, T.key(raw, 100n), T.key(raw, 132n), T.key(raw, 196n), List.take(&2, Nat, List.drop(&2, Nat, raw, 237n), 8n), decimals)
-    Input.check(T.valid(raw, t), "Invalid SPL program, accounts or instruction")
-    return M.Request{raw, M.address(payer), T.lines(t)}
+    Input.require(M.Request, T.request(raw, t), "Invalid SPL program, accounts or instruction")
