@@ -3220,6 +3220,51 @@ def mr.s(+s: Bip39.Strength, +ent: List<&2, Nat>, +cs: List<&2, Nat>, +oe: Laws.
 def Laws.mnemonic_roundtrip(s, ent, cs, oe, bc, le, lc):
   mr.s(s, ent, cs, oe, bc, le, lc)
 
+def b39.prefix(+n: Nat, +xs: List<&2, Nat>, +h: Bits(xs)) ->
+  {Addr.below(2n, List.take(&2, Nat, xs, n)) == True{} : Bool}:
+  match n xs:
+    case 0n Nil{}:
+      {==}
+    case 0n Con{_, _}:
+      {==}
+    case 1n+_ Nil{}:
+      {==}
+    case 1n+k Con{+x, +tail}:
+      (+bit, +rest) = h
+      %Equal.sym(Bool, Nat.is_lt(x, 2n), True{}, bit) : {Bool.and(_, Addr.below(2n, List.take(&2, Nat, tail, k))) == True{} : Bool}
+      b39.prefix(k, tail, rest)
+
+def b39.full(+ent: List<&2, Nat>, +first: Nat, +rest: List<&2, Nat>, +oe: Laws.Octets(ent), +byte: MNat.lt(first, 256n), +length: {Btc.len(ent) == 32n : Nat}) ->
+  {Bip39.from_indices(Bip39.to_indices(ent, Bip39.checksum(32n, first <> rest))) ==
+    Some{Bip39.Split{ent, Bip39.checksum(32n, first <> rest)}} : Maybe<&2, Bip39.Split>}:
+  match rest:
+    case Nil{}:
+      mr.s(Bip39.S256{}, ent, Addr.bits(8n, first), oe, b39.prefix(8n, Addr.bits(8n, first), bits_of(8n, first, byte)), length, {==})
+    case Con{_, _}:
+      mr.s(Bip39.S256{}, ent, Addr.bits(8n, first), oe, b39.prefix(8n, Addr.bits(8n, first), bits_of(8n, first, byte)), length, {==})
+
+law generated_indices:
+  for +ent: List<&2, Nat>
+  for +first: Nat
+  for +rest: List<&2, Nat>
+  for +oe: Laws.Octets(ent)
+  for +byte: MNat.lt(first, 256n)
+  for +long: Bool
+  for +length: {Btc.len(ent) == Bool.pick(Nat, long, 32n, 16n) : Nat}
+  {Bip39.from_indices(Bip39.to_indices(ent, Bip39.checksum(Btc.len(ent), first <> rest))) ==
+    Some{Bip39.Split{ent, Bip39.checksum(Btc.len(ent), first <> rest)}} : Maybe<&2, Bip39.Split>}
+
+def generated_indices(ent, first, rest, oe, byte, long, length):
+  match long:
+    case False{}:
+      %Equal.sym(Nat, Btc.len(ent), 16n, length) :
+        {Bip39.from_indices(Bip39.to_indices(ent, Bip39.checksum(_, first <> rest))) == Some{Bip39.Split{ent, Bip39.checksum(_, first <> rest)}} : Maybe<&2, Bip39.Split>}
+      mr.s(Bip39.S128{}, ent, Bip39.checksum(16n, first <> rest), oe, b39.prefix(4n, Addr.bits(8n, first), bits_of(8n, first, byte)), length, {==})
+    case True{}:
+      %Equal.sym(Nat, Btc.len(ent), 32n, length) :
+        {Bip39.from_indices(Bip39.to_indices(ent, Bip39.checksum(_, first <> rest))) == Some{Bip39.Split{ent, Bip39.checksum(_, first <> rest)}} : Maybe<&2, Bip39.Split>}
+      b39.full(ent, first, rest, oe, byte, length)
+
 def b39.sp.e(s: Bip39.Split) -> List<&2, Nat>:
   match s:
     case Bip39.Split{+e, +c}:

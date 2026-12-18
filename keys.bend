@@ -7,6 +7,31 @@ import ./bitcoin/tx.bend as Tx
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 import bend-kit-crypto@0.2.3.0/crypto.bend as Crypto
 
+type Strength is Data:
+  Words12{}
+  Words24{}
+
+def size(strength: Strength) -> U32:
+  match strength:
+    case Words12{}:
+      16
+    case Words24{}:
+      32
+
+def generated(strength: Strength, result: Result<&1, &1, U32 & String, U32 & Array<U32>>) -> IO(Result<&1, &1, U32 & String, String>):
+  match result:
+    case Fail{e}:
+      IO.pure(Result<&1, &1, U32 & String, String>, Fail{e})
+    case Done{(+n, words)}:
+      Bool.pick(Unit -> IO(Result<&1, &1, U32 & String, String>), U32.is_eq(n, size(strength)),
+        _ => Btc.mnemonic(Tx.of_bytes(Bytes.Bytes{n, words})),
+        _ => IO.pure(Result<&1, &1, U32 & String, String>, Fail{(1, "Wrong entropy length")}))(Unit{})
+
+def generate(+strength: Strength) -> IO(String):
+  do IO<String>:
+    data : Result<&1, &1, U32 & String, U32 & Array<U32>> <- Source.entropy.words(size(strength))
+    IO.try(String, generated(strength, data))
+
 def derive(pair: String & String) -> IO(List<&2, Nat>):
   (+phrase, pass) = pair
   do IO<List<&2, Nat>>:

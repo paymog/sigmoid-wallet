@@ -101,6 +101,8 @@ jobs:
         run: |
           ulimit -s 6144
           timeout 300 bend sigmoid.bend -o sigmoid
+          timeout 300 bend entropy-check.bend -o "$RUNNER_TEMP/entropy-check"
+          "$RUNNER_TEMP/entropy-check"
       - name: Build the public CLI without signer sources or effects
         if: matrix.binary == 'sigmoid-wallet'
         shell: bash
