@@ -23,5 +23,9 @@ def lines(t: Transfer) -> List<&2, String>:
   ["SPL program: " ++ M.address(program()), "Mint: " ++ M.address(mint), "Recipient owner: " ++ M.address(owner),
    "Source: " ++ M.address(source), "Destination: " ++ M.address(dest), "Base units: " ++ Int.U64.show(M.amount.word(units)), "Decimals: " ++ Nat.show(decimals)]
 
+def request(+raw: B.Bytes, +t: Transfer) -> Maybe<&2, M.Request>:
+  Checked{payer, _, _, _, _, _, _, _} = t
+  Bool.pick(Unit -> Maybe<&2, M.Request>, valid(raw, t), _ => Some{M.Request{raw, M.address(payer), lines(t)}}, _ => None{})(Unit{})
+
 def key(raw: B.Bytes, offset: Nat) -> B.Bytes:
   List.take(&2, Nat, List.drop(&2, Nat, raw, offset), 32n)

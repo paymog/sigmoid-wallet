@@ -60,27 +60,15 @@ def sign(secret: List<&2, Nat>, +message: List<&2, Nat>) -> IO(Unit):
     raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Wire.insert(signature, message), "Expected a 64-byte Solana signature")
     IO.print(Bytes.to_base64(Tx.to_bytes(raw)))
 
-def header_hash(xs: List<&2, Nat>) -> String:
-  match xs:
-    case Con{_, Con{_, Con{_, Con{n, tail}}}}:
-      Message.address(List.take(&2, Nat, List.drop(&2, Nat, tail, Nat.mul(n, 32n)), 32n))
-    case _:
-      ""
-
-def recent_hash(+xs: List<&2, Nat>) -> String:
-  match xs:
-    case Con{128n, tail}:
-      header_hash(tail)
-    case _:
-      header_hash(xs)
-
-def review.request(mode: Policy.Mode, scope: String, +hash: String, text: String, secret: List<&2, Nat>, request: Message.Request) -> IO(Unit):
-  Message.Request{+preimage, payer, lines} = request
+def approve(mode: Policy.Mode, scope: String, hash: String, text: String, secret: List<&2, Nat>, preimage: Build.Bytes, payer: String, lines: List<&2, String>) -> IO(Unit):
   do IO<Unit>:
-    Input.check(String.eq(recent_hash(preimage), hash), "Recent blockhash does not match --blockhash")
     IO.print_err("Recent blockhash: " ++ hash)
     display(lines)
     Approval.authorize(mode, scope, payer, text, u => sign(secret, preimage))
+
+def review.request(mode: Policy.Mode, scope: String, +hash: String, text: String, secret: List<&2, Nat>, request: Message.Request) -> IO(Unit):
+  Message.bind_hash(IO(Unit), request, hash, _ => IO.die(Unit, 1, "Recent blockhash does not match --blockhash"),
+    message => payer => lines => approve(mode, scope, hash, text, secret, message, payer, lines))
 
 def review.bound(mode: Policy.Mode, scope: String, hash: String, text: String, message: List<&2, Nat>, bound: Derive.Signer) -> IO(Unit):
   Derive.Signer{secret, pub} = bound

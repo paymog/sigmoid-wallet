@@ -41,7 +41,7 @@ class Token(unittest.TestCase):
         signed = Transaction.from_bytes(base64.b64decode(result.stdout))
         signed.verify()
         self.assertEqual(bytes(signed.message), base64.b64decode(unsigned[4:])[65:])
-        for item in (MINT, OWNER, PROGRAM, ata(OWNER), 2**64-1, 'Decimals: 9'):
+        for item in (BLOCK, PAYER, MINT, OWNER, PROGRAM, ata(PAYER), ata(OWNER), 2**64-1, 'Decimals: 9'):
             self.assertIn(str(item).encode(), result.stderr)
         other = Pubkey.from_bytes(bytes([33])*32)
         for changed in (packet(owner=other), packet(mint=other), packet(amount=1), packet(scale=8)):
