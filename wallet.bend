@@ -69,9 +69,11 @@ def bitcoin(cmd: String, args: List<String>, file: String, name: String, network
     case "change" Nil{}:
       Reserve.run(file, name, network, port, cookie, True{})
     case "import-btc" Con{receive, Con{change, Nil{}}}:
-      Descriptors.load(file, name, network, port, cookie, receive, change)
+      Descriptors.load(file, name, network, port, cookie, receive, change, None{})
+    case "import-hardware" Con{receive, Con{change, Con{address, Nil{}}}}:
+      Descriptors.load(file, name, network, port, cookie, receive, change, Some{address})
     case _ _:
-      IO.die(Unit, 2, "Only import-btc takes a receive and change descriptor")
+      IO.die(Unit, 2, "Expected import-btc RECEIVE CHANGE or import-hardware RECEIVE CHANGE ADDRESS")
 
 def saved(plan: Bool, file: String, +cmd: String, name: String) -> IO(Unit):
   match plan:
@@ -184,7 +186,7 @@ def run(args: List<String>) -> IO(Unit):
     case Con{_, Con{"btc", rest}}:
       node(rest)
     case Con{_, Con{"--db", Con{file, Con{+cmd, rest}}}}:
-      database(String.eq(cmd, "import-btc") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight") || String.eq(cmd, "broadcast") || String.eq(cmd, "restore") || String.eq(cmd, "bump") || String.eq(cmd, "cpfp"), cmd <> rest, file, cmd)
+      database(String.eq(cmd, "import-btc") || String.eq(cmd, "import-hardware") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight") || String.eq(cmd, "broadcast") || String.eq(cmd, "restore") || String.eq(cmd, "bump") || String.eq(cmd, "cpfp"), cmd <> rest, file, cmd)
     case Con{_, Con{"--help", Nil{}}}:
       IO.print(usage())
     case Con{_, Con{"inspect", Con{chain, Con{"--network", Con{net, Con{address, Nil{}}}}}}}:

@@ -250,6 +250,8 @@ Transfer only the public output. Set `RECEIVE` and `CHANGE` to lines two and thr
 
 Compare the first address with the offline signer. The pair identifies the same account and origin, but the checksum does not authenticate the source. Signet and regtest share the same extended key format.
 
+For a hardware wallet, export the account's receive and change descriptors from the device. Do not type the device seed into Sigmoid. Read the first receive address on the device screen and pass it as the last argument: `import-hardware NAME --network NETWORK --port PORT --cookie FILE "$RECEIVE" "$CHANGE" ADDRESS`. The wallet derives the same address from the descriptors and saves the profile only when both match. It accepts public BIP84 and BIP86 account keys with a key origin and refuses private keys. The check does not cover later addresses, so confirm each receive address on the device before use.
+
 Use `receive` to reserve a fresh address. `change` reserves an internal address instead. Both require a descriptor pair. Each successful call advances its branch before printing the address. The address in `list` identifies the profile. Do not use it as a fresh payment address. Profiles with the same account key share cursors within one database. Do not issue addresses from independent database copies.
 
 ```sh

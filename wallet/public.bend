@@ -1,6 +1,6 @@
 import Base
 import ./psbt.bend as B
-import ./descriptors.bend as D
+import ./origin.bend as D
 import ../bitcoin/bip32.bend as Bip
 import ../bitcoin/address.bend as Addr
 import ../bitcoin/tx.bend as Tx

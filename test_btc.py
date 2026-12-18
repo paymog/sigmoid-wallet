@@ -78,11 +78,14 @@ class BitcoinMainnet(unittest.TestCase):
                                 (desc(0, coin=1), desc(1, coin=1)),
                                 (desc(0, account.to_base58()), desc(1, account.to_base58())),
                                 (desc(1), desc(0))]:
-            result = wallet('--db', ':memory:', 'import-btc', 'test', '--network', 'mainnet',
-                            '--port', '0', '--cookie', 'missing', receive, change)
-            self.assertEqual(result.returncode, 1)
-            self.assertNotIn(b'RPC port', result.stderr)
-            self.assertNotIn(account.to_base58().encode(), result.stderr)
+            shown = script.p2wpkh(account.derive([0, 0]).get_public_key()).address(NETWORK)
+            for command_line in (['import-btc'], ['import-hardware']):
+                extra = [shown] if command_line == ['import-hardware'] else []
+                result = wallet('--db', ':memory:', *command_line, 'test', '--network', 'mainnet',
+                                '--port', '0', '--cookie', 'missing', receive, change, *extra)
+                self.assertEqual(result.returncode, 1)
+                self.assertNotIn(b'RPC port', result.stderr)
+                self.assertNotIn(account.to_base58().encode(), result.stderr)
 
     def test_coin_selection(self):
         from test_wallet import wallet

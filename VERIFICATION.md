@@ -1,5 +1,7 @@
 # Payment verification matrix
 
+**P** [Account import](wallet/origin-proof.bend) admits a key only when it is public and has the selected network's version, and it admits every account public key at its own origin. A hardware import passes exactly when the derived first receive address equals the address read from the device. **T** [Descriptor rejection](test_btc.py) and [node-backed import](cursor_check.py) cover wrong networks, origins, private keys and a wrong address with no saved profile. **A** Core derives the address, the user reads the device screen, and Base58Check decoding is correct. **?** Addresses after the first are not confirmed.
+
 **T** [Offline release policy](release/test_verify.py) checks a disposable certificate, workflow identity, revision, tag and binary substitutions. **A** Live issuance, transparency logs, GitHub environment protection and the trusted verifier checkout are external. The fixture does not exercise live signing.
 
 **T** [Reproduction](release/reproduce.py) compares both Linux x86-64 executables and their manifests from two clean builds. This does not establish compiler correctness or runtime library identity.
