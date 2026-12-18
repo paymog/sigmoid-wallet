@@ -7,6 +7,7 @@ import ../bitcoin/bip32.bend as Bip
 import ../bitcoin/derivation-program.bend as Derive
 import ../bitcoin/psbt.bend as P
 import ../bitcoin/tx.bend as Tx
+import ../bitcoin/sighash.bend as Sig
 import ../bitcoin/address.bend as Addr
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 import bend-kit-secp256k1@0.1.0.1/secp256k1.bend as Secp
@@ -82,37 +83,37 @@ def internal.ok(pub: List<&2, Nat>, key: Maybe<&2, List<&2, Nat>>) -> Bool:
     case Some{internal}:
       P.same(pub, internal)
 
-def wpkh.prepare(s: Addr.Script, +spend: Intent.Spend, key: Bytes.Bytes, pub: List<&2, Nat>, m: List<&2, P.Entry>) -> IO(Job):
+def wpkh.prepare(s: Addr.Script, plan: Intent.Plan, i: Nat, key: Bytes.Bytes, pub: List<&2, Nat>, m: List<&2, P.Entry>) -> IO(Job):
   match s:
     case Addr.P2WPKH{+h}:
       do IO<Job>:
-        Input.check(Intent.matches(spend, Addr.P2WPKH{h}), "Wrong SegWit input script")
-        digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Btc.sighash.v0(Intent.bip143(spend, h)))
+        pieces : List<&2, Sig.Piece> <- Input.require(List<&2, Sig.Piece>, Intent.preimage(plan, i, Intent.Witness{h}), "Wrong SegWit input script")
+        digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Btc.sighash.v0(Some{pieces}))
         return Wpkh{m, pub, key, digest}
     case _:
       IO.die(Job, 1, "Expected a P2WPKH script")
 
-def prepare.tap(bound: Derive.Signer, +spend: Intent.Spend, m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
+def prepare.tap(bound: Derive.Signer, plan: Intent.Plan, i: Nat, m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
   Derive.Signer{secret, output} = bound
   do IO<Job>:
-    Input.check(Intent.matches(spend, Addr.P2TR{output}), "Wrong Taproot input script")
-    digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Btc.sighash.v1(Intent.bip341(spend, t)))
+    pieces : List<&2, Sig.Piece> <- Input.require(List<&2, Sig.Piece>, Intent.preimage(plan, i, Intent.Tap{output, t}), "Wrong Taproot input script")
+    digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Btc.sighash.v1(Some{pieces}))
     return Tap{m, Intent.mode.byte(t), Tx.to_bytes(secret), digest}
 
-def prepare.key(tap: Bool, +bound: Derive.Signer, +pub: List<&2, Nat>, +spend: Intent.Spend, +m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
+def prepare.key(tap: Bool, +bound: Derive.Signer, +pub: List<&2, Nat>, plan: Intent.Plan, i: Nat, +m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
   match tap:
     case False{}:
       Derive.Signer{key, +derived} = bound
       do IO<Job>:
         Input.check(P.same(pub, derived), "Wrong SegWit derivation key")
         script : Addr.Script <- IO.try(Addr.Script, Btc.p2wpkh.script(derived))
-        wpkh.prepare(script, spend, Tx.to_bytes(key), derived, m)
+        wpkh.prepare(script, plan, i, Tx.to_bytes(key), derived, m)
     case True{}:
       +x = List.drop(&2, Nat, Derive.public(bound), 1n)
       do IO<Job>:
         Input.check(P.same(pub, x) && internal.ok(x, P.in.tap_internal_key(m)), "Wrong Taproot derivation key")
         tweaked : Derive.Signer <- IO.try(Derive.Signer, Btc.taproot.signer(bound))
-        prepare.tap(tweaked, spend, m, t)
+        prepare.tap(tweaked, plan, i, m, t)
 
 def owned(choice: Intent.Choice) -> Bool:
   match choice:
@@ -132,10 +133,9 @@ def prepare.input(choice: Intent.Choice, root: Bip.Ext, +plan: Intent.Plan, +i: 
         Input.check(Bool.not(signed.field(m)), "Owned input is already signed or finalized")
         Input.check(Bool.not(script.field(m)), "Unsupported script metadata on owned input")
         t : Intent.Mode <- Input.require(Intent.Mode, Intent.mode(tap, P.in.sighash_type(m)), "Unsupported sighash on owned input")
-        spend : Intent.Spend <- Input.require(Intent.Spend, Intent.input(plan, i), "Wrong input count")
         child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
         bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(child))
-        prepare.key(tap, bound, pub, spend, m, t)
+        prepare.key(tap, bound, pub, plan, i, m, t)
 
 def prepare.inputs(ins: List<&2, List<&2, P.Entry>>, full: List<&2, Bool>, +root: Bip.Ext, +fp: List<&2, Nat>, +plan: Intent.Plan, +i: Nat, seen: Bool, coverage: Intent.Coverage, +coin: Nat) -> IO(List<Job>):
   match ins full:

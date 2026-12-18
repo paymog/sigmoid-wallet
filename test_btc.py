@@ -136,9 +136,11 @@ class BitcoinMainnet(unittest.TestCase):
         self.assertIn(b'Review: btc:mainnet', result.stderr)
         self.assertIn(b'check every output', result.stderr)
         self.assertIn(b'Fee (verified against previous transactions): 300 sat', result.stderr)
+        review = result.stderr
         for output in unsigned.tx.vout:
             line = f'{output.script_pubkey.address(NETWORK)}  {output.value} sat'
-            self.assertIn(line.encode(), result.stderr)
+            _, found, review = review.partition(line.encode())
+            self.assertTrue(found, result.stderr)
         signed = psbt.PSBT.from_base64(result.stdout.decode().strip())
         self.assertEqual(signed.tx.serialize(), unsigned.tx.serialize())
         ecdsa = signed.inputs[0].partial_sigs[segwit]
@@ -165,6 +167,11 @@ class BitcoinMainnet(unittest.TestCase):
         self.assertTrue(segwit.verify(ec.Signature.parse(ecdsa[:-1]), segwit_hash))
         taproot_output = ec.PublicKey.from_xonly(funded[1].script_pubkey.data[2:])
         self.assertTrue(taproot_output.schnorr_verify(ec.SchnorrSig.parse(schnorr), taproot_hash))
+        other = unsigned.tx
+        other.vout.reverse()
+        self.assertFalse(segwit.verify(ec.Signature.parse(ecdsa[:-1]), other.sighash_segwit(0, script.p2pkh(segwit), funded[0].value)))
+        reversed_hash = other.sighash_taproot(1, [o.script_pubkey for o in funded], [o.value for o in funded])
+        self.assertFalse(taproot_output.schnorr_verify(ec.SchnorrSig.parse(schnorr), reversed_hash))
 
     def test_rejects_invalid_requests(self):
         for error, alter in [
