@@ -1,5 +1,7 @@
 # Payment verification matrix
 
+**T** [Offline confirmation](check.py) checks terminal-only display, hidden input, interruption, refusal without a terminal and the first Ethereum address. **A** The terminal and its scrollback are private.
+
 **Offline generation.** **P** [generated_indices](bitcoin/PROOF.bend) recovers the original 16 or 32 octets and the checksum prefix from the generated indices for any SHA-256 result. **T** [English vectors and entropy failures](entropy-check.bend). **A** The OS supplies unpredictable bytes. The digest provider implements SHA-256. The runtime can retain copies of secrets.
 
 **P** = proved over the stated domain. **T** = exercised by tests, not proved. **A** = external assumption. **?** = missing evidence. Each label applies only to the claim that follows it. A proof of a component does not promote the whole column to proved. See the [production paths](PAYMENTS.md) and [baseline proof inventory](PROOF-AUDIT.md).

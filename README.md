@@ -138,6 +138,12 @@ Use `btc fees` with the same connection flags and `--blocks 6` to request a six-
 
 ## Signing
 
+On a private offline terminal, run `./sigmoid create 12` or `./sigmoid create 24`.
+Write down the words in order and retype them at the hidden prompt. Exit status zero
+means they matched. No wallet file is created. Do not use a recorded terminal.
+Each BIP39 passphrase selects a different wallet, including the empty passphrase.
+If you use one, back it up separately. You need both to recover that wallet.
+
 Run `review` first. It prints the details to stderr and a SHA-256 code to stdout without signing. Check the signer, network, recipients, amounts and fees independently. Only then pass that code to `sign --network NETWORK --approve CODE` with the same input. The code covers the signing scope, public key or address and input text after trimming outer whitespace. A code is reusable and anyone can compute it. It detects changed requests, not permission from a person. Never accept a code from the transaction creator.
 
 On success, `sign` writes only the signed transaction or exchange request to stdout. The offline signer never broadcasts it or fetches balances, nonces, blockhashes or fee estimates.
