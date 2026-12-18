@@ -46,6 +46,39 @@ def check(db, network, port, cookie):
         assert first in (None, address)
         first = address
 
+    def run(*args):
+        result = subprocess.run(['./sigmoid-wallet', '--db', db, *args], capture_output=True, timeout=180)
+        assert result.returncode == 0, result
+        return result.stdout.decode().strip()
+
+    # The same keys with another threshold are a different signer policy.
+    other = pair(keys, 3)
+    run('import-multisig', 'multi_other', *node, *other)
+    external, internal = (descriptor.Descriptor.from_string(text) for text in pair(keys))
+
+    def at(branch, index):
+        return branch.derive(index).address(net)
+    assert run('receive', 'multi', *node) == at(external, 0)
+    assert run('receive', 'multi_b', *node) == at(external, 1)
+    assert run('change', 'multi_b', *node) == at(internal, 0)
+    assert run('receive', 'multi_other', *node) == at(descriptor.Descriptor.from_string(other[0]), 0)
+    assert run('receive', 'multi', *node) == at(external, 2)
+
+    for address in (at(external, 1), at(internal, 0)):
+        subprocess.check_call([*cli, '-rpcclienttimeout=180', 'generatetoaddress', '1', address, '2000000000'],
+                              stdout=subprocess.DEVNULL)
+    paid = {(at(external, 1), 5_000_000_000), (at(internal, 0), 5_000_000_000)}
+    for name, expected in [('multi', paid), ('multi_b', paid), ('multi_other', set())]:
+        core = 'sigmoid-' + name
+        subprocess.check_call([*cli, '-named', 'createwallet', f'wallet_name={core}', 'disable_private_keys=true', 'blank=true'],
+                              stdout=subprocess.DEVNULL)
+        run('sync', name, *node, core, '0', '3')
+        with sqlite3.connect(db) as conn:
+            rows = conn.execute('SELECT address,sats FROM ledger WHERE name=?', (name,)).fetchall()
+        assert len(rows) == len(expected) and set(rows) == expected, (name, rows)
+    assert run('receive', 'multi', *node) == at(external, 3)
+    assert run('change', 'multi', *node) == at(internal, 1)
+
 
 if __name__ == '__main__':
     check(*sys.argv[1:])

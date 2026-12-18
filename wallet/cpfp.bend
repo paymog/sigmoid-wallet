@@ -68,7 +68,7 @@ def run(args: List<String>, file: String, +parent: String, +network: String, por
         text : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=?", [parent])
         saved : P.Psbt <- Input.require(P.Psbt, P.parse.base64(text), "Invalid parent PSBT")
         paid : Tx.Sats <- parent_fee(saved)
-        +xpub : String <- Reserve.identity(String.split(desc, ']'))
+        +xpub : String <- Reserve.identity(db, desc)
         +state : C.Cursors <- Reserve.ready(db, xpub)
         key : B.Key <- Build.reserved(net, desc, String.split(desc, ']'), C.get(True{}, state))
         recipients : String <- Store.scalar(db, "SELECT recipients FROM plans WHERE id=?", [parent])

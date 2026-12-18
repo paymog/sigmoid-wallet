@@ -11,6 +11,14 @@ def floor(+text: String, +gap: Nat) -> IO(Nat):
     Input.check(String.eq(text, Nat.show(n)) && Nat.is_le(Nat.add(n, gap), 1000000n), "Incomplete history: range and gap exceed Core limit")
     return n
 
+# The first key origin of the descriptor. For multisig it is the first cosigner.
+def fingerprint(fields: List<&2, String>) -> String:
+  match fields:
+    case Con{_, Con{origin, _}}:
+      String.take(origin, 8n)
+    case _:
+      ""
+
 def run(args: List<String>, +file: String, +name: String, +network: String, port: String, cookie: String) -> IO(Unit):
   match args:
     case [wallet, birthday, +limit, +known, receive, change]:
@@ -21,9 +29,8 @@ def run(args: List<String>, +file: String, +name: String, +network: String, port
         b : Nat <- floor(change, gap)
         +db : U32 <- Store.open(file)
         +desc : String <- Store.scalar(db, "SELECT receive FROM descriptors JOIN profiles USING(name) WHERE name=? AND network=?", [name, network])
-        offset : Nat = Bool.pick(Nat, String.starts_with(desc, "tr(["), 4n, 6n)
-        Input.check(String.eq(known, String.take(String.drop(desc, offset), 8n)), "Recovery fingerprint mismatch")
-        +key : String <- Reserve.identity(String.split(desc, ']'))
+        Input.check(String.eq(known, fingerprint(String.split(desc, '['))), "Recovery fingerprint mismatch")
+        +key : String <- Reserve.identity(db, desc)
         current : C.Cursors <- Reserve.cursors(db, key)
         Store.execute(db, "INSERT OR IGNORE INTO recovering VALUES(?)", [key])
         Reserve.commit(db, key, C.restore(current, C.Cursors{a, b}))

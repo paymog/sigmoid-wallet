@@ -5,13 +5,32 @@ import ./core.bend as Core
 import ./cursor.bend as C
 import ./store.bend as Store
 import ../input.bend as Input
+import ../bitcoin/psbt.bend as P
 
-def identity(fields: List<&2, String>) -> IO(String):
+def xpub(fields: List<&2, String>) -> IO(String):
   match fields:
     case [_, suffix]:
       IO.pure(String, String.take(suffix, 111n))
     case _:
       IO.die(String, 1, "Invalid stored descriptor")
+
+# A multisig account is identified by its first receive address, which does not depend on key order.
+def identity.of(multi: Bool, db: U32, +desc: String) -> IO(String):
+  match multi:
+    case True{}:
+      Store.scalar(db, "SELECT p.address FROM profiles p JOIN descriptors d USING(name) WHERE ? IN (d.receive,d.change) LIMIT 1", [desc])
+    case False{}:
+      xpub(String.split(desc, ']'))
+
+def identity(db: U32, +desc: String) -> IO(String):
+  identity.of(String.starts_with(desc, "wsh("), db, desc)
+
+def expected(multi: Bool, network: String, text: String) -> IO(Unit):
+  match multi:
+    case True{}:
+      Input.check(Account.script_hash(network, text), "Unexpected derived address")
+    case False{}:
+      Input.check(P.is_some(Account.Account, Account.inspect("btc", network, text)), "Unexpected derived address")
 
 def read(db: U32, key: String, sql: String) -> IO(Nat):
   do IO<Nat>:
@@ -40,11 +59,11 @@ def commit(+db: U32, key: String, next: C.Cursors) -> IO(Unit):
     Store.execute(db, "UPDATE cursors SET external=?,internal=? WHERE xpub=?", [Nat.show(external), Nat.show(internal), key])
     Store.finish(db)
 
-def issue(reservation: C.Reservation, db: U32, key: String, node: Core.Node, desc: String, network: String) -> IO(String):
+def issue(reservation: C.Reservation, db: U32, key: String, node: Core.Node, +desc: String, network: String) -> IO(String):
   C.Reservation{index, next} = reservation
   do IO<String>:
     +text : String <- D.derive(node, desc, index)
-    _ : Account.Account <- Input.require(Account.Account, Account.inspect("btc", network, text), "Unexpected derived address")
+    expected(String.starts_with(desc, "wsh("), network, text)
     commit(db, key, next)
     return text
 
@@ -53,7 +72,7 @@ def reserve(file: String, name: String, +network: String, node: Core.Node, +chan
   do IO<String>:
     +db : U32 <- Store.open(file)
     +desc : String <- Store.scalar(db, "SELECT " ++ column ++ " FROM descriptors JOIN profiles USING(name) WHERE name=? AND chain='btc' AND network=?", [name, network])
-    +key : String <- identity(String.split(desc, ']'))
+    +key : String <- identity(db, desc)
     state : C.Cursors <- ready(db, key)
     picked : C.Reservation <- Input.require(C.Reservation, C.reserve(change, state), "Bitcoin branch exhausted")
     issue(picked, db, key, node, desc, network)
