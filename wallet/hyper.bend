@@ -27,16 +27,13 @@ def metadata(+db: U32, node: Core.Node, mainnet: Bool) -> IO(String):
     Input.check(Asset.accepts(mainnet, token, decimals), "Wrong HyperCore HYPE token or decimals")
     Store.scalar(db, "SELECT ?1->'index' WHERE json_type(?1,'$.index')='integer' AND ?1->>'index'>=0", [item])
 
-def available(+db: U32, node: Core.Node, user: String, index: String) -> IO(String):
-  do IO<String>:
+def available(+db: U32, node: Core.Node, user: String, index: String) -> IO(Maybe<&2, Int.U64>):
+  do IO<Maybe<&2, Int.U64>>:
     doc : String <- post(node, "info", Json.Obj{[(Json.utf8("type"), W.string("spotClearinghouseState")), (Json.utf8("user"), W.string(user))]})
     +balance : String <- Store.scalar(db, "SELECT coalesce(min(value),'{\"total\":\"0\",\"hold\":\"0\"}') FROM json_each(?1,'$.balances') WHERE value->>'coin'='HYPE' OR value->'token'=?2 HAVING json_type(?1,'$.balances')='array' AND (count(*)=0 OR (count(*)=1 AND min(value)->>'coin'='HYPE' AND min(value)->'token'=?2))", [doc, index])
     t : String <- Store.scalar(db, "SELECT ?1->>'total' WHERE json_type(?1,'$.total')='text'", [balance])
     h : String <- Store.scalar(db, "SELECT ?1->>'hold' WHERE json_type(?1,'$.hold')='text'", [balance])
-    +total : Int.U64 <- Amount.parse(t)
-    +hold : Int.U64 <- Amount.parse(h)
-    Input.check(Int.U64.is_le(hold, total), "HYPE hold exceeds total")
-    return Int.U64.show(Int.U64.sub(total, hold))
+    return Amount.spendable(Amount.decode(t), Amount.decode(h))
 
 def ledger(node: Core.Node, user: String, start: Nat) -> IO(String):
   post(node, "info", Json.Obj{[(Json.utf8("type"), W.string("userNonFundingLedgerUpdates")), (Json.utf8("user"), W.string(user)), (Json.utf8("startTime"), W.number(start))]})
@@ -63,7 +60,9 @@ def run(file: String, +name: String, port: String, +since: String) -> IO(Unit):
     +user : String <- Store.scalar(db, "SELECT lower(address) FROM profiles WHERE name=?", [name])
     +node : Core.Node <- Rpc.loopback(port)
     +index : String <- metadata(db, node, main)
-    units : String <- available(db, node, user, index)
+    funds : Maybe<&2, Int.U64> <- available(db, node, user, index)
+    balance : Int.U64 <- Input.require(Int.U64, funds, "Invalid HYPE total or hold")
+    units : String = Int.U64.show(balance)
     +doc : String <- ledger(node, user, start)
     Store.execute(db, "CREATE TABLE IF NOT EXISTS hyper_accounts(name TEXT PRIMARY KEY,token TEXT,idx TEXT,units TEXT,coverage TEXT)", [])
     Store.execute(db, "CREATE TABLE IF NOT EXISTS hyper_history(name TEXT,time INTEGER,hash TEXT,sender TEXT,destination TEXT,amount TEXT,PRIMARY KEY(name,hash))", [])

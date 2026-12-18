@@ -13,8 +13,6 @@ import bend-kit-int@0.2.0.0/int.bend as Int
 def run(file: String, +name: String, port: String, +id: String, +dest: String, +amount: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
-    +units : Int.U64 <- Amount.parse(amount)
-    Input.check(Bool.not(Int.U64.is_zero(units)), "Zero HYPE payment")
     +db : U32 <- Store.open(file)
     +network : String <- Store.scalar(db, "SELECT network FROM profiles WHERE name=? AND chain='hype' AND network IN ('mainnet','testnet')", [name])
     +main : Bool = String.eq(network, "mainnet")
@@ -22,9 +20,8 @@ def run(file: String, +name: String, port: String, +id: String, +dest: String, +
     Input.check(Bool.not(String.eq(sender, dest) || String.eq(dest, "0x0000000000000000000000000000000000000000")), "Invalid HYPE destination")
     +node : Core.Node <- Rpc.loopback(port)
     index : String <- H.metadata(db, node, main)
-    available : String <- H.available(db, node, sender, index)
-    balance : Int.U64 <- Input.require(Int.U64, Int.U64.read(available), "Invalid HYPE balance")
-    Input.check(Int.U64.is_le(units, balance), "Insufficient available HYPE")
+    available : Maybe<&2, Int.U64> <- H.available(db, node, sender, index)
+    Input.check(Amount.admits(Amount.decode(amount), available), "Invalid amount or insufficient available HYPE")
     Store.execute(db, "CREATE TABLE IF NOT EXISTS hyper_plans(id TEXT PRIMARY KEY,network TEXT,sender TEXT,nonce INTEGER,action TEXT,state TEXT DEFAULT 'prepared',UNIQUE(network,sender,nonce))", [])
     Store.execute(db, "CREATE UNIQUE INDEX IF NOT EXISTS hyper_pending ON hyper_plans(network,sender) WHERE state NOT IN ('confirmed','rejected')", [])
     +time : String <- Store.scalar(db, "SELECT now FROM (SELECT strftime('%s','now')||substr(strftime('%f','now'),4,3) AS now) WHERE CAST(now AS INTEGER)>coalesce((SELECT max(nonce) FROM hyper_plans WHERE network=? AND sender=?),0)", [network, sender])
