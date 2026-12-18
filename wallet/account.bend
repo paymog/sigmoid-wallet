@@ -21,6 +21,25 @@ def witness(net: Bitcoin.Network, network: String, decoded: Maybe<&2, Bitcoin.Wi
 def bitcoin(+net: Bitcoin.Network, network: String, address: String) -> Maybe<&2, Account>:
   witness(net, network, Bitcoin.segwit.decode(net, address))
 
+def wsh(decoded: Maybe<&2, Bitcoin.Witness>) -> Bool:
+  match decoded:
+    case Some{Bitcoin.Witness{v, program}}:
+      Nat.is_eq(v, 0n) && Nat.is_eq(List.length(&2, Nat, program), 32n)
+    case None{}:
+      False{}
+
+# A P2WSH address on the network. Payments to script hashes stay unsupported.
+def script_hash(network: String, +address: String) -> Bool:
+  match network:
+    case "mainnet":
+      wsh(Bitcoin.segwit.decode(Bitcoin.Main{}, address))
+    case "signet":
+      wsh(Bitcoin.segwit.decode(Bitcoin.Signet{}, address))
+    case "regtest":
+      wsh(Bitcoin.segwit.decode(Bitcoin.Regtest{}, address))
+    case _:
+      False{}
+
 def solana(network: String, +address: String, decoded: Maybe<&2, Decode.Octets>) -> Maybe<&2, Account>:
   match decoded:
     case Some{+key}:

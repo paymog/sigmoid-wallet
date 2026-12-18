@@ -32,7 +32,7 @@ def checkpoint(scan: Scan, state: Gap.Progress, done: Bool) -> IO(Unit):
   Gap.Progress{n, +last} = state
   do IO<Unit>:
     Store.execute(db, "UPDATE scans SET scanned=?,used_until=?,complete=? WHERE desc=?", [Nat.show(n), Nat.show(last), Bool.pick(String, done, "1", "0"), desc])
-    +key : String <- Reserve.identity(String.split(desc, ']'))
+    +key : String <- Reserve.identity(db, desc)
     Store.execute(db, "UPDATE cursors SET external=max(external,CAST(? AS INTEGER)) WHERE xpub=? AND EXISTS(SELECT 1 FROM descriptors WHERE receive=?)", [Nat.show(last), key, desc])
     Store.execute(db, "UPDATE cursors SET internal=max(internal,CAST(? AS INTEGER)) WHERE xpub=? AND EXISTS(SELECT 1 FROM descriptors WHERE change=?)", [Nat.show(last), key, desc])
     Store.execute(db, "COMMIT", [])
@@ -92,7 +92,7 @@ def loop(fuel: Nat, done: Bool, +scan: Scan, state: Gap.Progress, +gap: Nat, +re
 def branch(+db: U32, +node: Core.Node, +tip: String, +birthday: Nat, +gap: Nat, +desc: String, +change: Bool, wallet: String) -> IO(String):
   +stamp = tip ++ ":" ++ Nat.show(birthday) ++ ":" ++ Nat.show(gap) ++ ":" ++ wallet
   do IO<String>:
-    key : String <- Reserve.identity(String.split(desc, ']'))
+    key : String <- Reserve.identity(db, desc)
     cursors : Cursor.Cursors <- Reserve.cursors(db, key)
     +reserved : Nat = Cursor.get(change, cursors)
     state : Gap.Progress <- start(db, desc, stamp)
