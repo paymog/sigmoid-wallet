@@ -63,7 +63,7 @@ def derive(+cmd: String, +net: Addr.Network, +path: String) -> IO(Unit):
     child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
     show(account, tap, net, path, root, child)
 
-def request(mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
+def request(+mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
   do IO<Unit>:
     +text : String <- Input.stdin()
     raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(text), "Invalid base64 PSBT v0")
@@ -76,7 +76,8 @@ def request(mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
     +pub : List<&2, Nat> = Derive.public(bound)
     fp : List<&2, Nat> <- fingerprint(pub)
     jobs : List<Sign.Job> <- Sign.prepare(root, fp, p, reviewed, net)
-    Approval.authorize(mode, scope, Bytes.to_hex(Tx.to_bytes(pub)), text, u => Sign.send(p, jobs))
+    signing : Maybe<&2, Bip.Ext> = Keys.for_sign(Bip.Ext, mode, root)
+    Approval.authorize(mode, scope, Bytes.to_hex(Tx.to_bytes(pub)), text, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
 
 def network.name(name: String) -> IO(Addr.Network):
   match name:

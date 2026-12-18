@@ -21,21 +21,23 @@ def display(lines: List<&2, String>) -> IO(Unit):
         IO.print_err(line)
         display(tail)
 
-def sign_approved(key: Octets, +plan: Intent.Plan) -> IO(Unit):
+def sign_approved(key: Maybe<&2, Octets>, +plan: Intent.Plan) -> IO(Unit):
   do IO<Unit>:
     digest : Octets <- Keys.keccak(Intent.preimage(plan))
-    rs : Octets <- Keys.recoverable(key, digest)
+    secret : Octets <- Keys.unlock(Octets, key)
+    rs : Octets <- Keys.recoverable(secret, digest)
     sig : Octets <- Input.require(Octets, Wire.signature(rs), "Invalid recoverable signature")
     IO.print("0x" ++ Keys.hex(Intent.signed(plan, sig)))
 
-def sign_token(key: Octets, +p: Token.Payment) -> IO(Unit):
+def sign_token(key: Maybe<&2, Octets>, +p: Token.Payment) -> IO(Unit):
   do IO<Unit>:
     digest : Octets <- Keys.keccak(Token.raw(p))
-    rs : Octets <- Keys.recoverable(key, digest)
+    secret : Octets <- Keys.unlock(Octets, key)
+    rs : Octets <- Keys.recoverable(secret, digest)
     sig : Octets <- Input.require(Octets, Wire.signature(rs), "Invalid recoverable signature")
     IO.print("0x" ++ Keys.hex(Token.signed(p, sig)))
 
-def token(mode: Policy.Mode, signer: String, key: Octets, +network: Intent.Network, +text: String) -> IO(Unit):
+def token(mode: Policy.Mode, signer: String, key: Maybe<&2, Octets>, +network: Intent.Network, +text: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(Nat.is_le(String.length(text), 390n), "Oversize ERC-20 request")
     raw : Octets <- Keys.unhex(String.drop(text, 8n))
@@ -43,7 +45,7 @@ def token(mode: Policy.Mode, signer: String, key: Octets, +network: Intent.Netwo
     display(Token.lines(~Keys.hex, p))
     Approval.authorize(mode, Token.scope(network), signer, text, _ => sign_token(key, p))
 
-def sign(mode: Policy.Mode, signer: String, key: Octets, network: Intent.Network, +text: String) -> IO(Unit):
+def sign(mode: Policy.Mode, signer: String, key: Maybe<&2, Octets>, network: Intent.Network, +text: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(String.eq(String.take(text, 2n), "0x"), "Expected 0x-prefixed transaction hex")
     Input.check(Nat.is_le(String.length(text), 354n), "EIP-1559 transaction exceeds native transfer size limit")

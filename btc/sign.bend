@@ -55,8 +55,8 @@ def tap.keys(ds: List<&2, P.TapDerivation>, +fp: List<&2, Nat>, choice: Intent.C
 
 type Job is Type:
   Keep{entries: List<&2, P.Entry>}
-  Wpkh{entries: List<&2, P.Entry>, pub: List<&2, Nat>, key: Bytes.Bytes, digest: U32 & Array<U32>}
-  Tap{entries: List<&2, P.Entry>, sighash: Nat, key: Bytes.Bytes, digest: U32 & Array<U32>}
+  Wpkh{entries: List<&2, P.Entry>, pub: List<&2, Nat>, steps: List<&2, Bip.Step>, digest: U32 & Array<U32>}
+  Tap{entries: List<&2, P.Entry>, sighash: Nat, steps: List<&2, Bip.Step>, digest: U32 & Array<U32>}
 
 def signed.field(m: List<&2, P.Entry>) -> Bool:
   match m:
@@ -83,37 +83,37 @@ def internal.ok(pub: List<&2, Nat>, key: Maybe<&2, List<&2, Nat>>) -> Bool:
     case Some{internal}:
       P.same(pub, internal)
 
-def wpkh.prepare(s: Addr.Script, plan: Intent.Plan, i: Nat, key: Bytes.Bytes, pub: List<&2, Nat>, m: List<&2, P.Entry>) -> IO(Job):
+def wpkh.prepare(s: Addr.Script, plan: Intent.Plan, i: Nat, steps: List<&2, Bip.Step>, pub: List<&2, Nat>, m: List<&2, P.Entry>) -> IO(Job):
   match s:
     case Addr.P2WPKH{+h}:
       do IO<Job>:
         pieces : List<&2, Sig.Piece> <- Input.require(List<&2, Sig.Piece>, Intent.preimage(plan, i, Intent.Witness{h}), "Wrong SegWit input script")
         digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Btc.sighash.v0(Some{pieces}))
-        return Wpkh{m, pub, key, digest}
+        return Wpkh{m, pub, steps, digest}
     case _:
       IO.die(Job, 1, "Expected a P2WPKH script")
 
-def prepare.tap(bound: Derive.Signer, plan: Intent.Plan, i: Nat, m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
-  Derive.Signer{secret, output} = bound
+def prepare.tap(steps: List<&2, Bip.Step>, bound: Derive.Signer, plan: Intent.Plan, i: Nat, m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
+  Derive.Signer{_, output} = bound
   do IO<Job>:
     pieces : List<&2, Sig.Piece> <- Input.require(List<&2, Sig.Piece>, Intent.preimage(plan, i, Intent.Tap{output, t}), "Wrong Taproot input script")
     digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Btc.sighash.v1(Some{pieces}))
-    return Tap{m, Intent.mode.byte(t), Tx.to_bytes(secret), digest}
+    return Tap{m, Intent.mode.byte(t), steps, digest}
 
-def prepare.key(tap: Bool, +bound: Derive.Signer, +pub: List<&2, Nat>, plan: Intent.Plan, i: Nat, +m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
+def prepare.key(tap: Bool, steps: List<&2, Bip.Step>, +bound: Derive.Signer, +pub: List<&2, Nat>, plan: Intent.Plan, i: Nat, +m: List<&2, P.Entry>, +t: Intent.Mode) -> IO(Job):
   match tap:
     case False{}:
-      Derive.Signer{key, +derived} = bound
+      Derive.Signer{_, +derived} = bound
       do IO<Job>:
         Input.check(P.same(pub, derived), "Wrong SegWit derivation key")
         script : Addr.Script <- IO.try(Addr.Script, Btc.p2wpkh.script(derived))
-        wpkh.prepare(script, plan, i, Tx.to_bytes(key), derived, m)
+        wpkh.prepare(script, plan, i, steps, derived, m)
     case True{}:
       +x = List.drop(&2, Nat, Derive.public(bound), 1n)
       do IO<Job>:
         Input.check(P.same(pub, x) && internal.ok(x, P.in.tap_internal_key(m)), "Wrong Taproot derivation key")
         tweaked : Derive.Signer <- IO.try(Derive.Signer, Btc.taproot.signer(bound))
-        prepare.tap(tweaked, plan, i, m, t)
+        prepare.tap(steps, tweaked, plan, i, m, t)
 
 def owned(choice: Intent.Choice) -> Bool:
   match choice:
@@ -128,14 +128,14 @@ def prepare.input(choice: Intent.Choice, root: Bip.Ext, +plan: Intent.Plan, +i: 
       IO.pure(Job, Keep{m})
     case Intent.Refuse{}:
       IO.die(Job, 1, "Ambiguous input derivation or unsupported path for the selected network")
-    case Intent.Owned{+tap, pub, steps}:
+    case Intent.Owned{+tap, pub, +steps}:
       do IO<Job>:
         Input.check(Bool.not(signed.field(m)), "Owned input is already signed or finalized")
         Input.check(Bool.not(script.field(m)), "Unsupported script metadata on owned input")
         t : Intent.Mode <- Input.require(Intent.Mode, Intent.mode(tap, P.in.sighash_type(m)), "Unsupported sighash on owned input")
         child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
         bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(child))
-        prepare.key(tap, bound, pub, plan, i, m, t)
+        prepare.key(tap, steps, bound, pub, plan, i, m, t)
 
 def prepare.inputs(ins: List<&2, List<&2, P.Entry>>, full: List<&2, Bool>, +root: Bip.Ext, +fp: List<&2, Nat>, +plan: Intent.Plan, +i: Nat, seen: Bool, coverage: Intent.Coverage, +coin: Nat) -> IO(List<Job>):
   match ins full:
@@ -177,32 +177,49 @@ def schnorr(kn: U32, ka: Array<U32>, hn: U32, ha: Array<U32>, aux: Bytes.Bytes) 
   Bytes.Bytes{an, aa} = aux
   IO.try(U32 & Array<U32>, Secp.schnorr.sign.words(kn, ka, hn, ha, an, aa))
 
-def sign.job(job: Job) -> IO(List<&2, P.Entry>):
+def ecdsa(key: Bytes.Bytes, hn: U32, ha: Array<U32>) -> IO(U32 & Array<U32>):
+  Bytes.Bytes{kn, ka} = key
+  IO.try(U32 & Array<U32>, Secp.ecdsa.sign.words(kn, ka, hn, ha))
+
+def tap.bytes(key: Bytes.Bytes, hn: U32, ha: Array<U32>) -> IO(U32 & Array<U32>):
+  Bytes.Bytes{kn, ka} = key
+  schnorr(kn, ka, hn, ha, Tx.to_bytes(Addr.zeros(32n)))
+
+def tap.sign(bound: Derive.Signer, hn: U32, ha: Array<U32>) -> IO(U32 & Array<U32>):
+  Derive.Signer{secret, _} = bound
+  tap.bytes(Tx.to_bytes(secret), hn, ha)
+
+def sign.job(job: Job, root: Bip.Ext) -> IO(List<&2, P.Entry>):
   match job:
     case Keep{m}:
       IO.pure(List<&2, P.Entry>, m)
-    case Wpkh{m, pub, Bytes.Bytes{kn, ka}, (hn, ha)}:
+    case Wpkh{m, pub, steps, (hn, ha)}:
       do IO<List<&2, P.Entry>>:
-        signed : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Secp.ecdsa.sign.words(kn, ka, hn, ha))
+        child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
+        key : List<&2, Nat> <- Input.require(List<&2, Nat>, Bip.secret(child), "Expected private key")
+        signed : U32 & Array<U32> <- ecdsa(Tx.to_bytes(key), hn, ha)
         encoded : U32 & Array<U32> <- der(signed)
         return P.in.add_partial_sig(m, pub, Tx.cat(octets(encoded), [1n]))
-    case Tap{m, t, Bytes.Bytes{kn, ka}, (hn, ha)}:
+    case Tap{m, t, steps, (hn, ha)}:
       do IO<List<&2, P.Entry>>:
-        signed : U32 & Array<U32> <- schnorr(kn, ka, hn, ha, Tx.to_bytes(Addr.zeros(32n)))
+        child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
+        bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(child))
+        tweaked : Derive.Signer <- IO.try(Derive.Signer, Btc.taproot.signer(bound))
+        signed : U32 & Array<U32> <- tap.sign(tweaked, hn, ha)
         return P.in.add_tap_key_sig(m, tap.signature(t, octets(signed)))
 
-def sign.inputs(jobs: List<Job>) -> IO(List<&2, List<&2, P.Entry>>):
+def sign.inputs(jobs: List<Job>, +root: Bip.Ext) -> IO(List<&2, List<&2, P.Entry>>):
   match jobs:
     case Nil{}:
       IO.pure(List<&2, List<&2, P.Entry>>, [])
     case Con{job, rest}:
       do IO<List<&2, List<&2, P.Entry>>>:
-        m : List<&2, P.Entry> <- sign.job(job)
-        tail : List<&2, List<&2, P.Entry>> <- sign.inputs(rest)
+        m : List<&2, P.Entry> <- sign.job(job, root)
+        tail : List<&2, List<&2, P.Entry>> <- sign.inputs(rest, root)
         return m <> tail
 
-def send(p: P.Psbt, jobs: List<Job>) -> IO(Unit):
+def send(p: P.Psbt, jobs: List<Job>, root: Bip.Ext) -> IO(Unit):
   P.Psbt{global, _, outs} = p
   do IO<Unit>:
-    signed : List<&2, List<&2, P.Entry>> <- sign.inputs(jobs)
+    signed : List<&2, List<&2, P.Entry>> <- sign.inputs(jobs, root)
     IO.print(P.serialize.base64(P.Psbt{global, signed, outs}))

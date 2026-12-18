@@ -54,33 +54,34 @@ def display(xs: List<&2, String>) -> IO(Unit):
         IO.print_err(line)
         display(rest)
 
-def sign(secret: List<&2, Nat>, +message: List<&2, Nat>) -> IO(Unit):
+def sign(key: Maybe<&2, List<&2, Nat>>, +message: List<&2, Nat>) -> IO(Unit):
   do IO<Unit>:
+    secret : List<&2, Nat> <- Keys.unlock(List<&2, Nat>, key)
     signature : List<&2, Nat> <- Keys.edsign(secret, message)
     raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Wire.insert(signature, message), "Expected a 64-byte Solana signature")
     IO.print(Bytes.to_base64(Tx.to_bytes(raw)))
 
-def approve(mode: Policy.Mode, scope: String, hash: String, text: String, secret: List<&2, Nat>, preimage: Build.Bytes, payer: String, lines: List<&2, String>) -> IO(Unit):
+def approve(mode: Policy.Mode, scope: String, hash: String, text: String, secret: Maybe<&2, List<&2, Nat>>, preimage: Build.Bytes, payer: String, lines: List<&2, String>) -> IO(Unit):
   do IO<Unit>:
     IO.print_err("Recent blockhash: " ++ hash)
     display(lines)
     Approval.authorize(mode, scope, payer, text, u => sign(secret, preimage))
 
-def review.request(mode: Policy.Mode, scope: String, +hash: String, text: String, secret: List<&2, Nat>, request: Message.Request) -> IO(Unit):
+def review.request(mode: Policy.Mode, scope: String, +hash: String, text: String, secret: Maybe<&2, List<&2, Nat>>, request: Message.Request) -> IO(Unit):
   Message.bind_hash(IO(Unit), request, hash, _ => IO.die(Unit, 1, "Recent blockhash does not match --blockhash"),
     message => payer => lines => approve(mode, scope, hash, text, secret, message, payer, lines))
 
-def review.bound(mode: Policy.Mode, scope: String, hash: String, text: String, message: List<&2, Nat>, bound: Derive.Signer) -> IO(Unit):
+def review.bound(+mode: Policy.Mode, scope: String, hash: String, text: String, message: List<&2, Nat>, bound: Derive.Signer) -> IO(Unit):
   Derive.Signer{secret, pub} = bound
   do IO<Unit>:
     request : Message.Request <- Input.accepted(Message.Request, Message.prepare(message, pub))
-    review.request(mode, scope, hash, text, secret, request)
+    review.request(mode, scope, hash, text, Keys.for_sign(List<&2, Nat>, mode, secret), request)
 
-def review.token(mode: Policy.Mode, scope: String, hash: String, text: String, message: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
+def review.token(+mode: Policy.Mode, scope: String, hash: String, text: String, message: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
   Derive.Signer{secret, pub} = bound
   do IO<Unit>:
     request : Message.Request <- Checked.request(message, pub)
-    review.request(mode, scope ++ ":spl", hash, text, secret, request)
+    review.request(mode, scope ++ ":spl", hash, text, Keys.for_sign(List<&2, Nat>, mode, secret), request)
 
 def review.dispatch(token: Bool, mode: Policy.Mode, scope: String, hash: String, text: String, message: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
   match token:

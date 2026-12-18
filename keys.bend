@@ -2,10 +2,21 @@ import Base
 import ./decoding.bend as Decoding
 import ./input.bend as Input
 import ./source.bend as Source
+import ./policy.bend as Policy
 import ./bitcoin/bitcoin.bend as Btc
 import ./bitcoin/tx.bend as Tx
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 import bend-kit-crypto@0.2.3.0/crypto.bend as Crypto
+
+def for_sign(-T: Data, mode: Policy.Mode, secret: T) -> Maybe<&2, T>:
+  match mode:
+    case Policy.Review{}:
+      None{}
+    case Policy.Sign{_}:
+      Some{secret}
+
+def unlock(-T: Data, key: Maybe<&2, T>) -> IO(T):
+  Input.require(T, key, "Signing key unavailable during review")
 
 type Strength is Data:
   Words12{}
