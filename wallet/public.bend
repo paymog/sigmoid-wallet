@@ -101,7 +101,7 @@ def bind(key: Public, +tap: Bool, origin: B.Octets) -> IO(B.Key):
   Public{+pub, _} = key
   do IO<B.Key>:
     script : B.Octets <- witness(tap, pub)
-    return B.OriginKey{tap, pub, origin, script}
+    return B.OriginKey{tap, pub, origin, script, [], []}
 
 def derive(+net: Addr.Network, fingerprint: String, +path: String, +xpub: String, +branch: Nat, +index: Nat) -> IO(B.Key):
   do IO<B.Key>:

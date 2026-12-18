@@ -197,4 +197,5 @@ if [ "$mode" = regtest ]; then
         rpc -named createwallet wallet_name="restore-$kind" disable_private_keys=true blank=true >/dev/null
     done
     TMPDIR="$node_dir" python3 restore_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie"
+    python3 multisig_check.py spend "$node_dir/public.db" "$network" "$port" "$node_dir/$network/.cookie" "$miner" || die "Multisig funding check failed"
 fi

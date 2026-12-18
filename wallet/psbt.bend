@@ -8,8 +8,9 @@ def matches(saved: Tx.Tx, actual: Tx.Tx) -> Bool:
 def Octets() -> Data:
   List<&2, Nat>
 
+# witness is the multisig witness script, or empty. cosigners holds the other keys with their origins.
 type Key is Data:
-  OriginKey{tap: Bool, compressed: Octets, origin: Octets, script: Octets}
+  OriginKey{tap: Bool, compressed: Octets, origin: Octets, script: Octets, witness: Octets, cosigners: List<&2, P.Entry>}
 
 type Funding is Data:
   Funding{point: Tx.OutPoint, parent: Tx.Tx, output: Tx.TxOut, key: Key}
@@ -19,7 +20,7 @@ type Change is Data:
   Reserved{amount: Tx.Sats, key: Key}
 
 def script(key: Key) -> Octets:
-  OriginKey{_, _, _, bytes} = key
+  OriginKey{_, _, _, bytes, _, _} = key
   bytes
 
 def append_change(change: Change, outputs: List<&2, Tx.TxOut>) -> List<&2, Tx.TxOut>:
@@ -39,11 +40,26 @@ def inputs(xs: List<&2, Funding>) -> List<&2, Tx.TxIn>:
 def transaction(funding: List<&2, Funding>, outputs: List<&2, Tx.TxOut>, change: Change) -> Tx.Tx:
   Tx.Tx{2n, inputs(funding), append_change(change, outputs), 0n}
 
+def others(cs: List<&2, P.Entry>, +kind: Nat) -> List<&2, P.Entry>:
+  match cs:
+    case Nil{}:
+      []
+    case Con{P.Entry{pub, origin}, rest}:
+      P.Entry{kind <> pub, origin} <> others(rest, kind)
+
+def scripted(witness: Octets, kind: Nat) -> List<&2, P.Entry>:
+  match witness:
+    case Nil{}:
+      []
+    case Con{b, rest}:
+      [P.Entry{[kind], b <> rest}]
+
 def derivation(key: Key, +input: Bool) -> List<&2, P.Entry>:
   match key:
-    case OriginKey{False{}, pub, origin, _}:
-      [P.Entry{Bool.pick(Nat, input, 6n, 2n) <> pub, origin}]
-    case OriginKey{True{}, pub, origin, _}:
+    case OriginKey{False{}, pub, origin, _, witness, cosigners}:
+      +kind = Bool.pick(Nat, input, 6n, 2n)
+      P.Entry{kind <> pub, origin} <> List.append(&2, P.Entry, others(cosigners, kind), scripted(witness, Bool.pick(Nat, input, 5n, 1n)))
+    case OriginKey{True{}, pub, origin, _, _, _}:
       +x = List.drop(&2, Nat, pub, 1n)
       [P.Entry{[Bool.pick(Nat, input, 23n, 5n)], x}, P.Entry{Bool.pick(Nat, input, 22n, 7n) <> x, 0n <> origin}]
 

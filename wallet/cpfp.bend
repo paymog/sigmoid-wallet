@@ -63,7 +63,7 @@ def run(args: List<String>, file: String, +parent: String, +network: String, por
         origin : String <- Store.scalar(db, "SELECT substr(a.desc,instr(a.desc,'[')+1,8)||':'||substr(p.path,1,length(p.path)-4)||':'||substr(a.desc,instr(a.desc,']')+1,111)||':1:'||a.idx FROM ledger l JOIN profiles p USING(name) JOIN activity a ON a.address=l.address WHERE l.name=? AND l.txid=? AND CAST(l.vout AS TEXT)=? AND a.desc=? AND l.status='pending' AND NOT EXISTS(SELECT 1 FROM frozen f WHERE f.name=l.name AND f.point=l.txid||':'||l.vout)", [name, txid, vout, desc])
         raw : String <- Store.scalar(db, "SELECT raw FROM checked WHERE plan=?", [parent])
         +net : Addr.Network <- Build.network(network)
-        +fund : B.Funding <- Build.funding(net, txid <> vout <> raw <> String.split(origin, ':'))
+        +fund : B.Funding <- Build.funding(net, txid <> vout <> raw <> String.split(origin, ':'), Build.Single{})
         Prepare.reserve(B.inputs([fund]), db, node, tip, network, id)
         text : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=?", [parent])
         saved : P.Psbt <- Input.require(P.Psbt, P.parse.base64(text), "Invalid parent PSBT")
