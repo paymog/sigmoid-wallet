@@ -2,7 +2,7 @@
 
 **P** = proved over the stated domain. **T** = exercised by tests, not proved. **A** = external assumption. **?** = missing evidence. Each label applies only to the claim that follows it. A proof of a component does not promote the whole column to proved. See the [production paths](PAYMENTS.md) and [baseline proof inventory](PROOF-AUDIT.md).
 
-All rows use [authorization](policy.bend). **P**: [signing_gate](LAWS.bend) specifies the decision given a digest continuation. **A**: [terminal and hash IO](approval.bend), correct cryptography and an independent review. Knowing a code is not proof of consent. No law proves the security of the signing host, SQLite durability or truthful network replies.
+All rows use [authorization](policy.bend). **P**: [signs_exactly, review_then_sign and same_request](authorization-proof.bend) cover arbitrary modes and requests. Review publishes the digest for a valid frame. Only a matching sign request selects the signing callback once per invocation. Invalid frames and mismatches cannot sign. **A**: the [hash adapter](approval.bend) calls its continuation once and the two compared frames do not collide. Under those assumptions the signer, scope and text agree. The code is reusable and does not prove consent. Terminal IO, cryptography, SQLite durability and truthful network replies remain assumptions.
 
 | Mode and implementation | Reviewed intent | Authorization beyond the shared gate | Budget | Recovery | Lifecycle |
 | --- | --- | --- | --- | --- | --- |

@@ -63,7 +63,10 @@ class EvmSigner(unittest.TestCase):
         self.assertEqual(reviewed.returncode, 0, reviewed.stderr)
         frame = b'sigmoid-review-v1\nETH:11155111\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n'
         code = hashlib.sha256(frame + unsigned.strip()).hexdigest()
-        self.assertEqual(reviewed.stdout.strip(), code.encode())
+        self.assertEqual(reviewed.stdout, code.encode() + b'\n')
+        signed = command([*SEPOLIA, '--approve', code], unsigned)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.assertEqual(signed.stdout, text(bytes.fromhex(SEPOLIA_SIGNED)))
         self.assertIn(b'1000000000000000000 wei', reviewed.stderr)
         self.assertIn(b'Nonce', reviewed.stderr)
         changed = text(envelope((FIELDS[0], b'\x01', *FIELDS[2:])))
