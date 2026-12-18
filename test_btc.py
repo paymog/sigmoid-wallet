@@ -8,7 +8,9 @@ from embit import bip32, bip39, descriptor, ec, networks, psbt, script
 from embit.descriptor.checksum import add_checksum
 from embit import transaction as tx
 
-from check import PHRASE, command, invoke
+import subprocess
+
+from check import BINARY, PHRASE, command, invoke
 
 
 MAIN = ['--network', 'mainnet']
@@ -165,6 +167,45 @@ class BitcoinMainnet(unittest.TestCase):
                     result = export(bad)
                     self.assertEqual(result.returncode, 1, result)
                     self.assertFalse(result.stdout)
+
+                self.assertEqual(export(build()).returncode, 0)
+
+                def returned(reply):
+                    return subprocess.run([BINARY.with_name('sigmoid-wallet'), '--db', db, 'import-signed', 'order'],
+                                          input=reply.to_base64().encode(), capture_output=True, timeout=5)
+
+                def signed(flag=b'', kind=None):
+                    reply = build()
+                    scope = reply.inputs[0]
+                    if purpose == 84:
+                        self.assertEqual(reply.sign_with(ROOT), 1)
+                        if flag:
+                            key, = scope.partial_sigs
+                            scope.partial_sigs[key] = scope.partial_sigs[key][:-1] + flag
+                    else:
+                        scope.unknown = {b'\x13': bytes([7]) * 64 + flag}
+                    scope.sighash_type = kind
+                    return reply
+
+                for good in [signed(), signed(kind=1)] + ([signed(flag=b'\x01')] if purpose == 86 else []):
+                    result = returned(good)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.decode().strip(), good.to_base64())
+                    self.assertIn(b'match plan order', result.stderr)
+                cheaper = signed()
+                cheaper.outputs[0].value += 1
+                stranger = ROOT.derive(account + '/0/6').get_public_key()
+                redirected = signed()
+                redirected.outputs[0].script_pubkey = script.p2wpkh(stranger)
+                foreign = build()
+                foreign.inputs[0].partial_sigs[stranger] = bytes([48]) + bytes(70) + b'\x01'
+                for bad, reason in [(build(), b'Incomplete'), (cheaper, b'differs'), (redirected, b'differs'),
+                                    (foreign, b'outside the saved plan'), (signed(flag=b'\x02'), b'sighash'),
+                                    (signed(kind=2), b'sighash'), (signed(kind=3), b'sighash')]:
+                    result = returned(bad)
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertFalse(result.stdout)
+                    self.assertIn(reason, result.stderr)
 
     def test_coin_selection(self):
         from test_wallet import wallet

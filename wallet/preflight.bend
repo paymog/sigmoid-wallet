@@ -6,6 +6,7 @@ import ./payment.bend as Payment
 import ./build.bend as Build
 import ./psbt.bend as B
 import ./public.bend as Public
+import ./returned.bend as Returned
 import ../input.bend as Input
 import ../decoding.bend as Decode
 import ../bitcoin/psbt.bend as P
@@ -62,6 +63,24 @@ def finalize(+node: Core.Node, saved: Tx.Tx, signed: String) -> IO(String):
     allowed(result)
     return raw
 
+def policy(saved: P.Psbt, returned: P.Psbt) -> IO(Unit):
+  Input.check(Returned.accept(saved, returned), "Incomplete signatures, or a key or sighash type outside the saved plan")
+
+# Checks a returned PSBT against the saved plan without a node. It does not verify the signatures.
+def imported(file: String, +id: String) -> IO(Unit):
+  do IO<Unit>:
+    +signed : String <- Input.stdin()
+    +psbt : P.Psbt <- Input.require(P.Psbt, P.parse.base64(signed), "Invalid signed PSBT")
+    Input.check(P.v0.only(psbt), "Expected PSBT v0")
+    +db : U32 <- Store.open(file)
+    text : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=? AND state='prepared'", [id])
+    Store.finish(db)
+    +saved : P.Psbt <- Input.require(P.Psbt, P.parse.base64(text), "Invalid saved PSBT")
+    Input.check(Returned.agree(P.tx(saved), P.tx(psbt)), "Returned transaction differs from approved payment")
+    policy(saved, psbt)
+    IO.print_err("Keys and sighash types match plan " ++ id ++ ". Run preflight to verify the signatures.")
+    IO.print(signed)
+
 def run(file: String, +id: String, +network: String, port: String, cookie: String) -> IO(Unit):
   do IO<Unit>:
     +signed : String <- Input.stdin()
@@ -75,6 +94,7 @@ def run(file: String, +id: String, +network: String, port: String, cookie: Strin
     +saved : P.Psbt <- Input.require(P.Psbt, P.parse.base64(text), "Invalid saved PSBT")
     +expected : Tx.Tx <- Input.require(Tx.Tx, P.tx(saved), "Missing saved transaction")
     Input.check(B.matches(expected, actual), "Returned transaction differs from approved payment")
+    policy(saved, psbt)
     budget(saved, expected, cap)
     +raw : String <- finalize(node, expected, signed)
     Store.execute(db, "CREATE TABLE IF NOT EXISTS checked(plan TEXT PRIMARY KEY,raw TEXT NOT NULL)", [])

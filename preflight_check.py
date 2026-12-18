@@ -43,6 +43,21 @@ def check(db, port, cookie, address):
         preflight(name, signed, b'Fee exceeds')
         with sqlite3.connect(db) as conn:
             conn.execute("UPDATE plans SET cap='1000' WHERE id=?", (name,))
+        imported = subprocess.run([*wallet, 'import-signed', name], input=signed, capture_output=True, timeout=20)
+        assert not imported.returncode and imported.stdout.strip() == signed.strip(), imported
+        forged = psbt.PSBT.from_base64(signed.decode().strip())
+        scope = forged.inputs[0]
+        if scope.partial_sigs:
+            key, = scope.partial_sigs
+            body = bytearray(scope.partial_sigs[key])
+            body[-2] ^= 1
+            scope.partial_sigs[key] = bytes(body)
+        else:
+            body = bytearray(scope.unknown[b'\x13'])
+            body[-1] ^= 1
+            scope.unknown = {**scope.unknown, b'\x13': bytes(body)}
+        result = subprocess.run([*wallet, 'preflight', name, *node], input=forged.to_base64().encode(), capture_output=True, timeout=20)
+        assert result.returncode and not result.stdout, result
         raw = preflight(name, signed)
         expected = json.loads(subprocess.check_output([*cli, '-stdin', 'finalizepsbt'], input=signed))
         assert raw == expected['hex']

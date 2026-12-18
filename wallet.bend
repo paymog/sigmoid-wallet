@@ -83,11 +83,13 @@ def saved(plan: Bool, file: String, +cmd: String, name: String) -> IO(Unit):
     case False{}:
       Report.run(file, cmd, name)
 
-def plan_command(device: Bool, file: String, +cmd: String, name: String) -> IO(Unit):
-  match device:
-    case True{}:
+def plan_command(kind: String, file: String, +cmd: String, name: String) -> IO(Unit):
+  match kind:
+    case "export-device":
       Device.run(file, name)
-    case False{}:
+    case "import-signed":
+      Preflight.imported(file, name)
+    case _:
       saved(String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt"), file, cmd, name)
 
 def point_command(status: Bool, file: String, +cmd: String, name: String, id: String) -> IO(Unit):
@@ -108,7 +110,7 @@ def local(report: Bool, args: List<String>, file: String) -> IO(Unit):
         case [+cmd, name, id]:
           point_command(String.eq(cmd, "status"), file, cmd, name, id)
         case [+cmd, name]:
-          plan_command(String.eq(cmd, "export-device"), file, cmd, name)
+          plan_command(cmd, file, cmd, name)
         case _:
           IO.die(Unit, 2, "Expected profile name")
 
@@ -161,7 +163,7 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
         case _:
           IO.die(Unit, 2, "Invalid wallet account command or arguments")
     case False{}:
-      local(String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "status"), args, file)
+      local(String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "import-signed") || String.eq(cmd, "status"), args, file)
 
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
