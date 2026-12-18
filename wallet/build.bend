@@ -5,10 +5,10 @@ import ./public.bend as Public
 import ./psbt.bend as B
 import ./payment.bend as Payment
 import ./select.bend as S
+import ./funding.bend as F
 import ../bitcoin/address.bend as Addr
 import ../bitcoin/tx.bend as Tx
 import ../bitcoin/psbt.bend as P
-import ../btc/intent.bend as Intent
 import ../input.bend as Input
 import ../decoding.bend as Decode
 import ./store.bend as Store
@@ -71,31 +71,18 @@ def read(xs: List<String>, +net: Addr.Network) -> IO(List<&2, B.Funding>):
         rest : List<&2, B.Funding> <- read(tail, net)
         return coin <> rest
 
-def available(rows: List<&2, B.Funding>) -> S.Inputs:
-  match rows:
-    case Nil{}:
-      []
-    case Con{B.Funding{Tx.OutPoint{id, vout}, _, Tx.TxOut{amount, _}, B.OriginKey{tap, _, _, _}}, rest}:
-      S.Input{Decode.hex_encode(id) ++ ":" ++ Nat.show(vout), Intent.amount(amount), tap, True{}} <> available(rest)
-
-def change(amount: Tx.Sats, key: B.Key) -> B.Change:
-  match amount:
-    case Tx.Sats{0n, 0n}:
-      B.Exact{}
-    case Tx.Sats{hi, lo}:
-      B.Reserved{Tx.Sats{hi, lo}, key}
-
 def txouts(payment: Payment.Payment) -> List<&2, Tx.TxOut>:
   Payment.Payment{outs, _, _, _} = payment
   outs
 
 def encode(rules: Control.Rules, plan: S.Plan, +funds: List<&2, B.Funding>, payment: Payment.Payment, key: B.Key) -> IO(String):
-  S.Plan{selected, _, amount} = plan
-  +outs = txouts(payment)
-  +extra = change(amount, key)
+  S.Plan{selected, fee, amount} = plan
+  Payment.Payment{+outs, _, _, cap} = payment
+  +extra = F.change(amount, key)
   chosen = List.take(&2, B.Funding, funds, List.length(&2, S.Input, selected))
-  +encoded = P.serialize.base64(B.build(List.reverse(&2, B.Funding, chosen), outs, extra))
   do IO<String>:
+    file : P.Psbt <- Input.require(P.Psbt, F.export(List.reverse(&2, B.Funding, chosen), outs, extra, fee, cap), "Unbalanced payment")
+    +encoded : String = P.serialize.base64(file)
     decoded : P.Psbt <- Input.require(P.Psbt, P.parse.base64(encoded), "Invalid constructed PSBT")
     +tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(decoded), "Missing unsigned transaction")
     Input.check(Control.valid(Tx.inputs(tx), rules), "Frozen or unselected input")
@@ -126,7 +113,7 @@ def construct(rules: Control.Rules, +db: U32, +desc: String, net: Addr.Network, 
     +xpub : String <- Reserve.identity(String.split(desc, ']'))
     +state : Cursor.Cursors <- Reserve.ready(db, xpub)
     +key : B.Key <- reserved(net, desc, String.split(desc, ']'), Cursor.get(True{}, state))
-    +plan : S.Plan <- Input.require(S.Plan, S.select(available(funds), payment, tap(key)), "Cannot fund payment")
+    +plan : S.Plan <- Input.require(S.Plan, S.select(F.available(funds), payment, tap(key)), "Cannot fund payment")
     encoded : String <- encode(rules, plan, funds, payment, key)
     next : Cursor.Cursors = Bool.pick(Cursor.Cursors, need_change(plan), Cursor.advance(True{}, state), state)
     Store.execute(db, "UPDATE cursors SET internal=? WHERE xpub=?", [Nat.show(Cursor.get(True{}, next)), xpub])
