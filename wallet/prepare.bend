@@ -23,7 +23,7 @@ def candidates(+db: U32, name: String, network: String) -> IO(Unit):
   do IO<Unit>:
     Store.execute(db, "CREATE TEMP TABLE candidates AS SELECT l.txid,l.vout,l.sats,j.doc->>'hex' AS raw,substr(a.desc,instr(a.desc,'[')+1,8) AS fingerprint,substr(p.path,1,length(p.path)-4) AS path,substr(a.desc,instr(a.desc,']')+1,111) AS xpub,CASE WHEN a.desc=d.receive THEN '0' ELSE '1' END AS branch,a.idx FROM ledger l JOIN journal j USING(name,txid) JOIN descriptors d USING(name) JOIN profiles p USING(name) JOIN activity a ON a.desc IN (d.receive,d.change) AND a.address=l.address WHERE l.name=? AND l.status='confirmed' AND NOT EXISTS(SELECT 1 FROM reservations r WHERE r.network=? AND r.txid=l.txid AND r.vout=l.vout)", [name, network])
 
-def load(fuel: Nat, +stmt: U32, +net: Addr.Network) -> IO(List<&2, B.Funding>):
+def load(fuel: Nat, +stmt: U32, +net: Addr.Network, +source: Build.Source) -> IO(List<&2, B.Funding>):
   match fuel:
     case 0n:
       IO.pure(List<&2, B.Funding>, [])
@@ -32,16 +32,16 @@ def load(fuel: Nat, +stmt: U32, +net: Addr.Network) -> IO(List<&2, B.Funding>):
         row : Bool <- IO.try(Bool, SQL.stmt.step(stmt))
         Input.check(row, "Missing funding record")
         text : String <- IO.try(String, SQL.stmt.column.text(stmt, 0))
-        coin : B.Funding <- Build.funding(net, String.split(text, ':'))
-        tail : List<&2, B.Funding> <- load(k, stmt, net)
+        coin : B.Funding <- Build.funding(net, String.split(text, ':'), source)
+        tail : List<&2, B.Funding> <- load(k, stmt, net, source)
         return coin <> tail
 
-def funds(+db: U32, net: Addr.Network) -> IO(List<&2, B.Funding>):
+def funds(+db: U32, net: Addr.Network, source: Build.Source) -> IO(List<&2, B.Funding>):
   do IO<List<&2, B.Funding>>:
     size : String <- Store.scalar(db, "SELECT CAST(count(*) AS TEXT) FROM candidates", [])
     count : Nat <- Input.require(Nat, Nat.read(size), "Invalid coin count")
     +stmt : U32 <- Store.prepare(db, "SELECT txid||':'||vout||':'||raw||':'||fingerprint||':'||path||':'||xpub||':'||branch||':'||idx FROM candidates ORDER BY sats DESC,txid,vout", [])
-    rows : List<&2, B.Funding> <- load(count, stmt, net)
+    rows : List<&2, B.Funding> <- load(count, stmt, net, source)
     IO.try(Unit, SQL.stmt.finalize(stmt))
     return rows
 
@@ -78,15 +78,16 @@ def prepare(+allowed: Maybe<&2, Control.Points>, list: String, file: String, +na
     +net : Addr.Network <- Build.network(network)
     +db : U32 <- Store.open(file)
     Tracking.schema(db)
-    desc : String <- Store.scalar(db, "SELECT change FROM descriptors JOIN profiles USING(name) WHERE name=? AND network=?", [name, network])
+    +desc : String <- Store.scalar(db, "SELECT change FROM descriptors JOIN profiles USING(name) WHERE name=? AND network=?", [name, network])
+    +source : Build.Source <- Build.source(desc, net)
     +tip : String <- Store.scalar(db, "SELECT tip FROM checkpoints WHERE name=?", [name])
     Discover.check_tip(node, tip)
     rules : Control.Rules <- Coins.rules(db, name, allowed)
     candidates(db, name, network)
     Store.execute(db, "DELETE FROM candidates WHERE txid||':'||vout IN (SELECT point FROM frozen WHERE name=?)", [name])
     Coins.restrict(allowed, db, list)
-    coins : List<&2, B.Funding> <- funds(db, net)
-    +encoded : String <- Build.construct(rules, db, desc, net, coins, payment)
+    coins : List<&2, B.Funding> <- funds(db, net, source)
+    +encoded : String <- Build.construct(rules, db, desc, net, coins, payment, source)
     raw : P.Psbt <- Input.require(P.Psbt, P.parse.base64(encoded), "Invalid payment file")
     tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(raw), "Missing unsigned transaction")
     reserve(Tx.inputs(tx), db, node, tip, network, id)

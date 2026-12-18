@@ -122,6 +122,53 @@ class BitcoinMainnet(unittest.TestCase):
             self.assertNotIn(b'RPC port', result.stderr, bad)
             self.assertNotIn(secret.to_base58().encode(), result.stderr)
 
+    def test_fund_multisig(self):
+        from embit.finalizer import finalize_psbt
+        from multisig_check import cosigners, pair
+        from test_wallet import wallet
+        net = networks.NETWORKS['regtest']
+        roots = [bip32.HDKey.from_seed(bytes([seed]) * 32) for seed in (1, 2, 3)]
+        receive, change = pair(cosigners(1, net['xpub']))
+        external, internal = (descriptor.Descriptor.from_string(text) for text in (receive, change))
+        dest = script.p2wpkh(bip32.HDKey.from_seed(bytes(32)).get_public_key())
+        parent = tx.Transaction(vin=[tx.TransactionInput(b'\x05' * 32, 0)],
+                                vout=[tx.TransactionOutput(100_000, external.derive(4).script_pubkey())])
+        record = f'{parent.txid().hex()}:0:{parent.serialize().hex()}:-:-:-:0:4'
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, 'public.db')
+            self.assertEqual(wallet('--db', db, 'list').returncode, 0)
+            with sqlite3.connect(db) as conn:
+                conn.execute("INSERT INTO profiles VALUES('multi','btc','regtest',?,?)", (external.derive(0).address(net), "m/48'/1'/0'/2'/0/0"))
+                conn.execute('CREATE TABLE descriptors(name TEXT PRIMARY KEY NOT NULL, receive TEXT NOT NULL, change TEXT NOT NULL)')
+                conn.execute("INSERT INTO descriptors VALUES('multi',?,?)", (receive, change))
+
+            def build(cap, *records):
+                return wallet('build', db, 'multi', 'regtest', '2', cap, dest.address(net), '0.0005', '--inputs', *records)
+            for cap, records in [('379', [record]), ('2000', [record.replace(':0:4', ':0:5')]), ('2000', [record.replace(':0:4', ':1:4')])]:
+                refused = build(cap, *records)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertFalse(refused.stdout)
+            result = build('380', record)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payment = psbt.PSBT.from_base64(result.stdout.decode().strip())
+            self.assertEqual([(out.value, out.script_pubkey) for out in payment.tx.vout],
+                             [(50_000, dest), (49_620, internal.derive(0).script_pubkey())])
+            self.assertEqual(payment.fee(), 380)
+            scope = payment.inputs[0]
+            self.assertEqual(scope.non_witness_utxo.txid(), payment.tx.vin[0].txid)
+            self.assertEqual(scope.witness_utxo.serialize(), parent.vout[0].serialize())
+            for item, branch, side, index in [(scope, external, 0, 4), (payment.outputs[1], internal, 1, 0)]:
+                self.assertEqual(item.witness_script, branch.derive(index).witness_script())
+                origins = {key.sec(): (origin.fingerprint, origin.derivation) for key, origin in item.bip32_derivations.items()}
+                path = f'm/48h/1h/0h/2h/{side}/{index}'
+                self.assertEqual(origins, {root.derive(path).get_public_key().sec(): (root.my_fingerprint, bip32.parse_path(path)) for root in roots})
+            self.assertFalse(payment.outputs[0].bip32_derivations)
+            for root in roots[:2]:
+                self.assertEqual(payment.sign_with(root), 1)
+            final = finalize_psbt(payment)
+            weight = 3 * len(final.serialize()) - 3 * sum(len(vin.witness.serialize()) for vin in final.vin) - 6 + len(final.serialize())
+            self.assertLessEqual((weight + 3) // 4 * 2, 380)
+
     def test_device_package(self):
         from test_wallet import wallet
         fingerprint = ROOT.my_fingerprint

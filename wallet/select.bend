@@ -58,13 +58,17 @@ def safe(plan: Plan, paid: Int.U64, cap: Int.U64) -> Bool:
   Plan{+xs, fee, change} = plan
   valid(xs) && funded(total(xs, Some{Int.U64.from_u32(0)}), paid, cap, fee, change)
 
-def proposal(+payment: P.Payment, +inputs: Inputs, +sum: Int.U64, +w: Nat, +t: Nat, +tap: Bool) -> Maybe<&2, Plan>:
+def outputs(payment: P.Payment) -> List<&2, Tx.TxOut>:
+  P.Payment{outs, _, _, _} = payment
+  outs
+
+# units is the weight bound without a change output. tap selects a 43-byte change output.
+def priced(+payment: P.Payment, +inputs: Inputs, +sum: Int.U64, +units: Nat, +tap: Bool) -> Maybe<&2, Plan>:
   P.Payment{+outs, paid, +rate, cap} = payment
   +target = P.halves(paid)
   +limit = P.halves(cap)
   enough = Int.U64.is_le(Intent.amount(target), sum)
   +left = Int.U64.sub(sum, Intent.amount(target))
-  +units = P.weight(w, t, outs)
   +extra = Bool.pick(Nat, tap, 172n, 124n)
   +count = List.length(&2, Tx.TxOut, outs)
   +larger = Nat.add(extra, Nat.add(units, Bool.pick(Nat, Nat.is_eq(count, 252n), 8n, 0n)))
@@ -75,6 +79,9 @@ def proposal(+payment: P.Payment, +inputs: Inputs, +sum: Int.U64, +w: Nat, +t: N
   +size = Bool.pick(Nat, can_return, larger, units)
   ok = enough && Int.U64.is_le(P.cost(rate, size), Intent.amount(fee)) && P.within(Intent.amount(target), Intent.amount(limit), rate, size) && Int.U64.is_le(Intent.amount(fee), Intent.amount(limit))
   Bool.pick(Maybe<&2, Plan>, ok, Some{Plan{inputs, fee, change}}, None{})
+
+def proposal(+payment: P.Payment, +inputs: Inputs, +sum: Int.U64, +w: Nat, +t: Nat, +tap: Bool) -> Maybe<&2, Plan>:
+  priced(payment, inputs, sum, P.weight(w, t, outputs(payment)), tap)
 
 def choose(found: Maybe<&2, Plan>, next: Unit -> Maybe<&2, Plan>) -> Maybe<&2, Plan>:
   match found:

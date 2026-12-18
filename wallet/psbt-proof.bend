@@ -7,7 +7,7 @@ def expected(change: B.Change, outputs: List<&2, Tx.TxOut>) -> List<&2, Tx.TxOut
   match change:
     case B.Exact{}:
       outputs
-    case B.Reserved{amount, B.OriginKey{_, _, _, script}}:
+    case B.Reserved{amount, B.OriginKey{_, _, _, script, _, _}}:
       List.append(&2, Tx.TxOut, outputs, [Tx.TxOut{amount, script}])
 
 def commitment(psbt: P.Psbt) -> Maybe<&2, B.Octets>:
@@ -24,5 +24,5 @@ def payment_preserved(funding, requested, change):
   match change:
     case B.Exact{}:
       {==}
-    case B.Reserved{_, B.OriginKey{_, _, _, _}}:
+    case B.Reserved{_, B.OriginKey{_, _, _, _, _, _}}:
       {==}

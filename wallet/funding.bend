@@ -12,7 +12,7 @@ def available(rows: List<&2, B.Funding>) -> S.Inputs:
   match rows:
     case Nil{}:
       []
-    case Con{B.Funding{Tx.OutPoint{id, vout}, _, Tx.TxOut{amount, _}, B.OriginKey{tap, _, _, _}}, rest}:
+    case Con{B.Funding{Tx.OutPoint{id, vout}, _, Tx.TxOut{amount, _}, B.OriginKey{tap, _, _, _, _, _}}, rest}:
       S.Input{D.hex_encode(id) ++ ":" ++ Nat.show(vout), I.amount(amount), tap, True{}} <> available(rest)
 
 def change(amount: Tx.Sats, key: B.Key) -> B.Change:
@@ -26,7 +26,7 @@ def above_dust(extra: B.Change) -> Bool:
   match extra:
     case B.Exact{}:
       True{}
-    case B.Reserved{amount, B.OriginKey{tap, _, _, _}}:
+    case B.Reserved{amount, B.OriginKey{tap, _, _, _, _, _}}:
       Int.U64.is_le(P.dust(tap), I.amount(amount))
 
 def balanced(inputs: Maybe<&2, Int.U64>, outputs: Maybe<&2, Int.U64>, fee: Tx.Sats) -> Bool:
