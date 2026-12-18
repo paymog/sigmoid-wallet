@@ -129,6 +129,9 @@ first_address() {
 
 wpkh=$(account 84 wpkh)
 tr=$(account 86 tr)
+if [ "$mode" != signet ]; then
+    python3 multisig_check.py "$node_dir/public.db" "$network" "$port" "$node_dir/$network/.cookie" || die "Multisig import check failed"
+fi
 wpkh_address=$(first_address 84 "$wpkh")
 tr_address=$(first_address 86 "$tr")
 

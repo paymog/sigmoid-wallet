@@ -92,6 +92,36 @@ class BitcoinMainnet(unittest.TestCase):
                 self.assertNotIn(b'RPC port', result.stderr)
                 self.assertNotIn(account.to_base58().encode(), result.stderr)
 
+    def test_reject_bad_multisig_before_rpc(self):
+        from multisig_check import cosigners, pair
+        from test_wallet import wallet
+        keys = cosigners(0, NETWORK['xpub'])
+        extra = [f"[{bip32.HDKey.from_seed(bytes([seed]) * 32).my_fingerprint.hex()}/48'/0'/0'/2']"
+                 f"{bip32.HDKey.from_seed(bytes([seed]) * 32).derive('m/48h/0h/0h/2h').to_public().to_base58()}" for seed in range(4, 17)]
+        secret = bip32.HDKey.from_seed(bytes([1]) * 32).derive('m/48h/0h/0h/2h')
+        legacy = bip32.HDKey.from_seed(bytes([1]) * 32).derive('m/84h/0h/0h').to_public().to_base58()
+        origin = keys[0].split(']')[0]
+
+        def run(receive, change):
+            return wallet('--db', ':memory:', 'import-multisig', 'test', '--network', 'mainnet',
+                          '--port', '0', '--cookie', 'missing', receive, change)
+        valid = run(*pair(keys))
+        self.assertEqual(valid.returncode, 1)
+        self.assertIn(b'RPC port', valid.stderr)
+        self.assertIn(b'RPC port', run(*pair(keys + extra[:12], 15)).stderr)
+        receive, change = pair(keys)
+        for bad in [pair([keys[0], keys[0], keys[1]]), pair(keys, 0), pair(keys, 4), pair(keys[:1], 1),
+                    pair(keys + extra, 2), (receive, pair(keys[::-1])[1]), (receive, receive), (change, receive),
+                    (receive, change[:-1] + '!'), (receive.replace('sortedmulti', 'multi'), change.replace('sortedmulti', 'multi')),
+                    pair([f'{origin}]{secret.to_base58()}', *keys[1:]]),
+                    pair(cosigners(1, networks.NETWORKS['test']['xpub'])),
+                    pair(cosigners(1, NETWORK['xpub'])),
+                    pair([f"{origin.split('/')[0]}/84'/0'/0']{legacy}", *keys[1:]])]:
+            result = run(*bad)
+            self.assertEqual(result.returncode, 1, bad)
+            self.assertNotIn(b'RPC port', result.stderr, bad)
+            self.assertNotIn(secret.to_base58().encode(), result.stderr)
+
     def test_device_package(self):
         from test_wallet import wallet
         fingerprint = ROOT.my_fingerprint

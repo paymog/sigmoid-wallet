@@ -62,9 +62,11 @@ def checksum(s: State) -> String:
   State{hi, lo} = s
   render(8n, hi, U32.xor(lo, 1))
 
-def branch(prefix: String, number: String) -> String:
-  +body = prefix ++ "/" ++ number ++ "/*)"
+def sum(+body: String) -> String:
   body ++ "#" ++ checksum(finish(8n, expand(body, State{0, 1}, 0, 0)))
+
+def branch(prefix: String, number: String) -> String:
+  sum(prefix ++ "/" ++ number ++ "/*)")
 
 def prefix(tap: Bool, fingerprint: String, path: String, xpub: String) -> String:
   Bool.pick(String, tap, "tr([", "wpkh([") ++ fingerprint ++ String.drop(path, 1n) ++ "]" ++ xpub
