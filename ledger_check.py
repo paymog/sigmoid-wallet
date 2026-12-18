@@ -70,6 +70,13 @@ def check(db, port, cookie, pending, next_change):
     assert wallet('status', pending).endswith(f'replaced by {replacement}')
     assert wallet('status', replacement).endswith(' pending')
     assert wallet('balance') == balance
+    wallet('sync', *node, 'sigmoid-scan', '0', '3')
+    assert wallet('history') == updated and wallet('balance') == balance
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute("SELECT txid,vout,spender FROM ledger WHERE name='wpkh'").fetchall()
+        assert len({(tx, index) for tx, index, _ in rows}) == len(rows)
+        assert all(spender != pending for _, _, spender in rows)
+        assert not conn.execute('SELECT 1 FROM journal WHERE txid IN (?,?)', (pending, replacement)).fetchall()
 
 
 if __name__ == '__main__':
