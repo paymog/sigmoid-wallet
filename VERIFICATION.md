@@ -1,5 +1,7 @@
 # Payment verification matrix
 
+**T** [Signer checks](check.py) exercise approval failures, successful signing and output isolation. Bitcoin jobs retain paths and digests, not private keys. Review drops signing material after identifying the signer. **A** Derivation is deterministic. **?** The runtime can retain discarded values.
+
 **T** [Instrumented native cleanup](cleanup_check.py) checks owned buffers after use. **?** No guarantee covers runtime copies, foreign libraries or forced exits.
 
 **T** [Offline confirmation](check.py) checks terminal-only display, hidden input, interruption, refusal without a terminal and the first Ethereum address. **A** The terminal and its scrollback are private.

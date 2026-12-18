@@ -97,6 +97,14 @@ def check_substitution(test, args, original, replacement):
     rejected = command([*args, '--approve', before.stdout.strip().decode()], replacement)
     test.assertNotEqual(rejected.returncode, 0)
     test.assertIn(b'Approval mismatch', rejected.stderr)
+    if args[0] in ('eth', 'hype'):
+        from eth_account import Account
+        Account.enable_unaudited_hdwallet_features()
+        private = bytes(Account.from_mnemonic(PHRASE).key)
+        for result in (before, rejected):
+            streams = result.stdout + result.stderr
+            if private in streams or private.hex().encode() in streams.lower():
+                raise AssertionError('Private key in signer output')
     test.assertFalse(rejected.stdout)
 
 

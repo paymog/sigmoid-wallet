@@ -151,6 +151,11 @@ keys can remain in Bend values, runtime allocations and external libraries.
 Clearing a buffer does not erase terminal history, swap or crash dumps. A forced
 exit can prevent cleanup.
 
+Review needs private derivation to identify the signer. It discards the signing
+key before the approval callback. Bitcoin signing keeps the root until signing
+finishes and derives each input key again after approval. This costs an extra
+derivation per owned input but keeps child keys out of queued jobs.
+
 Run `review` first. It prints the details to stderr and a SHA-256 code to stdout without signing. Check the signer, network, recipients, amounts and fees independently. Only then pass that code to `sign --network NETWORK --approve CODE` with the same input. The code covers the signing scope, public key or address and input text after trimming outer whitespace. A code is reusable and anyone can compute it. It detects changed requests, not permission from a person. Never accept a code from the transaction creator.
 
 On success, `sign` writes only the signed transaction or exchange request to stdout. The offline signer never broadcasts it or fetches balances, nonces, blockhashes or fee estimates.
