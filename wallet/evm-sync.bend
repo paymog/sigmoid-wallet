@@ -1,4 +1,5 @@
 import Base
+import ./snapshot.bend as Snapshot
 import ./evm.bend as E
 import ./evm-domain.bend as D
 import ./core.bend as Core
@@ -33,14 +34,14 @@ def index(+db: U32, +node: Core.Node, +name: String, +address: String, +block: S
     n : Nat <- Input.require(Nat, Nat.read(count), "Invalid transaction count")
     transfers(n, db, node, name, height, block)
 
-def walk(fuel: Nat, done: Bool, +db: U32, +node: Core.Node, +name: String, +address: String, +genesis: String, +block: String, +expected: String) -> IO(String):
+def walk(fuel: Nat, done: Bool, +db: U32, +node: Core.Node, +name: String, +address: String, +genesis: String, +block: String, +expected: String) -> IO(Bool):
   match fuel done:
     case _ True{}:
-      IO.pure(String, "complete")
+      IO.pure(Bool, True{})
     case 0n False{}:
-      IO.pure(String, "incomplete")
+      IO.pure(Bool, False{})
     case 1n+k False{}:
-      do IO<String>:
+      do IO<Bool>:
         value : Json.Val <- Rpc.get(node, "eth_getBlockByHash", [W.string(block), Json.Flag{True{}}])
         Store.execute(db, "INSERT OR REPLACE INTO current VALUES(1,?)", [Rpc.json(value)])
         number : String <- Store.scalar(db, "SELECT doc->>'number' FROM current WHERE doc->>'hash'=? AND json_type(doc,'$.transactions')='array' AND NOT EXISTS(SELECT 1 FROM json_each(doc,'$.transactions') j WHERE j.type<>'object' OR j.value->>'blockHash' IS NOT ? OR j.value->>'from' IS NULL OR j.value->>'value' IS NULL OR j.value->>'hash' IS NULL)", [block, block])
@@ -77,8 +78,8 @@ def run(file: String, +name: String, port: String, root: String, +window: String
     base : String <- E.decimal(raw)
     Store.execute(db, "DELETE FROM evm_transfers WHERE name=?", [name])
     Store.execute(db, "DELETE FROM evm_blocks WHERE name=?", [name])
-    coverage : String <- walk(count, False{}, db, node, name, address, genesis, tip, "")
+    coverage : Bool <- walk(count, False{}, db, node, name, address, genesis, tip, "")
     canonical : String <- E.block(node, at)
     Input.check(String.eq(tip, canonical), "EVM chain changed during sync")
-    Store.execute(db, "INSERT OR REPLACE INTO evm_accounts VALUES(?,?,?,?,?,?,?)", [name, genesis, tip, balance, nonce, base, coverage])
+    Store.execute(db, "INSERT OR REPLACE INTO evm_accounts VALUES(?,?,?,?,?,?,?)", Snapshot.evm(name, genesis, tip, balance, nonce, base, coverage))
     E.show(db, name)

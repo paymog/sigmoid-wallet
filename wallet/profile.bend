@@ -1,4 +1,5 @@
 import Base
+import ./snapshot.bend as Snapshot
 import ./account.bend as Account
 import ./store.bend as Store
 import ../input.bend as Input
@@ -43,7 +44,7 @@ def path_ok(chain: String, network: String, kind: String, steps: List<&2, Bip.St
     case _:
       Evm.valid(steps)
 
-def save(file: String, +name: String, account: Account.Account, +path: String) -> IO(Unit):
+def save(file: String, +name: String, +account: Account.Account, +path: String) -> IO(Unit):
   Account.Account{+chain, +net, +address, kind, _} = account
   do IO<Unit>:
     Input.check(Nat.is_lt(0n, String.length(name)) && Nat.is_le(String.length(name), 32n) && name_ok(name), "Use 1-32 letters, digits, underscores or hyphens for a profile name")
@@ -51,7 +52,7 @@ def save(file: String, +name: String, account: Account.Account, +path: String) -
     +steps : List<&2, Bip.Step> <- Input.require(List<&2, Bip.Step>, Bip.path.read(path), "Invalid derivation path")
     Input.check(String.eq(path, Bip.path.show(steps)) && path_ok(chain, net, kind, steps), "Path does not match the account type and network")
     +db : U32 <- Store.open(file)
-    Store.execute(db, "INSERT INTO profiles(name,chain,network,address,path) VALUES(?,?,?,?,?)", [name, chain, net, address, path])
+    Store.execute(db, "INSERT INTO profiles(name,chain,network,address,path) VALUES(?,?,?,?,?)", Snapshot.profile(name, account, path))
     Store.finish(db)
     IO.print("v1:" ++ chain ++ ":" ++ net ++ ":" ++ address ++ ":" ++ path)
 
