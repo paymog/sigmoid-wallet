@@ -141,7 +141,7 @@ class Validator(unittest.TestCase):
         self.assertIn('base units: 1000000', self.ok(*track))
         block = self.ok('sol-sync', 'payer', self.port, '10').splitlines()[1].split()[-1]
         prepare = ('sol-token-prepare', 'payer', self.port, 'rent', 'coin', str(OWNER))
-        for amount, cap in [('1000001', '5000'), ('42', '4999')]:
+        for amount, cap in [('0', '5000'), ('1000001', '5000'), ('42', '4999')]:
             self.assertNotEqual(wallet('--db', self.db, *prepare, amount, cap, block).returncode, 0)
         expected = packet(amount=42, block=Hash.from_string(block))
         simulation = self.rpc('simulateTransaction', expected[4:].decode(),
