@@ -50,6 +50,30 @@ def fixture(coin=0):
     return request, keys
 
 
+def multisig_plan(tmp, roots):
+    # A regtest 2-of-3 profile with one synthetic coin at receive index 4.
+    from multisig_check import pair
+    from test_wallet import wallet
+    net = networks.NETWORKS['regtest']
+    keys = [f"[{root.my_fingerprint.hex()}/48'/1'/0'/2']{root.derive('m/48h/1h/0h/2h').to_public().to_base58(net['xpub'])}" for root in roots]
+    receive, change = pair(keys)
+    external = descriptor.Descriptor.from_string(receive)
+    dest = script.p2wpkh(bip32.HDKey.from_seed(bytes(32)).get_public_key())
+    parent = tx.Transaction(vin=[tx.TransactionInput(b'\x05' * 32, 0)],
+                            vout=[tx.TransactionOutput(100_000, external.derive(4).script_pubkey())])
+    record = f'{parent.txid().hex()}:0:{parent.serialize().hex()}:-:-:-:0:4'
+    db = os.path.join(tmp, 'public.db')
+    assert wallet('--db', db, 'list').returncode == 0
+    with sqlite3.connect(db) as conn:
+        conn.execute("INSERT INTO profiles VALUES('multi','btc','regtest',?,?)", (external.derive(0).address(net), "m/48'/1'/0'/2'/0/0"))
+        conn.execute('CREATE TABLE descriptors(name TEXT PRIMARY KEY NOT NULL, receive TEXT NOT NULL, change TEXT NOT NULL)')
+        conn.execute("INSERT INTO descriptors VALUES('multi',?,?)", (receive, change))
+
+    def build(cap, *records):
+        return wallet('build', db, 'multi', 'regtest', '2', cap, dest.address(net), '0.0005', '--inputs', *records)
+    return keys, parent, dest, record, build
+
+
 class BitcoinMainnet(unittest.TestCase):
     def test_recover_addresses_and_descriptors(self):
         password = 'disposable test passphrase'
@@ -122,28 +146,95 @@ class BitcoinMainnet(unittest.TestCase):
             self.assertNotIn(b'RPC port', result.stderr, bad)
             self.assertNotIn(secret.to_base58().encode(), result.stderr)
 
+    def test_cosign_multisig(self):
+        from embit.finalizer import finalize_psbt
+        from multisig_check import pair
+        net = networks.NETWORKS['regtest']
+        roots = [ROOT, bip32.HDKey.from_seed(b'\x02' * 32), bip32.HDKey.from_seed(b'\x03' * 32)]
+        with tempfile.TemporaryDirectory() as tmp:
+            keys, parent, dest, record, build = multisig_plan(tmp, roots)
+            unsigned = build('380', record).stdout
+        receive, change = pair(keys)
+        internal = descriptor.Descriptor.from_string(change)
+        args = ['btc', 'sign', '--network', 'regtest', '--multisig', receive]
+        mine = ROOT.derive('m/48h/1h/0h/2h/0/4').get_public_key()
+
+        def fresh():
+            return psbt.PSBT.from_base64(unsigned.decode().strip())
+        result = invoke(args, unsigned)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        shown = result.stderr.decode()
+        self.assertIn('Multisig: 2 of 3 signatures. Cosigners: ' + ' '.join(root.my_fingerprint.hex() for root in roots), shown)
+        self.assertIn(dest.address(net), shown)
+        self.assertIn(internal.derive(0).address(net), shown)
+        self.assertIn('Output 2 is change of this multisig account', shown)
+        self.assertIn('380 sat', shown)
+        reply = psbt.PSBT.from_base64(result.stdout.decode().strip())
+        scope = reply.inputs[0]
+        self.assertEqual(list(scope.partial_sigs), [mine])
+        signature = scope.partial_sigs[mine]
+        digest = reply.tx.sighash_segwit(0, scope.witness_script, 100_000)
+        self.assertEqual(signature[-1], 1)
+        self.assertTrue(mine.verify(ec.Signature.parse(signature[:-1]), digest))
+        self.assertEqual(reply.sign_with(roots[1]), 1)
+        self.assertEqual(finalize_psbt(reply).vout[0].value, 50_000)
+
+        first = fresh()
+        self.assertEqual(first.sign_with(roots[2]), 1)
+        both = invoke(args, first.to_base64().encode())
+        self.assertEqual(both.returncode, 0, both.stderr)
+        merged = psbt.PSBT.from_base64(both.stdout.decode().strip())
+        self.assertEqual(set(merged.inputs[0].partial_sigs), {mine, roots[2].derive('m/48h/1h/0h/2h/0/4').get_public_key()})
+        self.assertIsNotNone(finalize_psbt(merged))
+
+        strangers = [bip32.HDKey.from_seed(bytes([seed]) * 32) for seed in (7, 8, 9)]
+        foreign = pair([f"[{root.my_fingerprint.hex()}/48'/1'/0'/2']{root.derive('m/48h/1h/0h/2h').to_public().to_base58(net['xpub'])}" for root in strangers])
+        other = descriptor.Descriptor.from_string(pair(keys, 3)[0])
+        redirected = fresh()
+        redirected.outputs[1].script_pubkey = other.derive(0).script_pubkey()
+        moved = fresh()
+        origin = moved.inputs[0].bip32_derivations[mine]
+        moved.inputs[0].bip32_derivations[mine] = psbt.DerivationPath(origin.fingerprint, origin.derivation[:-1] + [5])
+        alien = fresh()
+        alien.inputs[0].witness_script = other.derive(4).witness_script()
+        elsewhere = tx.Transaction(vin=[tx.TransactionInput(b'\x06' * 32, 0)], vout=[tx.TransactionOutput(100_000, other.derive(4).script_pubkey())])
+        unowned = fresh()
+        unowned.inputs[0].non_witness_utxo = elsewhere
+        unowned.inputs[0].witness_utxo = tx.TransactionOutput.parse(elsewhere.vout[0].serialize())
+        unowned.inputs[0].txid = elsewhere.txid()
+        bare = fresh()
+        bare.inputs[0].non_witness_utxo = None
+        weak = fresh()
+        weak.inputs[0].sighash_type = 3
+        for bad, data, reason in [
+                (args, result.stdout, b'already signed'), ([*args[:-1], pair(keys, 3)[0]], unsigned, b'enrolled multisig script'),
+                ([*args[:-1], foreign[0]], unsigned, b'not a cosigner'), ([*args[:-1], change], unsigned, b'receive descriptor'),
+                ([*args[:-1], receive[:-1] + '!'], unsigned, b'receive descriptor'), (args[:-2], unsigned, b'Unsupported output script'),
+                (args, redirected.to_base64().encode(), b'pays another script'), (args, moved.to_base64().encode(), b'derivation key'),
+                (args, alien.to_base64().encode(), b'enrolled multisig script'), (args, unowned.to_base64().encode(), b'enrolled multisig script'),
+                (args, bare.to_base64().encode(), b'full previous transaction'), (args, weak.to_base64().encode(), b'unsupported sighash')]:
+            refused = invoke(bad, data)
+            self.assertNotEqual(refused.returncode, 0, reason)
+            self.assertFalse(refused.stdout, reason)
+            self.assertIn(reason, refused.stderr)
+        code = command(['btc', 'review', *args[2:]], unsigned).stdout.strip().decode()
+        cheaper = fresh()
+        cheaper.outputs[0].value -= 1
+        for reused in [command([*args, '--approve', code], cheaper.to_base64().encode()),
+                       command(['btc', 'sign', '--network', 'regtest', '--approve', code], unsigned)]:
+            self.assertNotEqual(reused.returncode, 0)
+            self.assertFalse(reused.stdout)
+        self.assertEqual(command([*args, '--approve', code], unsigned).returncode, 0)
+
     def test_fund_multisig(self):
         from embit.finalizer import finalize_psbt
-        from multisig_check import cosigners, pair
-        from test_wallet import wallet
+        from multisig_check import pair
         net = networks.NETWORKS['regtest']
         roots = [bip32.HDKey.from_seed(bytes([seed]) * 32) for seed in (1, 2, 3)]
-        receive, change = pair(cosigners(1, net['xpub']))
-        external, internal = (descriptor.Descriptor.from_string(text) for text in (receive, change))
-        dest = script.p2wpkh(bip32.HDKey.from_seed(bytes(32)).get_public_key())
-        parent = tx.Transaction(vin=[tx.TransactionInput(b'\x05' * 32, 0)],
-                                vout=[tx.TransactionOutput(100_000, external.derive(4).script_pubkey())])
-        record = f'{parent.txid().hex()}:0:{parent.serialize().hex()}:-:-:-:0:4'
         with tempfile.TemporaryDirectory() as tmp:
-            db = os.path.join(tmp, 'public.db')
-            self.assertEqual(wallet('--db', db, 'list').returncode, 0)
-            with sqlite3.connect(db) as conn:
-                conn.execute("INSERT INTO profiles VALUES('multi','btc','regtest',?,?)", (external.derive(0).address(net), "m/48'/1'/0'/2'/0/0"))
-                conn.execute('CREATE TABLE descriptors(name TEXT PRIMARY KEY NOT NULL, receive TEXT NOT NULL, change TEXT NOT NULL)')
-                conn.execute("INSERT INTO descriptors VALUES('multi',?,?)", (receive, change))
-
-            def build(cap, *records):
-                return wallet('build', db, 'multi', 'regtest', '2', cap, dest.address(net), '0.0005', '--inputs', *records)
+            keys, parent, dest, record, build = multisig_plan(tmp, roots)
+            receive, change = pair(keys)
+            external, internal = (descriptor.Descriptor.from_string(text) for text in (receive, change))
             for cap, records in [('379', [record]), ('2000', [record.replace(':0:4', ':0:5')]), ('2000', [record.replace(':0:4', ':1:4')])]:
                 refused = build(cap, *records)
                 self.assertNotEqual(refused.returncode, 0)
