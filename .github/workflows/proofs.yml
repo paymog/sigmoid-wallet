@@ -248,6 +248,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - run: bash release/cosign.sh
+      - name: Check offline policy with a disposable certificate
+        run: python3 -m unittest release.test_verify
       - name: Verify inputs and compare independent Linux builds
         run: |
           python3 -m unittest release.test_build

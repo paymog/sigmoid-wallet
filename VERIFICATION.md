@@ -1,5 +1,7 @@
 # Payment verification matrix
 
+**T** [Offline release policy](release/test_verify.py) checks a disposable certificate, workflow identity, revision, tag and binary substitutions. **A** Live issuance, transparency logs, GitHub environment protection and the trusted verifier checkout are external. The fixture does not exercise live signing.
+
 **T** [Reproduction](release/reproduce.py) compares both Linux x86-64 executables and their manifests from two clean builds. This does not establish compiler correctness or runtime library identity.
 
 **T** [Linux release builds](release/build.py) check compiler and package hashes and compile the public CLI from an allowlist. **A** The reviewed source, pinned compiler image and host are trusted.
