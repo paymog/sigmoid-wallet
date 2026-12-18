@@ -47,3 +47,13 @@ def replace(original: Original, +next: Tx.Sats, cap: Tx.Sats, tap: Bool) -> Mayb
   ok = signals(inputs) && allowed(change, fee, next, cap, tap)
   rest = remaining(change, fee, next)
   Bool.pick(Maybe<&2, Tx.Tx>, ok, Some{Tx.Tx{2n, inputs, outputs(recipients, script, rest), 0n}}, None{})
+
+def funded(result: Maybe<&2, Tx.Tx>, paid: Tx.Sats, next: Tx.Sats, cap: Tx.Sats) -> Maybe<&2, Tx.Tx>:
+  match result:
+    case None{}:
+      None{}
+    case Some{+tx}:
+      Bool.pick(Maybe<&2, Tx.Tx>, checked(tx, paid, next, cap), Some{tx}, None{})
+
+def bump(original: Original, paid: Tx.Sats, +next: Tx.Sats, +cap: Tx.Sats, tap: Bool) -> Maybe<&2, Tx.Tx>:
+  funded(replace(original, next, cap, tap), paid, next, cap)

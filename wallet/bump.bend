@@ -33,10 +33,10 @@ def last(xs: List<&2, Tx.TxOut>) -> IO(Tx.TxOut):
     case Nil{}:
       IO.die(Tx.TxOut, 1, "No change output")
 
-def make(out: Tx.TxOut, inputs: List<&2, Tx.TxIn>, +recipients: List<&2, Tx.TxOut>, old: Tx.Sats, next: Tx.Sats, cap: Tx.Sats) -> IO(Tx.Tx):
+def make(out: Tx.TxOut, inputs: List<&2, Tx.TxIn>, recipients: List<&2, Tx.TxOut>, paid: Tx.Sats, old: Tx.Sats, next: Tx.Sats, cap: Tx.Sats) -> IO(Tx.Tx):
   Tx.TxOut{value, +script} = out
   tap = Nat.is_eq(Tx.len(script), 34n)
-  Input.require(Tx.Tx, R.replace(R.Original{inputs, recipients, script, value, old}, next, cap, tap), "Nonreplaceable payment, fee outside limits or insufficient change")
+  Input.require(Tx.Tx, R.bump(R.Original{inputs, recipients, script, value, old}, paid, next, cap, tap), "Nonreplaceable payment, fee outside limits or insufficient change")
 
 def build(saved: P.Psbt, tx: Tx.Tx, intent: String, +next: Tx.Sats, +cap: Tx.Sats, increment: Nat) -> IO(String):
   P.Psbt{_, +maps, metadata} = saved
@@ -52,8 +52,7 @@ def build(saved: P.Psbt, tx: Tx.Tx, intent: String, +next: Tx.Sats, +cap: Tx.Sat
     +paid : Tx.Sats = Payment.halves(sum)
     +old : Tx.Sats <- fee(paid, outs)
     Input.check(Int.U64.is_le(Int.U64.add(Intent.amount(old), Payment.cost(increment, units)), Intent.amount(next)), "Fee increase below relay minimum")
-    +updated : Tx.Tx <- make(change, ins, recipients, old, next, cap)
-    Input.check(R.checked(updated, paid, next, cap), "Replacement fee mismatch")
+    updated : Tx.Tx <- make(change, ins, recipients, paid, old, next, cap)
     return P.serialize.base64(P.Psbt{[P.Entry{[0n], Tx.serialize.legacy(updated)}], maps, metadata})
 
 def run(args: List<String>, file: String, +parent: String, +network: String, port: String, cookie: String) -> IO(Unit):

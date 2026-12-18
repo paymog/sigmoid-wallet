@@ -155,6 +155,13 @@ def check(db, port, cookie, address, profile, scan):
     assert cpfp(0, 2000, 3000).returncode
     assert cpfp(1, 2000, 2999).returncode
     assert cpfp(1, updated.tx.vout[1].value - 100, updated.tx.vout[1].value + 1000).returncode
+    with sqlite3.connect(db) as conn:
+        recipients, = conn.execute('SELECT recipients FROM plans WHERE id=?', (child,)).fetchone()
+        conn.execute("UPDATE plans SET recipients='00' WHERE id=?", (child,))
+    mismatched = cpfp(1, 2000, 3000)
+    assert mismatched.returncode and b'Not parent change' in mismatched.stderr, mismatched
+    with sqlite3.connect(db) as conn:
+        conn.execute('UPDATE plans SET recipients=? WHERE id=?', (recipients, child))
     package = cpfp(1, 2000, 3000)
     assert not package.returncode and b'Parent: 1000 sat  Child: 2000 sat  Package: 3000 sat' in package.stderr, package
     extra = psbt.PSBT.from_base64(package.stdout.decode().strip())
