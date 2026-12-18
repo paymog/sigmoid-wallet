@@ -107,6 +107,8 @@ class BitcoinMainnet(unittest.TestCase):
         self.assertEqual(mixed.stdout, select(*choices).stdout)
         self.assertEqual(mixed.stdout.decode().splitlines()[:2], ['01' * 32 + ':1', '01' * 32 + ':0'])
         self.assertEqual(mixed.stdout.splitlines()[2:], [b'Fee: 199 sat', b'Change: 801 sat'])
+        self.assertEqual(select(*choices, coin(20000, 3)).stdout, mixed.stdout)
+        self.assertNotEqual(select(coin(5000), coin(2100000000000000, 1)).returncode, 0)
 
     def test_payment_limits(self):
         from test_wallet import wallet

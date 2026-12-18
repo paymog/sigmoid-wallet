@@ -54,6 +54,10 @@ def check(db, port, cookie, address):
     assert len(payment.inputs) == 1 and not payment.inputs[0].partial_sigs
     assert payment.tx.vout[0].script_pubkey == script.address_to_scriptpubkey(address)
     assert payment.tx.vout[0].value == 10000
+    funded = sum(scope.utxo.value for scope in payment.inputs)
+    assert 0 < payment.fee() <= 1000
+    assert funded == sum(o.value for o in payment.tx.vout) + payment.fee()
+    assert all(o.value >= 294 for o in payment.tx.vout)
     review = command(['btc', 'review', '--network', 'regtest'], unsigned)
     assert not review.returncode and address.encode() in review.stderr and f'{payment.fee()} sat'.encode() in review.stderr, review
     assert not wallet('--db', db, 'abandon', winner).returncode
