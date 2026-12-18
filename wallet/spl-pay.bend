@@ -1,5 +1,6 @@
 import Base
 import ./sol-pay.bend as Pay
+import ./sol-budget.bend as Budget
 import ./sol-sync.bend as S
 import ./spl.bend as Asset
 import ./store.bend as Store
@@ -29,7 +30,7 @@ def validate(+db: U32, node: Core.Node, +message: B.Bytes) -> IO(Unit):
     balance : String <- Asset.balance(db, doc, "1", mint, payer, scale)
     _ : String <- Asset.balance(db, doc, "2", mint, owner, scale)
     funds : Int.U64 <- S.amount(balance)
-    Input.check(Int.U64.is_le(units, funds), "Insufficient SPL balance")
+    Input.check(Budget.units(units, funds), "Zero amount or insufficient SPL balance")
 
 def recheck(token: Bool, +db: U32, +node: Core.Node, msg: String, raw: String) -> IO(Unit):
   match token:
@@ -66,7 +67,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
         validate(db, node, message)
         +encoded : String = D.base64_encode(message)
         +raw : String = D.base64_encode(B.unsigned(message))
-        Pay.budget(db, node, address, encoded, "0", cap)
+        Pay.budget(db, node, address, encoded, None{}, cap)
         Pay.simulate(db, node, raw)
         Pay.live(node, hash, expiry)
         Pay.save(db, id, name, network, address, hash, expiry, "spl:" ++ encoded, "spl:" ++ raw)

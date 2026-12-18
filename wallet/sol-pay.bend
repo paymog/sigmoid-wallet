@@ -5,6 +5,7 @@ import ./store.bend as Store
 import ./profile.bend as Profile
 import ./watch.bend as W
 import ./sol-sync.bend as S
+import ./sol-budget.bend as Budget
 import ../sol/build.bend as B
 import ../sol/message.bend as M
 import ../input.bend as Input
@@ -21,18 +22,16 @@ def live(+node: Core.Node, hash: String, expiry: String) -> IO(Unit):
     valid : Json.Val <- Rpc.get(node, "isBlockhashValid", [W.string(hash), S.finalized()])
     W.flag(Json.get(valid, "value"), True{}, "Invalid Solana blockhash")
 
-def budget(+db: U32, +node: Core.Node, payer: String, message: String, value: String, cap: String) -> IO(Unit):
+def budget(+db: U32, +node: Core.Node, payer: String, message: String, value: Maybe<&2, Int.U64>, cap: String) -> IO(Unit):
   do IO<Unit>:
     reply : Json.Val <- Rpc.get(node, "getFeeForMessage", [W.string(message), S.finalized()])
     text : String <- Store.scalar(db, "SELECT ?1->'value'", [Rpc.json(reply)])
     +fee : Int.U64 <- S.amount(text)
     limit : Int.U64 <- S.amount(cap)
-    Input.check(Int.U64.is_le(fee, limit), "Solana fee exceeds cap")
     funds : Json.Val <- Rpc.get(node, "getBalance", [W.string(payer), S.finalized()])
     balance : String <- Store.scalar(db, "SELECT ?1->'value'", [Rpc.json(funds)])
-    +total : Int.U64 <- S.amount(balance)
-    +amount : Int.U64 <- S.amount(value)
-    Input.check(Int.U64.is_le(amount, total) && Int.U64.is_le(fee, Int.U64.sub(total, amount)), "Insufficient lamports for transfer and fee")
+    total : Int.U64 <- S.amount(balance)
+    Input.check(Budget.budget(value, total, fee, limit), "Solana fee exceeds cap or insufficient lamports")
 
 def simulate(db: U32, node: Core.Node, raw: String) -> IO(Unit):
   options : Json.Val = Json.Obj{[(Json.utf8("encoding"), W.string("base64")), (Json.utf8("sigVerify"), Json.Flag{False{}}), (Json.utf8("replaceRecentBlockhash"), Json.Flag{False{}}), (Json.utf8("commitment"), W.string("finalized"))]}
@@ -61,14 +60,13 @@ def run(args: List<String>, file: String) -> IO(Unit):
         +payer : B.Bytes <- S.fixed(address, 32n)
         dest : B.Bytes <- S.fixed(recipient, 32n)
         block : B.Bytes <- S.fixed(hash, 32n)
-        amount : Int.U64 <- S.amount(value)
-        Input.check(Bool.not(String.eq(value, "0")), "Zero Solana payment")
+        +amount : Int.U64 <- S.amount(value)
         +message : B.Bytes = B.message(payer, dest, block, amount)
         _ : M.Request <- Input.accepted(M.Request, M.prepare(message, payer))
         +node : Core.Node <- S.connect(network, port)
         +encoded : String = D.base64_encode(message)
         +raw : String = D.base64_encode(B.unsigned(message))
-        budget(db, node, address, encoded, value, cap)
+        budget(db, node, address, encoded, Some{amount}, cap)
         simulate(db, node, raw)
         live(node, hash, expiry)
         save(db, id, name, network, address, hash, expiry, encoded, raw)

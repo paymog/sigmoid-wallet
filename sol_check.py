@@ -38,6 +38,7 @@ class Solana(unittest.TestCase):
         self.genesis = DEV
         self.first = 0
         self.balance = 2**64 - 1
+        self.fee = 5000
         self.block = BLOCK
         self.height = 190
         self.valid = True
@@ -50,7 +51,7 @@ class Solana(unittest.TestCase):
             return self.signatures[:args[1]['limit']]
         return {'getGenesisHash': self.genesis, 'getFirstAvailableBlock': self.first,
                 'getBlockHeight': self.height, 'isBlockhashValid': dict(value=self.valid),
-                'getFeeForMessage': dict(value=5000), 'simulateTransaction': dict(value=self.simulation),
+                'getFeeForMessage': dict(value=self.fee), 'simulateTransaction': dict(value=self.simulation),
                 'getBalance': dict(context=dict(slot=50), value=self.balance),
                 'getLatestBlockhash': dict(context=dict(slot=50), value=dict(blockhash=self.block,
                     lastValidBlockHeight=190))}[method]
@@ -130,7 +131,7 @@ class Solana(unittest.TestCase):
         return str(dest), message, base64.b64encode(bytes(Transaction.new_unsigned(message)))
 
     def prepare(self, value, cap=5000, block=BLOCK):
-        dest, _, _ = self.reference(value)
+        dest, _, _ = self.reference(1)
         return wallet(*self.args, 'sol-prepare', 'payer', self.port, 'rent', dest, str(value), str(cap), block)
 
     def payment(self, net):
@@ -159,6 +160,16 @@ class Solana(unittest.TestCase):
     def test_prepare(self):
         for net in ('devnet', 'mainnet'):
             self.payment(net)
+
+    def test_exact_budget(self):
+        self.create('limits')
+        self.assertEqual(self.sync().returncode, 0)
+        self.fee = self.balance
+        self.assertNotEqual(self.prepare(1, cap=self.fee).returncode, 0)
+        self.fee = 0
+        self.assertNotEqual(self.prepare(0, cap=0).returncode, 0)
+        self.assertNotEqual(self.prepare(self.balance + 1, cap=0).returncode, 0)
+        self.assertEqual(self.prepare(self.balance, cap=0).returncode, 0)
 
     def test_payment_errors(self):
         self.create('invalid')
