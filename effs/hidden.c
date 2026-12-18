@@ -62,6 +62,8 @@ static Term hidden_read_run(Env e, Term *f, IoWork *w) {
   int fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) return io_fail(e, errno, "A controlling terminal is required to read secrets");
 
+  u64 len;
+  char *expected = io_cstr(e, f[0], &len);
   unsigned char phrase[513], pass[513];
   struct termios saved, hidden;
   struct sigaction old[sizeof hidden_signals / sizeof *hidden_signals];
@@ -92,8 +94,17 @@ static Term hidden_read_run(Env e, Term *f, IoWork *w) {
       restore = true;
       if (tcsetattr(fd, TCSAFLUSH, &hidden) == 0 && tcgetattr(fd, &hidden) == 0
           && !(hidden.c_lflag & (ECHO | ECHONL)) && (hidden.c_lflag & ICANON)) {
-        a = hidden_line(fd, "Mnemonic: ", phrase, sizeof phrase);
-        if (a > 0) b = hidden_line(fd, "Passphrase (optional): ", pass, sizeof pass);
+        if (len) {
+          const char *notice = "Write these words down privately. Every passphrase selects a different wallet. Back it up separately if used.\n";
+          if (write(fd, notice, strlen(notice)) == (ssize_t)strlen(notice)
+              && write(fd, expected, len) == (ssize_t)len) {
+            a = hidden_line(fd, "\nRetype all words: ", phrase, sizeof phrase);
+            if (a == (ssize_t)len && !memcmp(phrase, expected, len)) b = 0;
+          }
+        } else {
+          a = hidden_line(fd, "Mnemonic: ", phrase, sizeof phrase);
+          if (a > 0) b = hidden_line(fd, "Passphrase (optional): ", pass, sizeof pass);
+        }
       }
     }
   }
@@ -114,8 +125,10 @@ static Term hidden_read_run(Env e, Term *f, IoWork *w) {
     if (sigaction(hidden_signals[installed], &old[installed], NULL) < 0) b = -1;
   }
   Term result = a > 0 && b >= 0 && !hidden_interrupted
-    ? io_done(e, io_tup(e, io_str(e, (char *)phrase, a), io_str(e, (char *)pass, b)))
-    : io_fail(e, EIO, "Cannot read secrets from controlling terminal");
+    ? io_done(e, io_tup(e, io_str(e, (char *)phrase, len ? 0 : a), io_str(e, (char *)pass, b)))
+    : io_fail(e, EIO, len ? "Mnemonic confirmation failed" : "Cannot read secrets from controlling terminal");
+  hidden_clear((unsigned char *)expected, len);
+  free(expected);
   hidden_clear(phrase, sizeof phrase);
   hidden_clear(pass, sizeof pass);
   return result;

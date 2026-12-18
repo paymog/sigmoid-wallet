@@ -20,7 +20,7 @@ SCHNORR = bytes.fromhex('80afb51771fdcdaee64da7fd6de38d3c234ac1efcd7a3f9c670d703
 SIGN = ['btc', 'sign', '--network', 'signet']
 
 
-def command(args, data=b'', phrase=PHRASE, passphrase=''):
+def command(args, data=b'', phrase=PHRASE, passphrase='', confirm=None):
     # Keep the controlling terminal separate from the transaction and signed output.
     master, slave = os.openpty()
 
@@ -38,6 +38,8 @@ def command(args, data=b'', phrase=PHRASE, passphrase=''):
             child.close()
             output = b''
             prompts = [(b'Mnemonic: ', phrase), (b'Passphrase (optional): ', passphrase)]
+            if confirm:
+                prompts = [(b'Retype all words: ', confirm)]
             # TCSAFLUSH on macOS waits for the final terminal newline to drain.
             while True:
                 if not select.select([tty], [], [], 15)[0]:
@@ -55,6 +57,8 @@ def command(args, data=b'', phrase=PHRASE, passphrase=''):
                 if not prompts or not output.endswith(prompts[0][0]):
                     continue
                 _, value = prompts.pop(0)
+                if confirm:
+                    value = confirm(output.splitlines()[-2].decode())
                 if termios.tcgetattr(master)[3] & termios.ECHO:
                     tty.close()
                     raise AssertionError('Terminal echo enabled during secret input')
@@ -62,6 +66,8 @@ def command(args, data=b'', phrase=PHRASE, passphrase=''):
             stdout, stderr = proc.communicate(timeout=15)
             if termios.tcgetattr(master) != saved:
                 raise AssertionError('Terminal settings not restored')
+            if confirm and (stdout or (len(output.splitlines()) > 1 and output.splitlines()[1] in stderr)):
+                raise AssertionError('Generated secret on redirected stream')
             for secret in (phrase, passphrase):
                 if secret and secret.encode() in output + stdout + stderr:
                     raise AssertionError('Secret echoed by signer')
@@ -99,6 +105,33 @@ def run(args, psbt=PSBT, phrase=PHRASE):
 
 
 class Signer(unittest.TestCase):
+    def test_create(self):
+        from eth_account import Account
+        Account.enable_unaudited_hdwallet_features()
+        for count in (12, 24):
+            captured = []
+
+            def confirm(words):
+                self.assertEqual(len(words.split()), count)
+                captured.append(words)
+                return words
+
+            created = command(['create', str(count)], confirm=confirm)
+            self.assertEqual(created.returncode, 0)
+            self.assertFalse(created.stderr)
+            address = command(['eth', 'address', '--network', 'mainnet'], phrase=captured[0])
+            self.assertEqual(address.stdout.decode().strip(), Account.from_mnemonic(captured[0]).address)
+        for answer in ('wrong words', '\x03'):
+            prompted = []
+            result = command(['create', '12'], confirm=lambda words: prompted.append(True) or answer)
+            self.assertEqual(prompted, [True])
+            self.assertNotEqual(result.returncode, 0)
+        for count in ('12', '18'):
+            result = subprocess.run([BINARY, 'create', count], start_new_session=True,
+                                    capture_output=True, timeout=15)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+
     def test_mixed(self):
         result = run(SIGN)
         self.assertEqual(result.returncode, 0, result.stderr)

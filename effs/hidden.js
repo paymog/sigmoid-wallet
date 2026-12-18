@@ -1,5 +1,5 @@
 // Bend runs effects synchronously. The child can dispatch signals while it waits for the TTY.
-async function hidden_tty(parent) {
+async function hidden_tty(parent, creating) {
   const fs = require('node:fs');
   const ffi = require('bun:ffi');
   const mac = process.platform === 'darwin';
@@ -64,10 +64,22 @@ async function hidden_tty(parent) {
       if (s.tcsetattr(fd, 2, ffi.ptr(hidden)) !== 0 || // TCSAFLUSH
           s.tcgetattr(fd, ffi.ptr(hidden)) !== 0 ||
           (flags.getUint32(lflag, true) & (echo | canonical)) !== canonical) return 1;
-      a = await line('Mnemonic: ', phrase);
-      if (a <= 1) return 1;
-      b = await line('Passphrase (optional): ', pass);
-      if (b <= 0) return 1;
+      if (creating) {
+        const expected = fs.readFileSync(0);
+        try {
+          fs.writeSync(fd, 'Write these words down privately. Every passphrase selects a different wallet. Back it up separately if used.\n');
+          if (fs.writeSync(fd, expected) !== expected.length) return 1;
+          a = await line('\nRetype all words: ', phrase);
+          if (a !== expected.length + 1 || !expected.equals(phrase.subarray(0, a - 1))) return 1;
+        } finally {
+          expected.fill(0);
+        }
+      } else {
+        a = await line('Mnemonic: ', phrase);
+        if (a <= 1) return 1;
+        b = await line('Passphrase (optional): ', pass);
+        if (b <= 0) return 1;
+      }
     } finally {
       if (fd !== undefined) {
         let status = 0;
@@ -82,6 +94,7 @@ async function hidden_tty(parent) {
       }
     }
     if (stopped()) return 1;
+    if (creating) return 0;
     return fs.writeSync(1, phrase, 0, a) === a && fs.writeSync(1, pass, 0, b) === b ? 0 : 1;
   } finally {
     phrase.fill(0);
@@ -90,7 +103,7 @@ async function hidden_tty(parent) {
   }
 }
 
-function hidden_read() {
+function hidden_read(generated) {
   let output;
   // Keep the session leader alive until the foreground reader restores echo.
   const signals = ['SIGINT', 'SIGQUIT', 'SIGTSTP'];
@@ -98,11 +111,12 @@ function hidden_read() {
   for (const signal of signals) process.on(signal, interrupt);
   try {
     const child = Bun.spawnSync({
-      cmd: [process.execPath, '-e', `(${hidden_tty})(${process.pid}).then(code => process.exit(code), () => process.exit(1))`],
-      stdin: 'ignore', stdout: 'pipe', stderr: 'ignore',
+      cmd: [process.execPath, '-e', `(${hidden_tty})(${process.pid},${!!generated}).then(code => process.exit(code), () => process.exit(1))`],
+      stdin: generated ? Buffer.from(generated) : 'ignore', stdout: 'pipe', stderr: 'ignore',
     });
     output = child.stdout;
     if (!child.success) return io_fail(5);
+    if (generated) return io_done(io_tup('', ''));
     const split = output.indexOf(10);
     if (split <= 0 || output.at(-1) !== 10 || output.includes(0)) return io_fail(5);
     const utf8 = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
