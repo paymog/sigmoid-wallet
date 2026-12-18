@@ -4,6 +4,7 @@ import ./wallet/profile.bend as Profile
 import ./wallet/core.bend as Core
 import ./wallet/quote.bend as Quote
 import ./wallet/descriptors.bend as Descriptors
+import ./wallet/device.bend as Device
 import ./wallet/reserve.bend as Reserve
 import ./wallet/discover.bend as Discover
 import ./wallet/sync.bend as Sync
@@ -82,6 +83,13 @@ def saved(plan: Bool, file: String, +cmd: String, name: String) -> IO(Unit):
     case False{}:
       Report.run(file, cmd, name)
 
+def plan_command(device: Bool, file: String, +cmd: String, name: String) -> IO(Unit):
+  match device:
+    case True{}:
+      Device.run(file, name)
+    case False{}:
+      saved(String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt"), file, cmd, name)
+
 def point_command(status: Bool, file: String, +cmd: String, name: String, id: String) -> IO(Unit):
   match status:
     case True{}:
@@ -100,7 +108,7 @@ def local(report: Bool, args: List<String>, file: String) -> IO(Unit):
         case [+cmd, name, id]:
           point_command(String.eq(cmd, "status"), file, cmd, name, id)
         case [+cmd, name]:
-          saved(String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt"), file, cmd, name)
+          plan_command(String.eq(cmd, "export-device"), file, cmd, name)
         case _:
           IO.die(Unit, 2, "Expected profile name")
 
@@ -153,7 +161,7 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
         case _:
           IO.die(Unit, 2, "Invalid wallet account command or arguments")
     case False{}:
-      local(String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "status"), args, file)
+      local(String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "status"), args, file)
 
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:

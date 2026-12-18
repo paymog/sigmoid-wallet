@@ -296,6 +296,8 @@ Run `sync` first. Use a unique plan name, then `--rate` in sat/vB or `--blocks` 
 
 Use `freeze NAME TXID:VOUT` or `unfreeze NAME TXID:VOUT` with `--db FILE`. Frozen coins stay visible in `utxos` but do not count toward spendable balance. To limit `prepare`, put `--only TXID:VOUT,TXID:VOUT` after the fee cap. Every listed coin must be available. The wallet can use a subset.
 
+For a signing device, run `--db public.db export-device order1 > order1.psbt`. The command prints the saved PSBT v0 only when each input carries its full previous transaction, a matching witness UTXO and one key origin under the imported account, and each output with a key origin is change of that account. It prints the plan, each output with its amount, the change mark and the fee to stderr. Compare those lines with the device screen. The command uses no network and the file holds no secret.
+
 Move `unsigned.psbt` to the offline machine. Check the review before replacing `CODE` with the approval code.
 
 ```sh
