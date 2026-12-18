@@ -44,6 +44,8 @@ class HyperCore(unittest.TestCase):
                 self.assertEqual(request, dict(action=action, nonce=time, signature=signature))
                 self.assertIn(b'1.23456789 HYPE', result.stderr)
                 self.assertIn(action['destination'].encode(), result.stderr)
+                self.assertIn(f'nonce: {time}\n'.encode(), result.stderr)
+                self.assertIn(f"Token: {action['token']}\n".encode(), result.stderr)
 
     def test_action_substitution(self):
         original = json.dumps(ACTION, indent=2).encode()
