@@ -82,6 +82,31 @@ These laws cover specific functions, not the entire wallet. They assume inputs s
 
 ## Build and try it
 
+### Verify a release offline
+
+Use a trusted checkout of this repository for `release/verify.py` and
+`release/trusted_root.json`. Take the expected tag and full commit SHA from an
+independently trusted source. Do not use the downloaded manifest to choose them.
+Install Cosign 3.1.7 before disconnecting. The Linux x86-64 binary's SHA-256 is
+`51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe`.
+
+Transfer `sigmoid`, `sigmoid-wallet`, their two `.json` manifests,
+`provenance.json` and `provenance.sigstore.json` to a new directory named
+`download`. Set `TAG` and `REVISION` to the expected values. Run
+`python3 release/verify.py download "$TAG" "$REVISION"` before making either
+binary executable. Stop on any error. The signed provenance binds the four
+SHA-256 checksums to the source revision and tag. The bundled proof and pinned
+Sigstore root verify the GitHub issuer, release workflow on main, manual trigger
+and commit without a network connection. An outdated root requires a reviewed
+trust update, not a verification bypass.
+
+Maintainers dispatch **Publish verified Linux binaries** on `main` with an
+existing `vMAJOR.MINOR.PATCH` tag at the tested commit. The release environment
+requires manual approval. Check the tag and commit before approving. Only that
+job requests an OIDC signing identity. Pull requests test a disposable CA.
+
+### Build from source
+
 To reproduce the Linux x86-64 binaries, check out the exact revision on a clean
 Linux x86-64 host with AVX, Docker, Python 3.12, Git, curl and tar. From the
 repository root, run `python3 -m release.reproduce dist` with a new output path.

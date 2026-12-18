@@ -1,0 +1,83 @@
+name: Publish verified Linux binaries
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing vMAJOR.MINOR.PATCH tag on the current main commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  reproduce:
+    if: github.repository == 'paymog/sigmoid-wallet' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require the exact tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/proofs.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA" |
+            jq -e '.workflow_runs[0].conclusion == "success"'
+      - name: Compare two clean builds
+        run: python3 -m release.reproduce dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-candidate
+          path: dist/first
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: reproduce
+    if: github.repository == 'paymog/sigmoid-wallet' && github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-candidate
+          path: dist
+      - run: bash release/cosign.sh
+      - name: Sign with the short-lived GitHub identity and verify before publishing
+        run: |
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          from release.verify import provenance
+          Path('dist/provenance.json').write_bytes(provenance(Path('dist'), os.environ['TAG'], os.environ['GITHUB_SHA']))
+          PY
+          cosign sign-blob --yes --bundle dist/provenance.sigstore.json dist/provenance.json
+          python3 release/verify.py dist "$TAG" "$GITHUB_SHA"
+      - name: Publish the verified files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          gh release create "$TAG" --verify-tag --title "Sigmoid $TAG" --generate-notes \
+            dist/sigmoid dist/sigmoid-wallet dist/sigmoid.json dist/sigmoid-wallet.json \
+            dist/provenance.json dist/provenance.sigstore.json
