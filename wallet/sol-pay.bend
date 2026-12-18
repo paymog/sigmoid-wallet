@@ -13,14 +13,26 @@ import ../decoding.bend as D
 import bend-kit-json@0.7.3.3/json.bend as Json
 import bend-kit-int@0.2.0.0/int.bend as Int
 
+def read_flag(value: Maybe<&1, Json.Val>) -> IO(Bool):
+  match value:
+    case Some{Json.Flag{valid}}:
+      IO.pure(Bool, valid)
+    case _:
+      IO.die(Bool, 1, "Missing Solana blockhash validity")
+
+def valid_hash(node: Core.Node, hash: String) -> IO(Bool):
+  do IO<Bool>:
+    valid : Json.Val <- Rpc.get(node, "isBlockhashValid", [W.string(hash), S.finalized()])
+    read_flag(Json.get(valid, "value"))
+
 def live(+node: Core.Node, hash: String, expiry: String) -> IO(Unit):
   do IO<Unit>:
     height : Json.Val <- Rpc.get(node, "getBlockHeight", [S.finalized()])
     now : Int.U64 <- S.amount(Rpc.json(height))
     last : Int.U64 <- S.amount(expiry)
     Input.check(Int.U64.is_le(now, last), "Expired Solana blockhash")
-    valid : Json.Val <- Rpc.get(node, "isBlockhashValid", [W.string(hash), S.finalized()])
-    W.flag(Json.get(valid, "value"), True{}, "Invalid Solana blockhash")
+    valid : Bool <- valid_hash(node, hash)
+    Input.check(valid, "Invalid Solana blockhash")
 
 def budget(+db: U32, +node: Core.Node, payer: String, message: String, value: Maybe<&2, Int.U64>, cap: String) -> IO(Unit):
   do IO<Unit>:

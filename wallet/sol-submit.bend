@@ -1,4 +1,5 @@
 import Base
+import ./sol-retry.bend as Retry
 import ./spl-pay.bend as Spl
 import ./rpc.bend as Rpc
 import ./core.bend as Core
@@ -46,16 +47,18 @@ def attempt(submit: Bool, +db: U32, +id: String) -> IO(String):
         Store.execute(db, "INSERT OR IGNORE INTO sol_attempts(plan,signature,raw) VALUES(?,?,?)", [id, signature, text])
         Store.scalar(db, "SELECT signature FROM sol_attempts WHERE plan=? AND signature=?", [id, signature])
 
-def unknown(submit: Bool, expired: Bool, +db: U32, +id: String, +node: Core.Node, signature: String, hash: String, expiry: String) -> IO(String):
-  match submit expired:
-    case _ True{}:
-      IO.pure(String, "expired")
-    case False{} False{}:
-      IO.pure(String, "missing")
-    case True{} False{}:
+def dispatch(decision: Retry.Decision, +db: U32, +id: String, +node: Core.Node, +signature: String) -> IO(String):
+  match decision:
+    case Retry.Report{status}:
+      IO.pure(String, status)
+    case Retry.CheckHash{}:
       do IO<String>:
-        Pay.live(node, hash, expiry)
-        +raw : String <- Store.scalar(db, "SELECT raw FROM sol_attempts WHERE plan=?", [id])
+        hash : String <- Store.scalar(db, "SELECT hash FROM sol_plans WHERE id=?", [id])
+        valid : Bool <- Pay.valid_hash(node, hash)
+        text : String <- Store.scalar(db, "SELECT raw FROM sol_attempts WHERE plan=? AND signature=?", [id, signature])
+        bytes : D.Octets <- Input.require(D.Octets, D.base64(text), "Invalid saved transaction")
+        packet : D.Octets <- Input.require(D.Octets, Retry.release(valid, bytes), "Invalid Solana blockhash")
+        +raw : String = D.base64_encode(packet)
         +msg : String <- Store.scalar(db, "SELECT message FROM sol_plans WHERE id=?", [id])
         Spl.recheck(String.starts_with(msg, "spl:"), db, node, msg, raw)
         options : Json.Val = Json.Obj{[(Json.utf8("encoding"), W.string("base64")), (Json.utf8("skipPreflight"), Json.Flag{False{}}), (Json.utf8("preflightCommitment"), W.string("finalized"))]}
@@ -66,15 +69,14 @@ def unknown(submit: Bool, expired: Bool, +db: U32, +id: String, +node: Core.Node
 def reconcile(missing: Bool, state: String, submit: Bool, +db: U32, +id: String, +node: Core.Node, signature: String) -> IO(String):
   match missing:
     case False{}:
-      IO.pure(String, state)
+      dispatch(Retry.decide(False{}, submit, False{}, state), db, id, node, signature)
     case True{}:
       do IO<String>:
         +expiry : String <- Store.scalar(db, "SELECT expiry FROM sol_plans WHERE id=?", [id])
-        hash : String <- Store.scalar(db, "SELECT hash FROM sol_plans WHERE id=?", [id])
         height : Json.Val <- Rpc.get(node, "getBlockHeight", [S.finalized()])
         now : Int.U64 <- S.amount(Rpc.json(height))
         last : Int.U64 <- S.amount(expiry)
-        unknown(submit, Bool.not(Int.U64.is_le(now, last)), db, id, node, signature, hash, expiry)
+        dispatch(Retry.decide(True{}, submit, Retry.current(now, last), state), db, id, node, signature)
 
 def run(+submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
