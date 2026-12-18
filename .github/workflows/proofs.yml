@@ -115,9 +115,7 @@ jobs:
         run: |
           public="$RUNNER_TEMP/public"
           mkdir -p "$public"
-          cp --parents wallet.bend wallet/*.bend wallet/{recover,verify}.{c,js} address.bend input.bend decoding{,-json}.bend \
-            bitcoin/{address,tx,bip32,sighash,psbt}.bend {btc,evm}/path.bend btc/{descriptor,intent}.bend evm/{intent,wire,encode,asset,token}.bend \
-            amount{,-word}.bend hype/{intent,amount,asset,address,preimage,attempt}.bend sol/{address,asset,ata,build,checked,intent,message,token,wire,returned}.bend sol/curve.{c,js} "$public"
+          bash release/public.sh "$public"
           (cd "$public" && timeout 300 bend wallet.bend -o sigmoid-wallet)
           cp "$public/sigmoid-wallet" .
       - uses: actions/upload-artifact@v7
@@ -241,9 +239,23 @@ jobs:
             sudo -u "$(id -un)" env PATH="$PATH" BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
             BEND_LIBSECP256K1="$BEND_LIBSECP256K1" BEND_LIBSODIUM="$BEND_LIBSODIUM" "${cmd[@]}"
 
+  release-build:
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Reject changed inputs and build pinned binaries
+        run: |
+          python3 -m unittest release.test_build
+          python3 release/build.py "$RUNNER_TEMP/dist"
+
   verify:
     if: always()
-    needs: [changes, proofs, build, dependencies, tests]
+    needs: [changes, proofs, build, dependencies, tests, release-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
