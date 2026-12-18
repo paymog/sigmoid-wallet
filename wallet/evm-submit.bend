@@ -10,8 +10,7 @@ import ../evm/intent.bend as I
 import ../input.bend as Input
 import bend-kit-json@0.7.3.3/json.bend as Json
 
-type Payment is Data:
-  Payment{node: Core.Node, sender: String, nonce: String, txid: String}
+import ./evm-retry.bend as R
 
 def attempt(submit: Bool, +db: U32, +id: String, sender: String) -> IO(String):
   match submit:
@@ -25,44 +24,41 @@ def attempt(submit: Bool, +db: U32, +id: String, sender: String) -> IO(String):
         Store.execute(db, "INSERT OR IGNORE INTO evm_attempts(plan,txid,signed) VALUES(?,?,?)", [id, hash, signed])
         Store.scalar(db, "SELECT txid FROM evm_attempts WHERE plan=? AND txid=?", [id, hash])
 
-def send(submit: Bool, free: Bool, +db: U32, +id: String, +node: Core.Node, hash: String) -> IO(String):
-  match submit free:
-    case _ False{}:
-      IO.pure(String, "nonce conflict")
-    case False{} True{}:
-      IO.pure(String, "missing")
-    case True{} True{}:
+def send(decision: R.Decision, +db: U32, +id: String, +node: Core.Node) -> IO(String):
+  match decision:
+    case R.Report{status}:
+      IO.pure(String, status)
+    case R.Post{R.Saved{_, _, hash, raw}}:
       do IO<String>:
         saved : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
         Token.recheck(String.starts_with(saved, "erc20:"), db, id, node)
-        raw : String <- Store.scalar(db, "SELECT signed FROM evm_attempts WHERE plan=?", [id])
         ack : Json.Val <- Rpc.get(node, "eth_sendRawTransaction", [W.string(raw)])
         Input.check(Core.equals(ack, hash), "Unexpected submission hash")
         return "submitted"
 
-def pending(missing: Bool, submit: Bool, db: U32, id: String, payment: Payment) -> IO(String):
+def pending(missing: Bool, node: Core.Node, sender: String) -> IO(R.Observation):
   match missing:
     case False{}:
-      IO.pure(String, "pending")
+      IO.pure(R.Observation, R.Known{"pending"})
     case True{}:
-      Payment{+node, sender, nonce, hash} = payment
-      do IO<String>:
+      do IO<R.Observation>:
         current : String <- E.read(node, "eth_getTransactionCount", sender, W.string("pending"))
-        send(submit, String.eq(current, nonce), db, id, node, hash)
+        return R.Missing{current}
 
-def reconcile(missing: Bool, submit: Bool, +db: U32, +id: String, +payment: Payment, +doc: String) -> IO(String):
-  match missing payment:
-    case True{} Payment{node, sender, _, hash}:
-      do IO<String>:
+def reconcile(missing: Bool, +db: U32, +node: Core.Node, +sender: String, +hash: String, +doc: String) -> IO(R.Observation):
+  match missing:
+    case True{}:
+      do IO<R.Observation>:
         tx : Json.Val <- Rpc.get(node, "eth_getTransactionByHash", [W.string(hash)])
         found : String <- Store.scalar(db, "SELECT CASE WHEN t='null' THEN 'missing' ELSE 'pending' END FROM (SELECT ? AS t) WHERE t='null' OR (t->>'hash'=? AND lower(t->>'from')=? AND json_type(t,'$.blockHash')='null')", [Rpc.json(tx), hash, sender])
-        pending(String.eq(found, "missing"), submit, db, id, payment)
-    case False{} Payment{node, sender, _, hash}:
-      do IO<String>:
+        pending(String.eq(found, "missing"), node, sender)
+    case False{}:
+      do IO<R.Observation>:
         +height : String <- Store.scalar(db, "SELECT r->>'blockNumber' FROM (SELECT ? AS r) WHERE r->>'transactionHash'=? AND lower(r->>'from')=? AND r->>'status' IN ('0x0','0x1')", [doc, hash, sender])
         decimal : String <- E.decimal(height)
         canonical : String <- E.block(node, height)
-        Store.scalar(db, "SELECT (CASE r->>'status' WHEN '0x1' THEN 'confirmed' ELSE 'failed' END)||' at '||?2||' '||?3 FROM (SELECT ?1 AS r) WHERE r->>'blockHash'=?3", [doc, decimal, canonical])
+        status : String <- Store.scalar(db, "SELECT (CASE r->>'status' WHEN '0x1' THEN 'confirmed' ELSE 'failed' END)||' at '||?2||' '||?3 FROM (SELECT ?1 AS r) WHERE r->>'blockHash'=?3", [doc, decimal, canonical])
+        return R.Known{status}
 
 def run(+submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
@@ -79,7 +75,9 @@ def run(+submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
     +write : U32 <- Store.open(file)
     receipt : Json.Val <- Rpc.get(node, "eth_getTransactionReceipt", [W.string(hash)])
     +doc : String = Rpc.json(receipt)
-    +status : String <- reconcile(String.eq(doc, "null"), submit, write, id, Payment{node, sender, nonce, hash}, doc)
+    observation : R.Observation <- reconcile(String.eq(doc, "null"), write, node, sender, hash, doc)
+    raw : String <- Store.scalar(write, "SELECT signed FROM evm_attempts WHERE plan=? AND txid=?", [id, hash])
+    +status : String <- send(R.decide(observation, submit, R.Saved{sender, nonce, hash, raw}), write, id, node)
     Store.execute(write, "UPDATE evm_plans SET state=? WHERE id=?", [status, id])
     Store.finish(write)
     IO.print(hash ++ " " ++ status)

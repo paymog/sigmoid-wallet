@@ -157,6 +157,11 @@ class Anvil(unittest.TestCase):
         self.assertTrue(self.rpc('evm_revert', snap))
         self.assertNotIn('confirmed', self.status())
         self.assertNotIn(txid.encode(), self.sync())
+        self.rpc('anvil_dropAllTransactions')
+        self.assertEqual(self.status(), txid + ' missing')
+        self.assertEqual(self.rpc('eth_getBlockByNumber', 'pending', False)['transactions'], [])
+        self.assertEqual(self.submit(signed).stdout.decode().strip(), txid + ' submitted')
+        self.assertEqual(self.rpc('eth_getRawTransactionByHash', txid), '0x' + raw.hex())
 
     def test_token_payment(self):
         self.start('eth', 'sepolia', 11155111)
