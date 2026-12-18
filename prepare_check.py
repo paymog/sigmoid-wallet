@@ -49,6 +49,8 @@ def check(db, port, cookie, address):
     winner, = [name for name, result in zip(names, results) if not result.returncode]
     unsigned = results[names.index(winner)].stdout
     assert wallet('--db', db, 'export-psbt', winner).stdout == unsigned
+    device = wallet('--db', db, 'export-device', winner)
+    assert not device.returncode and device.stdout == unsigned and address.encode() in device.stderr, device
     assert prepare('third').returncode
     payment = psbt.PSBT.from_base64(unsigned.decode().strip())
     assert len(payment.inputs) == 1 and not payment.inputs[0].partial_sigs

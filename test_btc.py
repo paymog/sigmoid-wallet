@@ -1,4 +1,7 @@
 import hashlib
+import os
+import sqlite3
+import tempfile
 import unittest
 
 from embit import bip32, bip39, descriptor, ec, networks, psbt, script
@@ -86,6 +89,82 @@ class BitcoinMainnet(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertNotIn(b'RPC port', result.stderr)
                 self.assertNotIn(account.to_base58().encode(), result.stderr)
+
+    def test_device_package(self):
+        from test_wallet import wallet
+        fingerprint = ROOT.my_fingerprint
+        dest = script.p2wpkh(bip32.HDKey.from_seed(bytes(32)).get_public_key())
+        for purpose, wrapper, encode in [(84, 'wpkh', script.p2wpkh), (86, 'tr', script.p2tr)]:
+            account = f'm/{purpose}h/0h/0h'
+
+            def build(fp=fingerprint, spend=account + '/0/5', change=account + '/1/3', claimed=None):
+                key = ROOT.derive(spend).get_public_key()
+                parent = tx.Transaction(vin=[tx.TransactionInput(bytes([purpose]) * 32, 0)],
+                                        vout=[tx.TransactionOutput(7, dest), tx.TransactionOutput(100_000, encode(key))])
+                kept = ROOT.derive(account + '/1/3').get_public_key()
+                request = psbt.PSBT(tx.Transaction(
+                    vin=[tx.TransactionInput(parent.txid(), 1)],
+                    vout=[tx.TransactionOutput(60_000, dest), tx.TransactionOutput(39_700, encode(kept))]))
+                scope = request.inputs[0]
+                scope.non_witness_utxo = parent
+                scope.witness_utxo = tx.TransactionOutput.parse(parent.vout[1].serialize())
+                for item, public, path in [(scope, key, spend), (request.outputs[1], kept, claimed or change)]:
+                    origin = psbt.DerivationPath(fp, bip32.parse_path(path))
+                    if purpose == 84:
+                        item.bip32_derivations[public] = origin
+                    else:
+                        item.taproot_bip32_derivations[public] = ([], origin)
+                        item.taproot_internal_key = public
+                return request
+
+            with self.subTest(purpose=purpose), tempfile.TemporaryDirectory() as tmp:
+                db = os.path.join(tmp, 'public.db')
+                self.assertEqual(wallet('--db', db, 'list').returncode, 0)
+                xpub = ROOT.derive(account).to_public().to_base58()
+                origin = f"[{fingerprint.hex()}/{purpose}'/0'/0']{xpub}"
+                with sqlite3.connect(db) as conn:
+                    conn.execute('CREATE TABLE descriptors(name TEXT PRIMARY KEY NOT NULL, receive TEXT NOT NULL, change TEXT NOT NULL)')
+                    conn.execute("CREATE TABLE plans(id TEXT PRIMARY KEY,name TEXT NOT NULL,network TEXT NOT NULL,tip TEXT NOT NULL,recipients TEXT NOT NULL,rate TEXT NOT NULL,cap TEXT NOT NULL,psbt TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'prepared')")
+                    conn.execute('INSERT INTO descriptors VALUES(?,?,?)', ('device', *(add_checksum(f'{wrapper}({origin}/{branch}/*)') for branch in (0, 1))))
+                    conn.execute("INSERT INTO plans(id,name,network,tip,recipients,rate,cap,psbt) VALUES('order','device','mainnet','','','1','1000','')")
+
+                def export(request):
+                    with sqlite3.connect(db) as conn:
+                        conn.execute("UPDATE plans SET psbt=? WHERE id='order'", (request.to_base64(),))
+                    return wallet('--db', db, 'export-device', 'order')
+
+                request = build()
+                result = export(request)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                decoded = psbt.PSBT.from_base64(result.stdout.decode().strip())
+                self.assertEqual(decoded.serialize(), request.serialize())
+                self.assertEqual(decoded.inputs[0].non_witness_utxo.txid(), decoded.tx.vin[0].txid)
+                self.assertNotIn(b'prv', result.stdout + result.stderr)
+                paid, kept = [out.script_pubkey.address(NETWORK) for out in request.tx.vout]
+                summary = result.stderr.decode().splitlines()
+                self.assertEqual(summary[0], 'Plan order on Bitcoin mainnet')
+                self.assertTrue(summary[1].startswith(paid) and not summary[1].endswith('change'), summary)
+                self.assertTrue(summary[2].startswith(kept) and summary[2].endswith('change'), summary)
+                self.assertEqual(summary[3], 'Fee  300 sat')
+
+                def stripped(field):
+                    bad = build()
+                    setattr(bad.inputs[0], field, None)
+                    return bad
+                other = build()
+                other.inputs[0].non_witness_utxo = tx.Transaction(
+                    vin=[tx.TransactionInput(b'\x09' * 32, 0)], vout=request.inputs[0].non_witness_utxo.vout)
+                value = build()
+                value.inputs[0].witness_utxo.value += 1
+                unowned = build()
+                unowned.inputs[0].bip32_derivations.clear()
+                unowned.inputs[0].taproot_bip32_derivations.clear()
+                for bad in [stripped('non_witness_utxo'), stripped('witness_utxo'), other, value, unowned,
+                            build(fp=b'\x01\x02\x03\x04'), build(spend=f'm/{purpose}h/0h/1h/0/5'),
+                            build(claimed=account + '/0/3'), build(claimed=f'm/{purpose}h/0h/1h/1/3')]:
+                    result = export(bad)
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertFalse(result.stdout)
 
     def test_coin_selection(self):
         from test_wallet import wallet
