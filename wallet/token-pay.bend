@@ -1,6 +1,7 @@
 import Base
 import ./erc20.bend as Asset
 import ./evm-pay.bend as Pay
+import ./evm-budget.bend as Budget
 import ./evm.bend as E
 import ./core.bend as Core
 import ./rpc.bend as Rpc
@@ -25,7 +26,7 @@ def simulate(+node: Core.Node, +block: String, +sender: String, scale: String, p
   data = "0x" ++ D.hex_encode(T.calldata(to, units))
   do IO<Unit>:
     available : I.Octets <- Asset.balance(node, block, address, scale, sender)
-    Input.check(I.ordered(units, available), "Insufficient token balance")
+    Input.check(Budget.covers(0n, [], units, available), "Insufficient token balance")
     obj : Json.Val = Json.Obj{[(Json.utf8("from"), W.string(sender)), (Json.utf8("to"), W.string(address)), (Json.utf8("data"), W.string(data)), (Json.utf8("gas"), W.string("0x186a0")), (Json.utf8("maxFeePerGas"), W.string(quantity(cap))), (Json.utf8("maxPriorityFeePerGas"), W.string(quantity(tip)))]}
     result : Json.Val <- Rpc.get(node, "eth_call", [obj, E.pinned(block)])
     Input.check(Core.equals(result, "0x" ++ String.repeat("0", 63n) ++ "1"), "ERC-20 simulation did not return true")
@@ -62,8 +63,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
         tip : I.Octets <- Pay.number(priority)
         +price : I.Octets <- Pay.number(cap)
         limit : I.Octets <- Pay.number(budget)
-        +maximum : I.Octets = Pay.maximum(100000n, price, [])
-        Input.check(Nat.is_lt(0n, List.length(&2, Nat, amount)) && I.ordered(maximum, limit), "Zero token value or gas budget exceeded")
+        Input.check(Budget.permitted(100000n, price, amount, limit), "Zero token value or gas budget exceeded")
         +db : U32 <- Store.open(file)
         domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
         +net : I.Network <- E.network(domain)
@@ -78,7 +78,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
         balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.pinned(block)])
         raw : String <- E.text(Some{balance})
         funds : I.Octets <- Pay.number(raw)
-        Input.check(I.ordered(maximum, funds), "Insufficient native balance for gas")
+        Input.check(Budget.covers(100000n, price, [], funds), "Insufficient native balance for gas")
         nonce : I.Octets <- Pay.pending(node, sender, expected)
         +payment : T.Payment = T.Payment{net, nonce, tip, price, [1n,134n,160n], contract, recipient, Recover.pad(amount, 32n)}
         +bytes : I.Octets = T.raw(payment)
