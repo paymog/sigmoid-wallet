@@ -59,11 +59,21 @@ static ssize_t hidden_line(int fd, const char *prompt, unsigned char *buf, size_
 }
 
 static Term hidden_read_run(Env e, Term *f, IoWork *w) {
+  u32 len = f[0];
+  if (len > 512 || term_tag(f[1]) != TAG_BUF || len > (4ull << blk_cls(f[1]))) {
+    term_drop(e, f[1]);
+    return io_fail(e, EINVAL, "Invalid terminal input length");
+  }
+  unsigned char expected[512];
+  u64 loc = blk_loc(e.mem, f[1]);
+  for (u32 i = 0; i < len; i++) expected[i] = blk_read(e.mem, false, loc, i / 4) >> (8 * (i % 4));
+  hidden_clear((unsigned char *)blk_ptr(e.mem, loc, 0), len);
+  term_drop(e, f[1]);
   int fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-  if (fd < 0) return io_fail(e, errno, "A controlling terminal is required to read secrets");
-
-  u64 len;
-  char *expected = io_cstr(e, f[0], &len);
+  if (fd < 0) {
+    hidden_clear(expected, sizeof expected);
+    return io_fail(e, errno, "A controlling terminal is required to read secrets");
+  }
   unsigned char phrase[513], pass[513];
   struct termios saved, hidden;
   struct sigaction old[sizeof hidden_signals / sizeof *hidden_signals];
@@ -127,8 +137,7 @@ static Term hidden_read_run(Env e, Term *f, IoWork *w) {
   Term result = a > 0 && b >= 0 && !hidden_interrupted
     ? io_done(e, io_tup(e, io_str(e, (char *)phrase, len ? 0 : a), io_str(e, (char *)pass, b)))
     : io_fail(e, EIO, len ? "Mnemonic confirmation failed" : "Cannot read secrets from controlling terminal");
-  hidden_clear((unsigned char *)expected, len);
-  free(expected);
+  hidden_clear(expected, sizeof expected);
   hidden_clear(phrase, sizeof phrase);
   hidden_clear(pass, sizeof pass);
   return result;

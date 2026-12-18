@@ -17,8 +17,9 @@ function wallet_secp(op, key, msg) {
     let lib;
     try { lib = ffi.dlopen(path, symbols); } catch { continue; }
     const s = lib.symbols, ctx = s.secp256k1_context_create(1);
-    const seed = crypto.getRandomValues(new Uint8Array(32));
+    const seed = new Uint8Array(32);
     try {
+      crypto.getRandomValues(seed);
       if (!ctx || !s.secp256k1_context_randomize(ctx, seed)) return null;
       const out = new Uint8Array(65), tmp = new Uint8Array(65);
       if (op === 0) {
@@ -51,17 +52,18 @@ function wallet_ed(op, key, msg) {
 }
 
 function wallet_words(op, kn, k, n, m) {
-  if (kn !== 32 || k.length < 8 || n > 4*m.length || op > 3 ||
-      (op === 3 ? n > 1232 : n !== (op === 1 ? 32 : 0))) return io_fail(22);
-  const key = Uint8Array.from({length: kn}, (_, j) => k[j>>2] >>> (8*(j%4)));
-  const msg = Uint8Array.from({length: n}, (_, j) => m[j>>2] >>> (8*(j%4)));
+  const key = new Uint8Array(32);
   try {
+    if (kn !== 32 || k.length < 8 || n > 4*m.length || op > 3 ||
+        (op === 3 ? n > 1232 : n !== (op === 1 ? 32 : 0))) return io_fail(22);
+    for (let j = 0; j < kn; j++) key[j] = k[j>>2] >>> (8*(j%4));
+    const msg = Uint8Array.from({length: n}, (_, j) => m[j>>2] >>> (8*(j%4)));
     const out = op < 2 ? wallet_secp(op, key, msg) : wallet_ed(op, key, msg);
     if (!out) return io_fail(22);
     const words = Array(out.length === 65 ? 32 : out.length/4).fill(0);
     for (let j = 0; j < out.length; j++) words[j>>2] = (words[j>>2] | out[j] << (8*(j%4))) >>> 0;
     return io_done(io_tup(out.length, words));
-  } finally { key.fill(0); }
+  } finally { key.fill(0); k.fill(0); }
 }
 
 io_eff(CID(wallet.words), wallet_words);
