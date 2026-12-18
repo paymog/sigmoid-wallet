@@ -98,6 +98,8 @@ class Validator(unittest.TestCase):
                     reply['result']['value'][0]['data']['parsed']['info']['decimals'] = 8
                 if method == 'getMultipleAccounts' and owner.fault == 'owner':
                     reply['result']['value'][2]['data']['parsed']['info']['owner'] = str(PAYER)
+                if method == 'isBlockhashValid' and owner.fault == 'invalid':
+                    reply['result']['value'] = False
                 if method == 'simulateTransaction' and owner.fault == 'simulation':
                     reply['result']['value']['err'] = 'AccountNotFound'
                 if method == 'sendTransaction':
@@ -187,6 +189,12 @@ class Validator(unittest.TestCase):
         self.assertFalse(self.sends)
         simulation = self.rpc('simulateTransaction', base64.b64encode(raw).decode(), {'encoding': 'base64', 'sigVerify': True})
         self.assertIsNone(simulation['value']['err'])
+        self.fault = 'invalid'
+        blocked = self.submit('rent', signed)
+        self.assertIn(b'Invalid Solana blockhash', blocked.stderr)
+        self.assertEqual(self.ok('sol-status', 'rent', self.port), sig + ' missing')
+        self.assertFalse(self.sends)
+        self.fault = None
         self.assertNotEqual(self.submit('rent', signed).returncode, 0)
         self.assertEqual(self.sends[0]['result'], sig)
         self.until(lambda: (self.rpc('getSignatureStatuses', [sig])['value'][0] or {}).get('confirmationStatus') == 'finalized')
@@ -200,5 +208,7 @@ class Validator(unittest.TestCase):
         self.assertIn(sig + ' ok', self.ok('sol-sync', 'payer', self.port, '10'))
         stale, expiry = self.prepare('stale')
         self.until(lambda: self.rpc('getBlockHeight', {'commitment': 'finalized'}) > expiry, 180)
+        self.assertTrue(self.submit('stale', stale).stdout.endswith(b' expired\n'))
+        self.assertTrue(self.ok('sol-status', 'stale', self.port).endswith(' expired'))
         self.assertTrue(self.submit('stale', stale).stdout.endswith(b' expired\n'))
         self.assertEqual(len(self.sends), 1)
