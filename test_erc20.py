@@ -25,6 +25,9 @@ class ERC20(unittest.TestCase):
                 changed[index] = value
                 return b'erc20:0x02' + rlp.encode(changed).hex().encode()
 
+            native = b'0x02' + rlp.encode([identity, 1, 2, 3, 80000, contract, 0, b'', []]).hex().encode()
+            check_substitution(self, args, native, packet())
+            check_substitution(self, args, packet(), native)
             result = invoke(args, packet())
             self.assertEqual(result.returncode, 0, result.stderr)
             signed = bytes.fromhex(result.stdout.decode().strip()[2:])
