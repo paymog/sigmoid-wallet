@@ -65,6 +65,8 @@ These examples compare specific workflows. They do not rank wallet security. Sig
 | General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) supports durable nonces for offline signing. | Sigmoid limits EVM calldata to the ERC-20 transfer format. Solana plans use a recent blockhash and need fresh approval after expiry. |
 
 ## What the proofs cover
++
++See the [verification matrix](VERIFICATION.md) for each payment mode, its proof limits and the checks that still depend on tests or external data.
 
 Bend checks laws over arbitrary inputs and sequences of operations. For example, the Bitcoin input policy must reject a frozen input **and** accept every permitted input list. A function that always refuses would fail the second law.
 
