@@ -41,6 +41,13 @@ def check(db, port, cookie):
             run(fresh, 'receive', *node, error='Incomplete recovery')
             result = run(fresh, 'restore', *args, fp, '0', '0')
             assert 'Local labels' in result
+            with sqlite3.connect(fresh) as conn:
+                restored = conn.execute('SELECT external,internal FROM cursors WHERE xpub=?', (key,)).fetchone()
+                assert restored == (a, b), (restored, a, b)
+                for desc, floor in ((receive, a), (change, b)):
+                    scanned, used, complete = conn.execute(
+                        'SELECT scanned,used_until,complete FROM scans WHERE desc=?', (desc,)).fetchone()
+                    assert complete and scanned >= max(floor, used) + 3
             for cmd in ('balance', 'utxos', 'history'):
                 assert run(db, cmd) == run(fresh, cmd), cmd
             with sqlite3.connect(db) as conn:
