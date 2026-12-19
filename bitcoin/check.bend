@@ -7,7 +7,7 @@ import ./psbt.bend as Psbt
 import ./address.bend as Addr
 import ./bip32.bend as Bip32
 import bend-kit-secp256k1@0.1.0.1/secp256k1.bend as Secp
-import bend-kit-bech32@0.1.0.1/bech32.bend as B32
+import bend-kit-bech32@0.1.0.2/bech32.bend as B32
 
 def ok(ok: Bool, +name: String, +got: String) -> IO(Unit):
   match ok:
