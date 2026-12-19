@@ -82,6 +82,7 @@ Baseline: [f76a113](https://github.com/paymog/sigmoid-wallet/tree/f76a113). The 
 | `sol/asset-proof.bend` | Authorization, exact comparison of mint, owner and precision. | Program ownership, state and RPC authenticity are not part of that equality. |
 | `sol/build-proof.bend` | Intent, exact field projections for fixed-width keys and blockhash. Approval scopes distinguish two clusters. | No guarantee that the supplied blockhash came from that cluster. |
 | `sol/instruction-proof.bend` | Intent layer. Native instruction parsing and truncation. | Does not establish SPL authorization. |
+| `sol/policy-proof.bend` | For successful native parses, the full instruction vector maps to ordered payments. For a valid checked encoding, the signed mint, owner and units determine the token payment. Both set the one-signature fee. | Assumes correctly derived accounts and the current fee schedule. Does not prove live ownership, ATA derivation or IO. |
 | `sol/request-proof.bend` | Intent layer. Native preparation agrees with the request specification. | Caller-selected payer and trusted blockhash still need checks. |
 | `sol/returned-proof.bend` | Authorization, exact canonical return and conditional saved-message recovery. | The 64-byte signature premise is a length check, not Ed25519 verification. |
 | `sol/token-proof.bend` | Intent, conditional checked-transfer agreement and acceptance of constructed messages. | The same supplied record drives both sides. No proof derives the record from raw bytes or verifies the foreign curve predicate. |

@@ -15,9 +15,8 @@ def transfer(+payer: B.Bytes, +mint: B.Bytes, +owner: B.Bytes, block: B.Bytes, +
     dest : B.Bytes <- Ata.account(owner, mint)
     return T.Checked{payer, source, dest, mint, owner, block, units, decimals}
 
-def request(+raw: B.Bytes, +payer: B.Bytes) -> IO(M.Request):
-  do IO<M.Request>:
+def candidate(+raw: B.Bytes, payer: B.Bytes) -> IO(T.Transfer):
+  do IO<T.Transfer>:
     Input.check(Nat.is_eq(List.length(&2, Nat, raw), 246n), "Expected a single SPL TransferChecked")
     decimals : Nat <- Input.require(Nat, List.get(&2, Nat, raw, 245n), "Missing decimals")
-    +t : T.Transfer <- transfer(payer, T.key(raw, 100n), T.key(raw, 132n), T.key(raw, 196n), List.take(&2, Nat, List.drop(&2, Nat, raw, 237n), 8n), decimals)
-    Input.require(M.Request, T.request(raw, t), "Invalid SPL program, accounts or instruction")
+    transfer(payer, T.key(raw, 100n), T.key(raw, 132n), T.key(raw, 196n), List.take(&2, Nat, List.drop(&2, Nat, raw, 237n), 8n), decimals)
