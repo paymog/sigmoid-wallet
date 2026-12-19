@@ -282,6 +282,79 @@ class BitcoinMainnet(unittest.TestCase):
             for single in (a, unsigned):
                 self.assertEqual(run('import-signed', single).returncode, 1)
 
+    def test_device_multisig(self):
+        from multisig_check import pair
+        roots = [ROOT, bip32.HDKey.from_seed(b'\x02' * 32), bip32.HDKey.from_seed(b'\x03' * 32)]
+        net = networks.NETWORKS['regtest']
+        with tempfile.TemporaryDirectory() as tmp:
+            keys, parent, dest, record, build = multisig_plan(tmp, roots)
+            unsigned = build('380', record).stdout.decode().strip()
+            db = os.path.join(tmp, 'public.db')
+            with sqlite3.connect(db) as conn:
+                conn.execute("CREATE TABLE plans(id TEXT PRIMARY KEY,name TEXT NOT NULL,network TEXT NOT NULL,tip TEXT NOT NULL,recipients TEXT NOT NULL,rate TEXT NOT NULL,cap TEXT NOT NULL,psbt TEXT NOT NULL,state TEXT NOT NULL DEFAULT 'prepared')")
+                conn.execute("INSERT INTO plans(id,name,network,tip,recipients,rate,cap,psbt) VALUES('order','multi','regtest','','','2','380',?)", (unsigned,))
+
+            def run(command_name, data=b'', saved=None):
+                if saved is not None:
+                    with sqlite3.connect(db) as conn:
+                        conn.execute("UPDATE plans SET psbt=? WHERE id='order'", (saved,))
+                return subprocess.run([BINARY.with_name('sigmoid-wallet'), '--db', db, command_name, 'order'],
+                                      input=data, capture_output=True, timeout=5)
+            exported = run('export-device')
+            self.assertEqual(exported.returncode, 0, exported.stderr)
+            self.assertEqual(exported.stdout.decode().strip(), unsigned)
+            plan = psbt.PSBT.from_base64(unsigned)
+            summary = exported.stderr.decode().splitlines()
+            self.assertEqual(summary[0], 'Plan order on Bitcoin regtest')
+            self.assertEqual(summary[1], 'Multisig 2 of 3: ' + ' '.join(root.my_fingerprint.hex() for root in roots))
+            paid, kept = [out.script_pubkey.address(net) for out in plan.tx.vout]
+            self.assertTrue(summary[2].startswith(paid) and not summary[2].endswith('change'), summary)
+            self.assertTrue(summary[3].startswith(kept) and summary[3].endswith('change'), summary)
+            self.assertEqual(summary[4], 'Fee  380 sat')
+
+            device = psbt.PSBT.from_base64(exported.stdout.decode().strip())
+            self.assertEqual(device.sign_with(roots[1]), 1)
+            own = invoke(['btc', 'sign', '--network', 'regtest', '--multisig', pair(keys)[0]], unsigned.encode())
+            self.assertEqual(own.returncode, 0, own.stderr)
+            merged = run('combine', own.stdout.strip() + b'\n' + device.to_base64().encode())
+            self.assertEqual(merged.returncode, 0, merged.stderr)
+
+            def changed(edit):
+                request = psbt.PSBT.from_base64(unsigned)
+                edit(request)
+                return request.to_base64()
+
+            def no_script(request):
+                request.inputs[0].witness_script = None
+
+            def no_parent(request):
+                request.inputs[0].non_witness_utxo = None
+
+            def fewer(request):
+                request.inputs[0].bip32_derivations.pop(roots[2].derive('m/48h/1h/0h/2h/0/4').get_public_key())
+
+            def more(request):
+                stranger = bip32.HDKey.from_seed(b'\x09' * 32)
+                request.inputs[0].bip32_derivations[stranger.derive('m/48h/1h/0h/2h/0/4').get_public_key()] = psbt.DerivationPath(stranger.my_fingerprint, bip32.parse_path('m/48h/1h/0h/2h/0/4'))
+
+            def moved(request):
+                scope = request.inputs[0]
+                scope.bip32_derivations = {key: psbt.DerivationPath(origin.fingerprint, origin.derivation[:-1] + [5]) for key, origin in scope.bip32_derivations.items()}
+
+            def other_change(request):
+                request.outputs[1].script_pubkey = dest
+
+            def receive_change(request):
+                out = request.outputs[1]
+                out.bip32_derivations = {key: psbt.DerivationPath(origin.fingerprint, origin.derivation[:-2] + [0, origin.derivation[-1]]) for key, origin in out.bip32_derivations.items()}
+
+            def no_change_script(request):
+                request.outputs[1].witness_script = None
+            for edit in (no_script, no_parent, fewer, more, moved, other_change, receive_change, no_change_script):
+                refused = run('export-device', saved=changed(edit))
+                self.assertEqual(refused.returncode, 1, edit.__name__)
+                self.assertFalse(refused.stdout, edit.__name__)
+
     def test_fund_multisig(self):
         from embit.finalizer import finalize_psbt
         from multisig_check import pair

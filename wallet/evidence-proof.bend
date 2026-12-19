@@ -133,3 +133,69 @@ law accepts_spent:
 def accepts_spent(v, ins, outs, lt, o, vout, id, h):
   %Equal.sym(Maybe<&2, Tx.TxOut>, P.nth(Tx.TxOut, outs, vout), Some{o}, h) : {Bool.and(P.same(id, id), E.spends(_, o)) == True{} : Bool}
   both(P.same(id, id), E.same_out(o, o), PF.refl(id), out_refl(o))
+
+# Every expected entry is in the map with its value.
+def present(m: List<&2, P.Entry>, expected: List<&2, P.Entry>) -> Type:
+  match expected:
+    case Nil{}:
+      Unit
+    case Con{P.Entry{key, value}, rest}:
+      {P.get(m, key) == Some{value} : Maybe<&2, List<&2, Nat>>} & present(m, rest)
+
+def paid(out: Maybe<&2, Tx.TxOut>, script: E.Octets) -> Type:
+  match out:
+    case None{}:
+      Empty
+    case Some{Tx.TxOut{_, raw}}:
+      {raw == script : List<&2, Nat>}
+
+def cosigned(input: Tx.TxIn, m: List<&2, P.Entry>, id: E.Octets, expected: List<&2, P.Entry>, keys: Nat, script: E.Octets) -> Type:
+  match input:
+    case Tx.TxIn{Tx.OutPoint{hash, vout}, _, _, _}:
+      linked(P.in.non_witness_utxo(m), P.in.witness_utxo(m), hash, vout, id) & present(m, expected) & {List.length(&2, P.Derivation, P.in.bip32_derivations(m)) == keys : Nat} & paid(P.in.witness_utxo(m), script)
+
+def holds_eq(+found: Maybe<&2, List<&2, Nat>>, +value: E.Octets, +h: {E.holds(found, value) == True{} : Bool}) -> {found == Some{value} : Maybe<&2, List<&2, Nat>>}:
+  match found:
+    case None{}:
+      no({None{} == Some{value} : Maybe<&2, List<&2, Nat>>}, h)
+    case Some{+x}:
+      %PF.equal(x, value, h) : {Some{x} == Some{_} : Maybe<&2, List<&2, Nat>>}
+      {==}
+
+def carries_present(+m: List<&2, P.Entry>, +expected: List<&2, P.Entry>, +h: {E.carries(m, expected) == True{} : Bool}) -> present(m, expected):
+  match expected:
+    case Nil{}:
+      Unit{}
+    case Con{P.Entry{+key, +value}, +rest}:
+      (holds_eq(P.get(m, key), value, B.eq_true_of_and_left(E.holds(P.get(m, key), value), E.carries(m, rest), h)), carries_present(m, rest, B.eq_true_of_and_right(E.holds(P.get(m, key), value), E.carries(m, rest), h)))
+
+def pays_paid(+out: Maybe<&2, Tx.TxOut>, +script: E.Octets, +h: {E.pays(out, script) == True{} : Bool}) -> paid(out, script):
+  match out:
+    case None{}:
+      no(Empty, h)
+    case Some{Tx.TxOut{v, +raw}}:
+      PF.equal(raw, script, h)
+
+# An accepted multisig input has its parent, every expected cosigner origin and the witness script, no other key, and it spends the expected script.
+law cosigned_package:
+  for +input: Tx.TxIn
+  for +m: List<&2, P.Entry>
+  for +id: E.Octets
+  for +expected: List<&2, P.Entry>
+  for +keys: Nat
+  for +script: E.Octets
+  for +ok: {E.cosigned_input(input, m, id, expected, keys, script) == True{} : Bool}
+  cosigned(input, m, id, expected, keys, script)
+
+def cosigned_package(input, m, id, expected, keys, script, ok):
+  match input:
+    case Tx.TxIn{Tx.OutPoint{+hash, +vout}, s, q, w}:
+      +ev = E.evidence(P.in.non_witness_utxo(m), P.in.witness_utxo(m), hash, vout, id)
+      +ca = E.carries(m, expected)
+      +le = Nat.is_eq(List.length(&2, P.Derivation, P.in.bip32_derivations(m)), keys)
+      +nt = Bool.not(E.claims([], P.in.tap_bip32_derivations(m)))
+      +pa = E.pays(P.in.witness_utxo(m), script)
+      +r1 = B.eq_true_of_and_right(ev, Bool.and(ca, Bool.and(le, Bool.and(nt, pa))), ok)
+      +r2 = B.eq_true_of_and_right(ca, Bool.and(le, Bool.and(nt, pa)), r1)
+      +r3 = B.eq_true_of_and_right(le, Bool.and(nt, pa), r2)
+      (spends_parent(P.in.non_witness_utxo(m), P.in.witness_utxo(m), hash, vout, id, B.eq_true_of_and_left(ev, Bool.and(ca, Bool.and(le, Bool.and(nt, pa))), ok)), (carries_present(m, expected, B.eq_true_of_and_left(ca, Bool.and(le, Bool.and(nt, pa)), r1)), (N.eq_of_is_eq(List.length(&2, P.Derivation, P.in.bip32_derivations(m)), keys, B.eq_true_of_and_left(le, Bool.and(nt, pa), r2)), pays_paid(P.in.witness_utxo(m), script, B.eq_true_of_and_right(nt, pa, r3)))))
