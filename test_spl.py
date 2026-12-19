@@ -10,6 +10,7 @@ from solders.transaction import Transaction
 
 from check import invoke, check_substitution
 from test_profiles import SOL
+from test_sol import check_policy
 
 PROGRAM = Pubkey.from_string('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 ASSOCIATED = Pubkey.from_string('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
@@ -33,6 +34,22 @@ def packet(owner=OWNER, mint=MINT, amount=2**64-1, scale=9, block=BLOCK, change=
 
 
 class Token(unittest.TestCase):
+    def test_policy(self):
+        args = ['sol', 'sign', '--network', 'devnet', '--blockhash', str(BLOCK)]
+        other = Pubkey.from_bytes(bytes([33]) * 32)
+        data = packet(amount=100000)
+        raw = bytearray(base64.b64decode(data[4:]))
+        raw[-12] = 4  # Authority account index.
+        check_policy(self, args, data, packet(amount=90000), str(OWNER), [
+            (packet(amount=100001), b'payment exceeds cap'),
+            (packet(amount=2**64 - 1), b'payment exceeds cap'),
+            (packet(owner=other, amount=1), b'recipient not allowed'),
+            (packet(mint=other, amount=1), b'unknown asset'),
+            (packet(change=(2, ata(other)), amount=1), b'Invalid SPL'),
+            (b'spl:' + base64.b64encode(raw), b'Invalid SPL'),
+            (packet(repeat=2, amount=1), b'single SPL'),
+        ], MINT)
+
     def test_checked(self):
         args = ['sol', 'sign', '--network', 'devnet', '--blockhash', str(BLOCK)]
         unsigned = packet()

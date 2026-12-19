@@ -172,7 +172,7 @@ Use `btc fees` with the same connection flags and `--blocks 6` to request a six-
 
 ## Offline spending policies
 
-**Enrolled signers cannot sign on any current chain route.** Bitcoin, EVM, Solana and Hyperliquid do not yet supply verified payment facts. Review reports this and still prints the diagnostic code for the route. That code cannot authorize signing. Do not enroll a key you need for payments.
+An enrolled signer refuses a request if the route cannot supply verified payment facts. Review can print a diagnostic code in this case. That code cannot authorize signing.
 
 When a route supplies facts, review prints the rules digest and `Spending policy: allowed` or each reason for refusal. It checks the current budget without reserving funds. If only a second approval is missing, review prints the code for the approver. Other denials with facts exit 1 without a code.
 
@@ -309,6 +309,10 @@ Each signer command requires `--network`. Choose `mainnet` explicitly for live t
 
 ### Ethereum and HyperEVM
 
+For spending rules, use the signer's exact checksummed address and `evm:CHAIN` for the network. The signed chain ID must match the selected network. Write recipients as `0x` and 40 lowercase hex digits. The signer reads the address bytes, so checksum case and lowercase give the same recipient. For `evm:CHAIN:native`, the payment is the destination and value in wei. For `evm:CHAIN:erc20:CONTRACT`, use 40 lowercase contract digits without `0x`. The payment is the recipient and base units in the exact `transfer(address,uint256)` call. The signer refuses nonzero native value on a token transfer, other calls, noncanonical arguments and trailing data.
+
+Set `fee` in wei to cover the gas limit times the maximum fee per gas. Include a native asset rule even for tokens. The signer refuses a product above 256 bits when enrolled. The review code binds the entire request, including the nonce. The policy limits the signed instructions. It cannot guarantee what a contract will do.
+
 `eth` and `hype` use the same EIP-55 address at `m/44'/60'/0'/0/0`. For another key, use the same `--path "m/44'/60'/1'/0/7"` on `address`, `review` and `sign`, before `--approve`.
 
 ```sh
@@ -331,6 +335,10 @@ JSON
 
 Run `hype sign --network testnet --approve CODE` with the same input to produce the JSON exchange request with the action, nonce and EIP-712 signature. The signer does not place orders or submit the request. Use [the online wallet](#hypercore-spot-payments) to submit it.
 
+For a spending policy, use the signer's exact EIP-55 address. The example above uses `network hype:testnet`, `asset hype:testnet:spot:7317beb7cceed72ef0b346074cc8e7ab` and `action transfer`. On mainnet use `hype:mainnet` and `hype:mainnet:spot:0d01dc56dcaaca66ad901c959b4011ec`. The signed chain and token must match. The signer refuses other token IDs, even with the same name. Use `0x` and 40 lowercase hex digits for the recipient. Mixed case is invalid. One base unit is 0.00000001 HYPE, so `1.23456789` spends `123456789` units. The signer refuses more than eight decimal places. The action has no signer-controlled fee. Use `fee 0`.
+
+The signed `time` is the nonce. With unchanged rules, an exact replay has the same review code and reserves once. A new nonce requires a new review and a new reservation. The code also covers the original JSON bytes. Different formatting can cause a separate reservation for the same action.
+
 ### Solana
 
 ```sh
@@ -341,6 +349,10 @@ Run `hype sign --network testnet --approve CODE` with the same input to produce 
 Get a recent blockhash from a trusted node on the selected cluster and use it to build the transaction. Set `HASH` to that base58 value for review and signing. Sigmoid checks the message against it. It cannot verify the source or freshness of a blockhash offline. Do not copy it from an untrusted transaction.
 
 The default Ed25519 path is `m/44'/501'/0'/0'`. Use the same `--path` for address derivation and signing. Supply a base64 legacy or v0 transaction with one empty 64-byte signature slot. The derived key must be the fee payer and sole signer. Plain base64 requests allow only native SOL transfers from that account through the System Program. [Classic SPL transfers](#solana-payments) require the `spl:` prefix. Neither format accepts lookup tables or unrelated instructions.
+
+For a spending policy, use `sol:mainnet` or `sol:devnet` and the fee payer's exact, case-sensitive base58 public key. Use the same base58 form for recipients and mints. For `sol:CLUSTER:native`, the signer checks every destination in order and sums all transfers in lamports, including repeated destinations. For `sol:CLUSTER:spl:MINT`, list the **wallet owner**, not the token account. The signer requires one classic `TransferChecked` from the payer's associated account to the owner's associated account for that mint. The payer must authorize it. The signed decimals field does not scale the policy amount: use the integer base units in the instruction. Check current account ownership and mint precision independently.
+
+Include a native rule for fees even for SPL. Both formats cost 5,000 lamports under the current one-signature fee schedule. The signer ignores online fee estimates and rejects compute-budget instructions, account creation and other programs. Do not rely on this cap if the cluster changes its fee schedule.
 
 ## Bitcoin
 

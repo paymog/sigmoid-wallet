@@ -1,5 +1,4 @@
 import Base
-import ../input.bend as Input
 import bend-kit-int@0.2.0.0/int.bend as Int
 
 def digits(s: String) -> Bool:
@@ -28,8 +27,18 @@ def parts(xs: List<&2, String>) -> Maybe<&2, Int.U64>:
 def decode(text: String) -> Maybe<&2, Int.U64>:
   parts(String.split(text, '.'))
 
+def error() -> String:
+  "Expected a HYPE amount in range with at most eight decimal places"
+
+def checked(parsed: Maybe<&2, Int.U64>) -> IO(Int.U64):
+  match parsed:
+    case None{}:
+      IO.die(Int.U64, 1, error())
+    case Some{amount}:
+      IO.pure(Int.U64, amount)
+
 def parse(text: String) -> IO(Int.U64):
-  Input.require(Int.U64, decode(text), "Expected a HYPE amount in range with at most eight decimal places")
+  checked(decode(text))
 
 def spendable(total: Maybe<&2, Int.U64>, hold: Maybe<&2, Int.U64>) -> Maybe<&2, Int.U64>:
   match total hold:

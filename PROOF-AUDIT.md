@@ -68,6 +68,7 @@ Baseline: [f76a113](https://github.com/paymog/sigmoid-wallet/tree/f76a113). The 
 | `evm/frame-proof.bend` | Intent layer. Short and long RLP frame bodies. | A framed body may contain unsupported calls. |
 | `evm/parse-proof.bend` | Intent layer. Guarded parsing and split evidence. | Parsing boundaries do not imply semantic admission. |
 | `evm/transfer-proof.bend` | Intent layer. Integer and address extraction and transfer assembly. | No statement about private-key selection or gas affordability. |
+| `evm/policy-proof.bend` | `policy_matches_preimage` combines both decoder agreements with the exact payment fields and checked gas product for any supplied signer. | Assumes the signer identity, byte conversion and arithmetic. Does not prove contract behavior or IO. |
 | `evm/token-proof.bend` | Intent, exact canonical check and conditional review agreement. `canonical_transfer` accepts reconstructed bytes. | This converse starts from a payment record, not arbitrary raw input through the parser. A contract may return true without paying. |
 | `wallet/evm-auth-proof.bend` | Authorization, exact recovered-sender and signed-packet equality. | Recovery itself is a native effect. Equality does not check a nonce is free. |
 | `wallet/evm-domain-proof.bend` | Authorization and recovery. Chain and genesis match both ways. Genesis reachability is conditional. | A trusted starting hash and a complete observation window are separate requirements. |
@@ -83,6 +84,7 @@ Baseline: [f76a113](https://github.com/paymog/sigmoid-wallet/tree/f76a113). The 
 | `sol/asset-proof.bend` | Authorization, exact comparison of mint, owner and precision. | Program ownership, state and RPC authenticity are not part of that equality. |
 | `sol/build-proof.bend` | Intent, exact field projections for fixed-width keys and blockhash. Approval scopes distinguish two clusters. | No guarantee that the supplied blockhash came from that cluster. |
 | `sol/instruction-proof.bend` | Intent layer. Native instruction parsing and truncation. | Does not establish SPL authorization. |
+| `sol/policy-proof.bend` | For successful native parses, the full instruction vector maps to ordered payments. For a valid checked encoding, the signed mint, owner and units determine the token payment. Both set the one-signature fee. | Assumes correctly derived accounts and the current fee schedule. Does not prove live ownership, ATA derivation or IO. |
 | `sol/request-proof.bend` | Intent layer. Native preparation agrees with the request specification. | Caller-selected payer and trusted blockhash still need checks. |
 | `sol/returned-proof.bend` | Authorization, exact canonical return and conditional saved-message recovery. | The 64-byte signature premise is a length check, not Ed25519 verification. |
 | `sol/token-proof.bend` | Intent, conditional checked-transfer agreement and acceptance of constructed messages. | The same supplied record drives both sides. No proof derives the record from raw bytes or verifies the foreign curve predicate. |
@@ -97,5 +99,6 @@ Baseline: [f76a113](https://github.com/paymog/sigmoid-wallet/tree/f76a113). The 
 | `hype/asset-proof.bend` | Authorization, exact matching against reviewable metadata. | A proxy can misreport metadata. |
 | `hype/attempt-proof.bend` | Lifecycle trace. `once_if_requested` counts decisions starting unposted across arbitrary submit/status commands. | A decision is not an HTTP delivery. Lost replies do not prove settlement. |
 | `hype/build-proof.bend` | Intent, exact offline action construction. | Correct wire fields do not prove balance after holds or timestamp freshness. |
+| `hype/policy-proof.bend` | `spot_policy` assumes the eight-place decimal specification returns a nonzero U64. Widening preserves its value. The gate receives the signer, network, token ID, destination, units and zero fee. Only its continuation supplies the typed action and nonce to the signature provider. `recover_facts` recovers the payment decision inputs from every generated preimage and the signer. | Assumes the checked U64 reader, validated action and correct IO gate. Does not prove JSON parsing, cryptography or exchange fees. |
 
 No module alone proves a wallet-wide invariant. In particular the public build omits secrets by construction, not by a theorem. The CI verdict covers checked Bend definitions, not the shell allowlist, generated native code, storage engine, RPC observations or a user's interpretation of the display.
