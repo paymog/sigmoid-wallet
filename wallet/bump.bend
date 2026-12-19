@@ -7,8 +7,7 @@ import ./watch.bend as Watch
 import ./quote.bend as Quote
 import ./sigcheck.bend as Sigcheck
 import ./profile.bend as Profile
-import ./multifund.bend as MF
-import ./returned.bend as Returned
+import ./relay.bend as Relay
 import ../bitcoin/tx.bend as Tx
 import ../bitcoin/psbt.bend as P
 import ../btc/intent.bend as Intent
@@ -40,27 +39,12 @@ def make(out: Tx.TxOut, inputs: List<&2, Tx.TxIn>, recipients: List<&2, Tx.TxOut
   tap = Nat.is_eq(Tx.len(script), 34n)
   Input.require(Tx.Tx, R.bump(R.Original{inputs, recipients, script, value, old}, paid, next, cap, tap), "Nonreplaceable payment, fee outside limits or insufficient change")
 
-def scripted(script: Maybe<&2, List<&2, Nat>>, +count: Nat, +outs: List<&2, Tx.TxOut>) -> Nat:
-  match script:
-    case None{}:
-      Payment.weight(count, 0n, outs)
-    case Some{+s}:
-      MF.weight(count, Returned.threshold(s), Tx.len(s), outs)
-
-# A multisig plan carries its witness script in each input map.
-def units(maps: List<&2, List<&2, P.Entry>>, +count: Nat, +outs: List<&2, Tx.TxOut>) -> Nat:
-  match maps:
-    case Nil{}:
-      Payment.weight(count, 0n, outs)
-    case Con{m, _}:
-      scripted(P.get(m, [5n]), count, outs)
-
 def build(saved: P.Psbt, tx: Tx.Tx, intent: String, +next: Tx.Sats, +cap: Tx.Sats, increment: Nat) -> IO(String):
   P.Psbt{_, +maps, metadata} = saved
   Tx.Tx{_, +ins, +outs, _} = tx
   +count = Nat.sub(List.length(&2, Tx.TxOut, outs), 1n)
   +recipients = List.take(&2, Tx.TxOut, outs, count)
-  +units = units(maps, List.length(&2, Tx.TxIn, ins), outs)
+  +units = Relay.units(maps, List.length(&2, Tx.TxIn, ins), outs)
   do IO<String>:
     Input.check(String.eq(Decode.hex_encode(Tx.outs(recipients)), intent), "No wallet change or recipient mismatch")
     change : Tx.TxOut <- last(List.drop(&2, Tx.TxOut, outs, count))
@@ -68,7 +52,7 @@ def build(saved: P.Psbt, tx: Tx.Tx, intent: String, +next: Tx.Sats, +cap: Tx.Sat
     sum : Int.U64 <- Input.require(Int.U64, Intent.total(prev), "Invalid funding amount")
     +paid : Tx.Sats = Payment.halves(sum)
     +old : Tx.Sats <- fee(paid, outs)
-    Input.check(Int.U64.is_le(Int.U64.add(Intent.amount(old), Payment.cost(increment, units)), Intent.amount(next)), "Fee increase below relay minimum")
+    Input.check(Relay.accepts(old, next, increment, units), "Fee increase below relay minimum")
     updated : Tx.Tx <- make(change, ins, recipients, paid, old, next, cap)
     return P.serialize.base64(P.Psbt{[P.Entry{[0n], Tx.serialize.legacy(updated)}], maps, metadata})
 
