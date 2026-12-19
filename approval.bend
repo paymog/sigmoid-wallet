@@ -46,7 +46,7 @@ def sign(mode: Policy.Mode, +rules: R.Rules, e: Maybe<&2, G.Evidence>, next: G.R
     case Policy.Review{}:
       IO.die(Unit, 1, "Review cannot reserve")
     case Policy.Sign{+code}:
-      Explain.evaluate(Unit, e, rules, code, refuse, id => w => _ => Usage.reserve(rules, id, w, code), next)
+      Explain.evaluate(Unit, e, rules, code, refuse, id => w => fee => _ => Usage.reserve(rules, id, w, fee, code), next)
 
 def enrolled(+mode: Policy.Mode, +request: Policy.Request, hash: String, +rules: R.Rules, +e: Maybe<&2, G.Evidence>, send: Unit -> IO(Unit)) -> IO(Unit):
   G.authorize(IO(Unit), request, mode, b => next => review(Policy.header(request) ++ "\nSpending policy SHA-256: " ++ hash, b, next),

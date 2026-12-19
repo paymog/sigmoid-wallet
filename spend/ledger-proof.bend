@@ -109,8 +109,9 @@ def total(xs: D.Entries, +id: String, +now: Nat) -> Nat:
   match xs:
     case Nil{}:
       0n
-    case D.Entry{t, name, w, _} <> rest:
-      contribution(Bool.and(String.eq(name, id), D.active(t, now)), w, total(rest, id, now))
+    case D.Entry{+t, +name, w, +fee, _} <> rest:
+      contribution(Bool.and(String.eq(D.target(name, fee), id), D.active(t, now)), fee,
+        contribution(Bool.and(String.eq(name, id), D.active(t, now)), w, total(rest, id, now)))
 
 def include(+yes: Bool, +w: Word(256n), +m: Maybe<&2, Word(256n)>, +p: Nat, +h: exact(256n, m, p)) ->
   exact(256n, D.include(yes, w, m), contribution(yes, w, p)):
@@ -124,8 +125,12 @@ def used(+xs: D.Entries, +id: String, +t: Nat) -> exact(256n, D.used(xs, id, t),
   match xs:
     case Nil{}:
       L.word_zero_nat(256n)
-    case D.Entry{+s, +name, +w, _} <> +rest:
-      include(Bool.and(String.eq(name, id), D.active(s, t)), w, D.used(rest, id, t), total(rest, id, t), used(rest, id, t))
+    case D.Entry{+s, +name, +w, +fee, _} <> +rest:
+      +pay = Bool.and(String.eq(name, id), D.active(s, t))
+      +m = D.used(rest, id, t)
+      +p = total(rest, id, t)
+      include(Bool.and(String.eq(D.target(name, fee), id), D.active(s, t)), fee, D.include(pay, w, m), contribution(pay, w, p),
+        include(pay, w, m, p, used(rest, id, t)))
 
 def appended(result: D.Outcome) -> Bool:
   match result:
@@ -158,24 +163,72 @@ def check(+m: Maybe<&2, Word(256n)>, +p: Nat, +cap: Word(256n), +h: exact(256n, 
       %L.word_cmp_nat(256n, w, cap) : {appended(D.check(Some{w}, cap)) == Cmp.is_le(_) : Bool}
       compare(Cmp.is_le(Word.cmp(256n, w, cap)))
 
+def both(+out: D.Outcome, +other: D.Outcome) ->
+  {appended(D.both(out, _ => other)) == Bool.and(appended(out), appended(other)) : Bool}:
+  match out:
+    case D.Append{}:
+      {==}
+    case D.Duplicate{}:
+      {==}
+    case D.Refuse{_}:
+      {==}
+
+def fits(~daily: String -> Word(256n), +next: D.Entries, +t: Nat, +id: String) -> Bool:
+  Nat.is_le(total(next, id, t), value(daily(id)))
+
+def budget(~daily: String -> Word(256n), +next: D.Entries, +t: Nat, +id: String) ->
+  {appended(D.check(D.used(next, id, t), daily(id))) == fits(~daily, next, t, id) : Bool}:
+  check(D.used(next, id, t), total(next, id, t), daily(id), used(next, id, t))
+
+def twice(+b: Bool) -> {b == Bool.and(b, b) : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def budgets(~daily: String -> Word(256n), +same: Bool, +next: D.Entries, +t: Nat, +id: String, +dest: String,
+  +eq: {String.eq(id, dest) == same : Bool}) ->
+  {appended(D.budgets(same, next, t, id, dest, daily(id), daily(dest))) == Bool.and(fits(~daily, next, t, id), fits(~daily, next, t, dest)) : Bool}:
+  match same:
+    case True{}:
+      +b = fits(~daily, next, t, id)
+      %S.eq_of_eq_true(id, dest, eq) : {appended(D.check(D.used(next, id, t), daily(id))) == Bool.and(b, fits(~daily, next, t, _)) : Bool}
+      Equal.trans(Bool, appended(D.check(D.used(next, id, t), daily(id))), b, Bool.and(b, b), budget(~daily, next, t, id), twice(b))
+    case False{}:
+      +a = D.check(D.used(next, id, t), daily(id))
+      +b = D.check(D.used(next, dest, t), daily(dest))
+      %budget(~daily, next, t, id) : {appended(D.both(a, _ => b)) == Bool.and(_, fits(~daily, next, t, dest)) : Bool}
+      %budget(~daily, next, t, dest) : {appended(D.both(a, _ => b)) == Bool.and(appended(a), _) : Bool}
+      both(a, b)
+
+def attempt(~daily: String -> Word(256n), +xs: D.Entries, e: D.Entry) -> D.Outcome:
+  D.Entry{t, +name, w, +fee, code} = e
+  D.reserve(xs, daily(name), daily(D.target(name, fee)), D.Entry{t, name, w, fee, code})
+
 law fresh_exactly:
+  for ~daily: String -> Word(256n)
   for +xs: D.Entries
-  for +cap: Word(256n)
   for +t: Nat
   for +id: String
   for +w: Word(256n)
+  for +fee: Word(256n)
   for +code: String
   for +time: N.le(D.last(xs), t)
-  for +fresh: {D.lookup(xs, id, w, code) == D.Fresh{} : D.Identity}
-  {appended(D.reserve(xs, cap, D.Entry{t, id, w, code})) == Nat.is_le(Nat.add(value(w), total(xs, id, t)), value(cap)) : Bool}
+  for +fresh: {D.lookup(xs, id, w, fee, code) == D.Fresh{} : D.Identity}
+  {appended(attempt(~daily, xs, D.Entry{t, id, w, fee, code})) == Bool.and(
+    fits(~daily, D.Entry{t, id, w, fee, code} <> xs, t, id), fits(~daily, D.Entry{t, id, w, fee, code} <> xs, t, D.target(id, fee))) : Bool}
 
-def fresh_exactly(xs, cap, t, id, w, code, time, fresh):
-  +sum = Nat.add(value(w), total(xs, id, t))
+def fresh_exactly(daily, xs, t, id, w, fee, code, time, fresh):
+  +dest = D.target(id, fee)
+  +next : D.Entries = D.Entry{t, id, w, fee, code} <> xs
+  +out = D.budgets(String.eq(id, dest), next, t, id, dest, daily(id), daily(dest))
+  +ok = Bool.and(fits(~daily, next, t, id), fits(~daily, next, t, dest))
   %Equal.sym(Bool, Nat.is_le(D.last(xs), t), True{}, time) :
-    {appended(D.decide(_, D.lookup(xs, id, w, code), xs, cap, id, t, w)) == Nat.is_le(sum, value(cap)) : Bool}
-  %Equal.sym(D.Identity, D.lookup(xs, id, w, code), D.Fresh{}, fresh) :
-    {appended(D.decide(True{}, _, xs, cap, id, t, w)) == Nat.is_le(sum, value(cap)) : Bool}
-  check(F.add(w, D.used(xs, id, t)), sum, cap, add(w, D.used(xs, id, t), total(xs, id, t), used(xs, id, t)))
+    {appended(D.decide(_, D.lookup(xs, id, w, fee, code), _ => out)) == ok : Bool}
+  %Equal.sym(D.Identity, D.lookup(xs, id, w, fee, code), D.Fresh{}, fresh) :
+    {appended(D.decide(True{}, _, _ => out)) == ok : Bool}
+  budgets(~daily, String.eq(id, dest), next, t, id, dest, {==})
 
 def shrink(same: Bool, before: Bool, after: Bool, +w: Word(256n), +x: Nat, +y: Nat, +h: N.le(y, x),
   implies: {after == True{} : Bool} -> {before == True{} : Bool}) ->
@@ -198,9 +251,15 @@ def decay(+xs: D.Entries, +id: String, +t: Nat, +now: Nat, +later: N.le(t, now))
   match xs:
     case Nil{}:
       N.le_refl(0n)
-    case D.Entry{+s, +name, +w, _} <> +rest:
-      shrink(String.eq(name, id), D.active(s, t), D.active(s, now), w, total(rest, id, t), total(rest, id, now),
-        decay(rest, id, t, now, later), h => N.lt_of_le_of_lt(t, now, Nat.add(s, 86400n), later, h))
+    case D.Entry{+s, +name, +w, +fee, _} <> +rest:
+      +same = String.eq(name, id)
+      +a = D.active(s, t)
+      +b = D.active(s, now)
+      +x = total(rest, id, t)
+      +y = total(rest, id, now)
+      +h = shrink(same, a, b, w, x, y, decay(rest, id, t, now, later), z => N.lt_of_le_of_lt(t, now, Nat.add(s, 86400n), later, z))
+      shrink(String.eq(D.target(name, fee), id), a, b, fee, contribution(Bool.and(same, a), w, x), contribution(Bool.and(same, b), w, y),
+        h, z => N.lt_of_le_of_lt(t, now, Nat.add(s, 86400n), later, z))
 
 def impossible_true(+b: Bool, +h: {False{} == True{} : Bool}) -> {b == True{} : Bool}:
   match b:
@@ -209,22 +268,17 @@ def impossible_true(+b: Bool, +h: {False{} == True{} : Bool}) -> {b == True{} : 
     case False{}:
       h
 
-def permits(ok: Bool, key: D.Identity, +xs: D.Entries, +cap: Word(256n), +name: String, +t: Nat, +w: Word(256n),
-  +yes: {appended(D.decide(ok, key, xs, cap, name, t, w)) == True{} : Bool}) ->
-  {ok == True{} : Bool} & N.le(Nat.add(value(w), total(xs, name, t)), value(cap)):
+def permits(+ok: Bool, +key: D.Identity, +out: D.Outcome, +yes: {appended(D.decide(ok, key, _ => out)) == True{} : Bool}) ->
+  {ok == True{} : Bool} & {appended(out) == True{} : Bool}:
   match ok key:
     case False{} _:
-      (yes, impossible_true(Nat.is_le(Nat.add(value(w), total(xs, name, t)), value(cap)), yes))
+      (yes, impossible_true(appended(out), yes))
     case True{} D.Same{}:
-      ({==}, impossible_true(Nat.is_le(Nat.add(value(w), total(xs, name, t)), value(cap)), yes))
+      ({==}, impossible_true(appended(out), yes))
     case True{} D.Conflict{}:
-      ({==}, impossible_true(Nat.is_le(Nat.add(value(w), total(xs, name, t)), value(cap)), yes))
+      ({==}, impossible_true(appended(out), yes))
     case True{} D.Fresh{}:
-      +p = total(xs, name, t)
-      +m = D.used(xs, name, t)
-      +e = check(F.add(w, m), Nat.add(value(w), p), cap, add(w, m, p, used(xs, name, t)))
-      ({==}, Equal.trans(Bool, Nat.is_le(Nat.add(value(w), p), value(cap)), appended(D.check(F.add(w, m), cap)), True{},
-        Equal.sym(Bool, appended(D.check(F.add(w, m), cap)), Nat.is_le(Nat.add(value(w), p), value(cap)), e), yes))
+      ({==}, yes)
 
 def at_last(~daily: String -> Word(256n), +xs: D.Entries, +id: String) -> Data:
   N.le(total(xs, id, D.last(xs)), value(daily(id)))
@@ -233,39 +287,58 @@ def later(~daily: String -> Word(256n), +xs: D.Entries, +id: String, +t: Nat, +t
   +h: at_last(~daily, xs, id)) -> N.le(total(xs, id, t), value(daily(id))):
   N.le_trans(total(xs, id, t), total(xs, id, D.last(xs)), value(daily(id)), decay(xs, id, D.last(xs), t, time), h)
 
-def inserted(~daily: String -> Word(256n), same: Bool, active: Bool, +xs: D.Entries, +id: String, +t: Nat, +name: String, +w: Word(256n),
-  +eq: {String.eq(name, id) == same : Bool}, +h: at_last(~daily, xs, id),
-  proof: N.le(D.last(xs), t) & N.le(Nat.add(value(w), total(xs, name, t)), value(daily(name)))) ->
-  N.le(contribution(Bool.and(same, active), w, total(xs, id, t)), value(daily(id))):
-  match same active:
-    case False{} _:
-      (time, _) = proof
-      later(~daily, xs, id, t, time, h)
-    case True{} False{}:
-      (time, _) = proof
-      later(~daily, xs, id, t, time, h)
-    case True{} True{}:
-      (_, bound) = proof
-      %S.eq_of_eq_true(name, id, eq) : N.le(Nat.add(value(w), total(xs, _, t)), value(daily(_)))
-      bound
+def inserted(~daily: String -> Word(256n), +pay: Bool, +cost: Bool, +xs: D.Entries, +id: String, +t: Nat, +name: String,
+  +w: Word(256n), +fee: Word(256n), +code: String, +a: {String.eq(name, id) == pay : Bool}, +b: {String.eq(D.target(name, fee), id) == cost : Bool},
+  +old: {fits(~daily, xs, t, id) == True{} : Bool},
+  +ok: {Bool.and(fits(~daily, D.Entry{t, name, w, fee, code} <> xs, t, name), fits(~daily, D.Entry{t, name, w, fee, code} <> xs, t, D.target(name, fee))) == True{} : Bool}) ->
+  {fits(~daily, D.Entry{t, name, w, fee, code} <> xs, t, id) == True{} : Bool}:
+  match pay cost:
+    case True{} _:
+      +next : D.Entries = D.Entry{t, name, w, fee, code} <> xs
+      %S.eq_of_eq_true(name, id, a) : {fits(~daily, next, t, _) == True{} : Bool}
+      B.eq_true_of_and_left(fits(~daily, next, t, name), fits(~daily, next, t, D.target(name, fee)), ok)
+    case False{} True{}:
+      +next : D.Entries = D.Entry{t, name, w, fee, code} <> xs
+      %S.eq_of_eq_true(D.target(name, fee), id, b) : {fits(~daily, next, t, _) == True{} : Bool}
+      B.eq_true_of_and_right(fits(~daily, next, t, name), fits(~daily, next, t, D.target(name, fee)), ok)
+    case False{} False{}:
+      +p = total(xs, id, t)
+      +active = D.active(t, t)
+      %Equal.sym(Bool, String.eq(D.target(name, fee), id), False{}, b) :
+        N.le(contribution(Bool.and(_, active), fee, contribution(Bool.and(String.eq(name, id), active), w, p)), value(daily(id)))
+      %Equal.sym(Bool, String.eq(name, id), False{}, a) : N.le(contribution(Bool.and(_, active), w, p), value(daily(id)))
+      old
 
-def step(~daily: String -> Word(256n), +out: D.Outcome, +xs: D.Entries, +id: String, +t: Nat, +name: String, +w: Word(256n), +code: String,
-  +h: at_last(~daily, xs, id), +eq: {D.reserve(xs, daily(name), D.Entry{t, name, w, code}) == out : D.Outcome}) ->
-  at_last(~daily, D.apply(out, xs, D.Entry{t, name, w, code}), id):
+def permitted(~daily: String -> Word(256n), +xs: D.Entries, +id: String, +t: Nat, +name: String, +w: Word(256n), +fee: Word(256n), +code: String,
+  +h: at_last(~daily, xs, id), proof: N.le(D.last(xs), t) & {appended(D.budgets(String.eq(name, D.target(name, fee)),
+    D.Entry{t, name, w, fee, code} <> xs, t, name, D.target(name, fee), daily(name), daily(D.target(name, fee)))) == True{} : Bool}) ->
+  at_last(~daily, D.Entry{t, name, w, fee, code} <> xs, id):
+  (time, fit) = proof
+  +next : D.Entries = D.Entry{t, name, w, fee, code} <> xs
+  +dest = D.target(name, fee)
+  +same = String.eq(name, dest)
+  +checked = D.budgets(same, next, t, name, dest, daily(name), daily(dest))
+  +ok = Bool.and(fits(~daily, next, t, name), fits(~daily, next, t, dest))
+  +both_fit = Equal.trans(Bool, ok, appended(checked), True{}, Equal.sym(Bool, appended(checked), ok, budgets(~daily, same, next, t, name, dest, {==})), fit)
+  inserted(~daily, String.eq(name, id), String.eq(dest, id), xs, id, t, name, w, fee, code, {==}, {==}, later(~daily, xs, id, t, time, h), both_fit)
+
+def step(~daily: String -> Word(256n), +out: D.Outcome, +xs: D.Entries, +id: String, +t: Nat, +name: String, +w: Word(256n), +fee: Word(256n), +code: String,
+  +h: at_last(~daily, xs, id), +eq: {attempt(~daily, xs, D.Entry{t, name, w, fee, code}) == out : D.Outcome}) ->
+  at_last(~daily, D.apply(out, xs, D.Entry{t, name, w, fee, code}), id):
   match out:
     case D.Duplicate{}:
       h
     case D.Refuse{_}:
       h
     case D.Append{}:
-      +e : D.Entry = D.Entry{t, name, w, code}
-      +yes = Equal.cong(D.Outcome, Bool, appended, D.reserve(xs, daily(name), e), D.Append{}, eq)
-      inserted(~daily, String.eq(name, id), D.active(t, t), xs, id, t, name, w, {==}, h,
-        permits(Nat.is_le(D.last(xs), t), D.lookup(xs, name, w, code), xs, daily(name), name, t, w, yes))
-
-def attempt(~daily: String -> Word(256n), +xs: D.Entries, e: D.Entry) -> D.Outcome:
-  D.Entry{t, +name, w, code} = e
-  D.reserve(xs, daily(name), D.Entry{t, name, w, code})
+      +e : D.Entry = D.Entry{t, name, w, fee, code}
+      +next : D.Entries = e <> xs
+      +dest = D.target(name, fee)
+      +same = String.eq(name, dest)
+      +checked = D.budgets(same, next, t, name, dest, daily(name), daily(dest))
+      +yes = Equal.cong(D.Outcome, Bool, appended, attempt(~daily, xs, e), D.Append{}, eq)
+      permitted(~daily, xs, id, t, name, w, fee, code, h,
+        permits(Nat.is_le(D.last(xs), t), D.lookup(xs, name, w, fee, code), checked, yes))
 
 def trace(~daily: String -> Word(256n), attempts: D.Entries, +xs: D.Entries) -> D.Entries:
   match attempts:
@@ -279,10 +352,10 @@ def invariant(~daily: String -> Word(256n), +attempts: D.Entries, +xs: D.Entries
   match attempts:
     case Nil{}:
       h
-    case D.Entry{+t, +name, +w, +code} <> +rest:
-      +e : D.Entry = D.Entry{t, name, w, code}
+    case D.Entry{+t, +name, +w, +fee, +code} <> +rest:
+      +e : D.Entry = D.Entry{t, name, w, fee, code}
       +out = attempt(~daily, xs, e)
-      invariant(~daily, rest, D.apply(out, xs, e), id, step(~daily, out, xs, id, t, name, w, code, h, {==}))
+      invariant(~daily, rest, D.apply(out, xs, e), id, step(~daily, out, xs, id, t, name, w, fee, code, h, {==}))
 
 law rolling_cap:
   for ~daily: String -> Word(256n)
@@ -312,26 +385,106 @@ def effect(result, xs, e):
     case D.Refuse{_}:
       {==}
 
+def join(added: D.Entries, xs: D.Entries) -> D.Entries:
+  List.append(&2, D.Entry, added, xs)
+
+def absent(xs: D.Entries, +code: String) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case D.Entry{_, _, _, _, key} <> rest:
+      Bool.and(Bool.not(String.eq(key, code)), absent(rest, code))
+
+def skip(+same: Bool, +match_id: D.Identity, +rest: D.Identity, +no: {Bool.not(same) == True{} : Bool}) ->
+  {Bool.pick(Unit -> D.Identity, same, _ => match_id, _ => rest)(Unit{}) == rest : D.Identity}:
+  match same:
+    case False{}:
+      {==}
+    case True{}:
+      %no : {Bool.pick(Unit -> D.Identity, _, _ => match_id, _ => rest)(Unit{}) == rest : D.Identity}
+      {==}
+
+law identity:
+  for +before: D.Entries
+  for +after: D.Entries
+  for +t: Nat
+  for +name: String
+  for +amount: Word(256n)
+  for +cost: Word(256n)
+  for +id: String
+  for +w: Word(256n)
+  for +fee: Word(256n)
+  for +code: String
+  for +first: {absent(before, code) == True{} : Bool}
+  {D.lookup(join(before, D.Entry{t, name, amount, cost, code} <> after), id, w, fee, code) ==
+    Bool.pick(D.Identity, String.eq(name, id) && Nat.is_eq(value(amount), value(w)) && Nat.is_eq(value(cost), value(fee)), D.Same{}, D.Conflict{}) : D.Identity}
+
+def identity(before, after, t, name, amount, cost, id, w, fee, code, first):
+  match before:
+    case Nil{}:
+      +pay = Cmp.is_eq(Word.cmp(256n, amount, w))
+      +charge = Cmp.is_eq(Word.cmp(256n, cost, fee))
+      +found = Bool.pick(D.Identity, String.eq(name, id) && pay && charge, D.Same{}, D.Conflict{})
+      +spec = Bool.pick(D.Identity, String.eq(name, id) && Nat.is_eq(value(amount), value(w)) && Nat.is_eq(value(cost), value(fee)), D.Same{}, D.Conflict{})
+      %S.eq_refl_sym(code) : {Bool.pick(Unit -> D.Identity, _, _ => Bool.pick(D.Identity, String.eq(name, id) && Cmp.is_eq(Word.cmp(256n, amount, w)) && Cmp.is_eq(Word.cmp(256n, cost, fee)), D.Same{}, D.Conflict{}), _ => D.lookup(after, id, w, fee, code))(Unit{}) == spec : D.Identity}
+      %L.word_cmp_nat(256n, amount, w) : {found == Bool.pick(D.Identity, String.eq(name, id) && Cmp.is_eq(_) && Nat.is_eq(value(cost), value(fee)), D.Same{}, D.Conflict{}) : D.Identity}
+      %L.word_cmp_nat(256n, cost, fee) : {found == Bool.pick(D.Identity, String.eq(name, id) && pay && Cmp.is_eq(_), D.Same{}, D.Conflict{}) : D.Identity}
+      {==}
+    case D.Entry{_, +a, +b, +c, +key} <> +rest:
+      +same = String.eq(key, code)
+      +xs = join(rest, D.Entry{t, name, amount, cost, code} <> after)
+      +tail = D.lookup(xs, id, w, fee, code)
+      +found = Bool.pick(D.Identity, String.eq(a, id) && Cmp.is_eq(Word.cmp(256n, b, w)) && Cmp.is_eq(Word.cmp(256n, c, fee)), D.Same{}, D.Conflict{})
+      +spec = Bool.pick(D.Identity, String.eq(name, id) && Nat.is_eq(value(amount), value(w)) && Nat.is_eq(value(cost), value(fee)), D.Same{}, D.Conflict{})
+      Equal.trans(D.Identity, Bool.pick(Unit -> D.Identity, same, _ => found, _ => tail)(Unit{}), tail, spec,
+        skip(same, found, tail, B.eq_true_of_and_left(Bool.not(same), absent(rest, code), first)),
+        identity(rest, after, t, name, amount, cost, id, w, fee, code, B.eq_true_of_and_right(Bool.not(same), absent(rest, code), first)))
+
 law replay:
   for +xs: D.Entries
   for +cap: Word(256n)
+  for +budget: Word(256n)
   for +t: Nat
   for +id: String
   for +w: Word(256n)
+  for +fee: Word(256n)
   for +code: String
   for +time: N.le(D.last(xs), t)
-  for +same: {D.lookup(xs, id, w, code) == D.Same{} : D.Identity}
-  {D.reserve(xs, cap, D.Entry{t, id, w, code}) == D.Duplicate{} : D.Outcome}
+  for +key: {D.lookup(xs, id, w, fee, code) == D.Same{} : D.Identity}
+  {D.reserve(xs, cap, budget, D.Entry{t, id, w, fee, code}) == D.Duplicate{} : D.Outcome}
 
-def replay(xs, cap, t, id, w, code, time, same):
+def replay(xs, cap, budget, t, id, w, fee, code, time, key):
+  +dest = D.target(id, fee)
+  +next : D.Entries = D.Entry{t, id, w, fee, code} <> xs
+  +out = D.budgets(String.eq(id, dest), next, t, id, dest, cap, budget)
   %Equal.sym(Bool, Nat.is_le(D.last(xs), t), True{}, time) :
-    {D.decide(_, D.lookup(xs, id, w, code), xs, cap, id, t, w) == D.Duplicate{} : D.Outcome}
-  %Equal.sym(D.Identity, D.lookup(xs, id, w, code), D.Same{}, same) :
-    {D.decide(True{}, _, xs, cap, id, t, w) == D.Duplicate{} : D.Outcome}
+    {D.decide(_, D.lookup(xs, id, w, fee, code), _ => out) == D.Duplicate{} : D.Outcome}
+  %Equal.sym(D.Identity, D.lookup(xs, id, w, fee, code), D.Same{}, key) :
+    {D.decide(True{}, _, _ => out) == D.Duplicate{} : D.Outcome}
   {==}
 
-def join(added: D.Entries, xs: D.Entries) -> D.Entries:
-  List.append(&2, D.Entry, added, xs)
+law conflict:
+  for +xs: D.Entries
+  for +cap: Word(256n)
+  for +budget: Word(256n)
+  for +t: Nat
+  for +id: String
+  for +w: Word(256n)
+  for +fee: Word(256n)
+  for +code: String
+  for +time: N.le(D.last(xs), t)
+  for +key: {D.lookup(xs, id, w, fee, code) == D.Conflict{} : D.Identity}
+  {D.reserve(xs, cap, budget, D.Entry{t, id, w, fee, code}) == D.Refuse{"conflicting reservation identity"} : D.Outcome}
+
+def conflict(xs, cap, budget, t, id, w, fee, code, time, key):
+  +dest = D.target(id, fee)
+  +next : D.Entries = D.Entry{t, id, w, fee, code} <> xs
+  +out = D.budgets(String.eq(id, dest), next, t, id, dest, cap, budget)
+  %Equal.sym(Bool, Nat.is_le(D.last(xs), t), True{}, time) :
+    {D.decide(_, D.lookup(xs, id, w, fee, code), _ => out) == D.Refuse{"conflicting reservation identity"} : D.Outcome}
+  %Equal.sym(D.Identity, D.lookup(xs, id, w, fee, code), D.Conflict{}, key) :
+    {D.decide(True{}, _, _ => out) == D.Refuse{"conflicting reservation identity"} : D.Outcome}
+  {==}
 
 def additions(~daily: String -> Word(256n), attempts: D.Entries, +xs: D.Entries, +acc: D.Entries) -> D.Entries:
   match attempts:
@@ -397,24 +550,27 @@ def final_word(+s: String, +ok: {word(s) == True{} : Bool}) -> {String.split(s, 
     Equal.trans(RP.Lines, String.split(s ++ "", ' '), [s ++ ""], [s], e, Equal.cong(String, RP.Lines, x => [x], s ++ "", s, RP.empty(s))))
 
 def readable(e: D.Entry) -> Type:
-  D.Entry{+t, id, +w, code} = e
+  D.Entry{+t, id, +w, +fee, code} = e
   ({word(Nat.show(t)) == True{} : Bool} & {word(id) == True{} : Bool}) &
-  (({word(F.decimal(w)) == True{} : Bool} & {word(code) == True{} : Bool}) &
-  ({Nat.read(Nat.show(t)) == Some{t} : Maybe<&2, Nat>} & {R.limit(F.decimal(w)) == Some{w} : Maybe<&2, Word(256n)>}))
+  (({word(F.decimal(w)) == True{} : Bool} & {word(F.decimal(fee)) == True{} : Bool} & {word(code) == True{} : Bool}) &
+  ({Nat.read(Nat.show(t)) == Some{t} : Maybe<&2, Nat>} & {R.limit(F.decimal(w)) == Some{w} : Maybe<&2, Word(256n)>} & {R.limit(F.decimal(fee)) == Some{fee} : Maybe<&2, Word(256n)>}))
 
 def entry(+e: D.Entry, h: readable(e)) -> {D.entry(String.split(D.line(e), ' ')) == Some{e} : Maybe<&2, D.Entry>}:
   match e:
-    case D.Entry{+t, +id, +w, +code}:
-      ((ht, hi), ((hw, hc), (rt, rw))) = h
+    case D.Entry{+t, +id, +w, +fee, +code}:
+      ((ht, hi), ((hw, hf, hc), (rt, rw, rf))) = h
       +a = Nat.show(t)
       +b = F.decimal(w)
-      +p = split(b, code, [code], hw, final_word(code, hc))
-      +q = split(id, b ++ (" " ++ code), [b, code], hi, p)
-      +r = split(a, id ++ (" " ++ (b ++ (" " ++ code))), [id, b, code], ht, q)
-      +x : D.Entry = D.Entry{t, id, w, code}
-      %Equal.sym(RP.Lines, String.split(D.line(x), ' '), [a, id, b, code], r) : {D.entry(_) == Some{x} : Maybe<&2, D.Entry>}
-      %Equal.sym(Maybe<&2, Nat>, Nat.read(a), Some{t}, rt) : {D.fields(_, id, R.limit(b), code) == Some{x} : Maybe<&2, D.Entry>}
-      %Equal.sym(Maybe<&2, Word(256n)>, R.limit(b), Some{w}, rw) : {D.fields(Some{t}, id, _, code) == Some{x} : Maybe<&2, D.Entry>}
+      +c = F.decimal(fee)
+      +cost = c ++ (" " ++ code)
+      +p = split(b, cost, [c, code], hw, split(c, code, [code], hf, final_word(code, hc)))
+      +q = split(id, b ++ (" " ++ cost), [b, c, code], hi, p)
+      +r = split(a, id ++ (" " ++ (b ++ (" " ++ cost))), [id, b, c, code], ht, q)
+      +x : D.Entry = D.Entry{t, id, w, fee, code}
+      %Equal.sym(RP.Lines, String.split(D.line(x), ' '), [a, id, b, c, code], r) : {D.entry(_) == Some{x} : Maybe<&2, D.Entry>}
+      %Equal.sym(Maybe<&2, Nat>, Nat.read(a), Some{t}, rt) : {D.fields(_, id, R.limit(b), R.limit(c), code) == Some{x} : Maybe<&2, D.Entry>}
+      %Equal.sym(Maybe<&2, Word(256n)>, R.limit(b), Some{w}, rw) : {D.fields(Some{t}, id, _, R.limit(c), code) == Some{x} : Maybe<&2, D.Entry>}
+      %Equal.sym(Maybe<&2, Word(256n)>, R.limit(c), Some{fee}, rf) : {D.fields(Some{t}, id, Some{w}, _, code) == Some{x} : Maybe<&2, D.Entry>}
       {==}
 
 def numbers(xs: D.Entries) -> Type:

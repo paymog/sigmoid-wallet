@@ -39,8 +39,6 @@ def message(reason: A.Reason) -> String:
       "action not allowed"
     case A.RecipientNotAllowed{position}:
       "recipient not allowed at payment " ++ Nat.show(position)
-    case A.NoPayment{}:
-      "no payment"
 
 def messages(xs: List<&2, A.Reason>, rest: Reasons) -> List<&2, String>:
   match xs:
@@ -95,15 +93,15 @@ def limits(+rules: R.Rules, +id: String, +w: Word(256n), fee: Word(256n), own: S
   Context{+now, quotes, code, found, verified} = ctx
   reasons(C.check(rules, id, w, fee, now, quotes), D.decide(rules, id, w, code, now, own, found, verified))
 
-def charge(-T: Type, sum: Maybe<&2, Word(256n)>, errors: List<&2, A.Reason>, rules: R.Rules, +id: String, fee: Word(256n), own: String,
-    denied: Reasons -> T, load: String -> Word(256n) -> (Context -> Reasons) -> T) -> T:
+def charge(-T: Type, sum: Maybe<&2, Word(256n)>, errors: List<&2, A.Reason>, rules: R.Rules, +id: String, +fee: Word(256n), own: String,
+    denied: Reasons -> T, load: String -> Word(256n) -> Word(256n) -> (Context -> Reasons) -> T) -> T:
   match sum:
     case None{}:
       denied(messages(errors, ["payment total overflow"]))
     case Some{+w}:
-      load(id)(w)(ctx => messages(errors, limits(rules, id, w, fee, own, ctx)))
+      load(id)(w)(fee)(ctx => messages(errors, limits(rules, id, w, fee, own, ctx)))
 
-def check(-T: Type, e: Maybe<&2, Evidence>, +rules: R.Rules, denied: Reasons -> T, load: String -> Word(256n) -> (Context -> Reasons) -> T) -> T:
+def check(-T: Type, e: Maybe<&2, Evidence>, +rules: R.Rules, denied: Reasons -> T, load: String -> Word(256n) -> Word(256n) -> (Context -> Reasons) -> T) -> T:
   match e:
     case None{}:
       denied([missing()])
