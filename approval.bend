@@ -1,5 +1,8 @@
 import Base
 import ./policy.bend as Policy
+import ./spend/decision.bend as G
+import ./spend/explain.bend as Explain
+import ./spend/usage.bend as Usage
 import ./spend/ledger.bend as L
 import ./input.bend as Input
 import ./spend/rules.bend as R
@@ -23,19 +26,43 @@ def rules_digest(rules: R.Rules, next: String -> IO(Unit)) -> IO(Unit):
     result : U32 & Array<U32> <- Trusted.digest(Bytes.from_string(R.show(rules)))
     finish(result, next)
 
-def gate(mode: Policy.Mode, +request: Policy.Request, status: String, send: Unit -> IO(Unit)) -> IO(Unit):
-  Policy.authorize(IO(Unit), request, mode, b => next => review(Policy.header(request) ++ "\n" ++ status, b, next),
-    error => IO.die(Unit, 1, error), code => IO.print(code), send)
+def refuse(errors: G.Reasons) -> IO(Unit):
+  IO.die(Unit, 1, String.join(errors, "\n"))
 
-def decide(found: Maybe<&2, R.Rules>, mode: Policy.Mode, scope: String, signer: String, text: String, send: Unit -> IO(Unit)) -> IO(Unit):
+def publish(errors: G.Reasons, code: String) -> IO(Unit):
+  match errors:
+    case Nil{}:
+      do IO<Unit>:
+        IO.print_err("Spending policy: allowed")
+        IO.print(code)
+    case +x <> +xs:
+      do IO<Unit>:
+        IO.print_err(String.join(x <> xs, "\n"))
+        Input.check(List.is_empty(&2, String, xs) && (String.eq(x, "second approval required") || String.eq(x, G.missing())), "Spending policy refused")
+        IO.print(code)
+
+def sign(mode: Policy.Mode, +rules: R.Rules, e: Maybe<&2, G.Evidence>, next: G.Reasons -> L.Outcome -> IO(Unit)) -> IO(Unit):
+  match mode:
+    case Policy.Review{}:
+      IO.die(Unit, 1, "Review cannot reserve")
+    case Policy.Sign{+code}:
+      Explain.evaluate(Unit, e, rules, code, refuse, id => w => _ => Usage.reserve(rules, id, w, code), next)
+
+def enrolled(+mode: Policy.Mode, +request: Policy.Request, hash: String, +rules: R.Rules, +e: Maybe<&2, G.Evidence>, send: Unit -> IO(Unit)) -> IO(Unit):
+  G.authorize(IO(Unit), request, mode, b => next => review(Policy.header(request) ++ "\nSpending policy SHA-256: " ++ hash, b, next),
+    error => IO.die(Unit, 1, error), +code => Explain.preview(e, rules, code, errors => publish(errors, code)),
+    next => sign(mode, rules, e, next), refuse, send)
+
+def decide(found: Maybe<&2, R.Rules>, mode: Policy.Mode, scope: String, signer: String, text: String, +e: Maybe<&2, G.Evidence>, send: Unit -> IO(Unit)) -> IO(Unit):
   match found:
     case None{}:
-      gate(mode, Policy.Request{scope, signer, text}, "No spending policy enrolled", send)
-    case Some{rules}:
-      rules_digest(rules, +hash => gate(mode, Policy.bound(scope, signer, text, hash), "Spending policy SHA-256: " ++ hash,
-        _ => IO.die(Unit, 1, "Signing refused: this route cannot enforce the enrolled spending policy.")))
+      +request : Policy.Request = Policy.Request{scope, signer, text}
+      Policy.authorize(IO(Unit), request, mode, b => next => review(Policy.header(request) ++ "\nNo spending policy enrolled", b, next),
+        error => IO.die(Unit, 1, error), IO.print, send)
+    case Some{+rules}:
+      rules_digest(rules, +hash => enrolled(mode, G.bound(e, scope, signer, text, hash), hash, rules, e, send))
 
-def authorize(mode: Policy.Mode, scope: String, +signer: String, text: String, send: Unit -> IO(Unit)) -> IO(Unit):
+def authorize(mode: Policy.Mode, scope: String, +signer: String, text: String, evidence: Maybe<&2, G.Evidence>, send: Unit -> IO(Unit)) -> IO(Unit):
   do IO<Unit>:
     found : Maybe<&2, R.Rules> <- State.load(signer)
-    decide(found, mode, scope, signer, text, send)
+    decide(found, mode, scope, signer, text, evidence, send)

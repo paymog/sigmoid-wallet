@@ -1,8 +1,10 @@
 import Base
 import ./rules.bend as R
 import ./facts.bend as F
-import ./allow.bend as A
 import ./ceiling.bend as C
+import ./decision.bend as G
+import ./ledger.bend as L
+import ./second.bend as D
 import ./clock.bend as Clock
 import ./trusted.bend as Trusted
 import ./usage.bend as Usage
@@ -10,75 +12,24 @@ import ./attest.bend as Attest
 import ./state.bend as State
 import ../input.bend as Input
 
-def message(reason: A.Reason) -> String:
-  match reason:
-    case A.WrongNetwork{}:
-      "wrong network"
-    case A.WrongSigner{}:
-      "wrong signer"
-    case A.UnknownAsset{}:
-      "unknown asset"
-    case A.ActionNotAllowed{}:
-      "action not allowed"
-    case A.RecipientNotAllowed{position}:
-      "recipient not allowed at payment " ++ Nat.show(position)
-    case A.NoPayment{}:
-      "no payment"
+def evaluate(-T: Type, e: Maybe<&2, G.Evidence>, +r: R.Rules, +code: String, denied: G.Reasons -> IO(T),
+    reserve: String -> Word(256n) -> Nat -> IO(L.Outcome), next: G.Reasons -> L.Outcome -> IO(T)) -> IO(T):
+  G.check(IO(T), e, r, denied, +id => +w => decide =>
+    do IO<T>:
+      quotes : C.Quotes <- Trusted.quotes(r, id)
+      +found : Maybe<&2, D.Attestation> <- Attest.required(D.required(r, id, w), code)
+      verified : Bool <- Attest.verify(R.approver(r), found)
+      +now : Nat <- Clock.now()
+      +errors : G.Reasons = decide(G.Context{now, quotes, code, found, verified})
+      out : L.Outcome <- Bool.pick(Unit -> IO(L.Outcome), List.is_empty(&2, String, errors),
+        _ => reserve(id)(w)(now), _ => Usage.preview(r, id, w, code, now))(Unit{})
+      next(errors, out))
 
-def messages(xs: List<&2, A.Reason>) -> List<&2, String>:
-  match xs:
-    case Nil{}:
-      []
-    case reason <> rest:
-      message(reason) <> messages(rest)
-
-def side(s: C.Side) -> String:
-  match s:
-    case C.Payment{}:
-      "payment"
-    case C.Fee{}:
-      "fee"
-
-def ceiling(reason: C.Reason) -> String:
-  match reason:
-    case C.NoRule{}:
-      "missing payment cap"
-    case C.BadCap{s}:
-      "invalid " ++ side(s) ++ " cap"
-    case C.Above{s}:
-      side(s) ++ " exceeds cap"
-    case C.Missing{s}:
-      "missing " ++ side(s) ++ " quote"
-    case C.Invalid{s}:
-      "invalid " ++ side(s) ++ " quote"
-    case C.WrongAsset{s}:
-      side(s) ++ " quote has wrong asset"
-    case C.WrongCurrency{s}:
-      side(s) ++ " quote has wrong currency"
-    case C.Expired{s}:
-      side(s) ++ " quote expired"
-    case C.Early{s}:
-      side(s) ++ " quote not yet valid"
-    case C.Overflow{s}:
-      side(s) ++ " valuation overflow"
-    case C.FiatAbove{s}:
-      side(s) ++ " exceeds fiat cap"
-
-def reasons(xs: C.Errors) -> List<&2, String>:
-  match xs:
-    case Nil{}:
-      []
-    case reason <> rest:
-      ceiling(reason) <> reasons(rest)
-
-def ceilings(+rules: R.Rules, facts: F.Facts, code: String) -> IO(List<&2, String>):
-  F.Facts{_, _, _, +id, xs, fee} = facts
-  do IO<List<&2, String>>:
-    +total : Word(256n) <- Input.require(Word(256n), F.total(xs), "payment total overflow")
-    quotes : C.Quotes <- Trusted.quotes(rules, id)
-    +now : Nat <- Clock.now()
-    daily : List<&2, String> <- Usage.explain(rules, id, total, code, now)
-    return List.append(&2, String, reasons(C.check(rules, id, total, fee, now, quotes)), daily)
+def preview(e: Maybe<&2, G.Evidence>, +r: R.Rules, +code: String, next: G.Reasons -> IO(Unit)) -> IO(Unit):
+  do IO<Unit>:
+    xs : G.Reasons <- evaluate(G.Reasons, e, r, code, errors => IO.pure(G.Reasons, errors),
+      id => w => now => Usage.preview(r, id, w, code, now), errors => out => IO.pure(G.Reasons, G.finish(out, errors)))
+    next(xs)
 
 def report(xs: List<&2, String>) -> IO(Unit):
   match xs:
@@ -103,6 +54,5 @@ def run(id: String, +code: String) -> IO(Unit):
     file : File <- IO.try(File, File.open("/dev/stdin", "r"))
     pair : File & Result<&1, &1, U32 & String, String> <- File.read(file, 1048577)
     +facts : F.Facts <- finish(pair)
-    limits : List<&2, String> <- ceilings(rules, facts, code)
-    second : List<&2, String> <- Attest.explain(rules, facts, code)
-    report(List.append(&2, String, messages(A.check(rules, facts)), List.append(&2, String, limits, second)))
+    IO.print_err("Signer approval key unknown. Cannot check self-approval or bind the supplied code to these facts.")
+    preview(Some{G.Evidence{facts, ""}}, rules, code, report)
