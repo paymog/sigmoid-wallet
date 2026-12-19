@@ -8,7 +8,6 @@ type Reason is Data:
   UnknownAsset{}
   ActionNotAllowed{}
   RecipientNotAllowed{position: Nat}
-  NoPayment{}
 
 def require(ok: Bool, why: Reason, rest: List<&2, Reason>) -> List<&2, Reason>:
   match ok:
@@ -37,11 +36,10 @@ def asset(found: Maybe<&2, R.Asset>, action: R.Action, xs: List<&2, F.Payment>) 
       require(same_action(action, expected), ActionNotAllowed{}, recipients(xs, rs, 1n))
 
 def check(+rules: R.Rules, facts: F.Facts) -> List<&2, Reason>:
-  F.Facts{net, id, action, name, +xs, _} = facts
+  F.Facts{net, id, action, name, xs, _} = facts
   require(String.eq(net, R.network(rules)), WrongNetwork{},
     require(String.eq(id, R.signer(rules)), WrongSigner{},
-      require(Bool.not(List.is_empty(&2, F.Payment, xs)), NoPayment{},
-        asset(R.find(rules, name), action, xs))))
+      asset(R.find(rules, name), action, xs)))
 
 def allowed(rules: R.Rules, facts: F.Facts) -> Bool:
   List.is_empty(&2, Reason, check(rules, facts))

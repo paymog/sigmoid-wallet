@@ -7,14 +7,15 @@ import ./input.bend as Input
 
 def run(args: List<String>) -> IO(Unit):
   match args:
-    case [_, id, asset, amount, code]:
+    case [_, id, asset, amount, fee, code]:
       do IO<Unit>:
         found : Maybe<&2, R.Rules> <- State.load(id)
         rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
         w : Word(256n) <- Input.require(Word(256n), R.limit(amount), "Invalid amount")
-        IO.bind(L.Outcome, Unit, Usage.reserve(rules, asset, w, code), Usage.require)
+        cost : Word(256n) <- Input.require(Word(256n), R.limit(fee), "Invalid fee")
+        IO.bind(L.Outcome, Unit, Usage.reserve(rules, asset, w, cost, code), Usage.require)
     case _:
-      IO.die(Unit, 2, "Expected signer, asset, amount and code")
+      IO.die(Unit, 2, "Expected signer, asset, amount, fee and code")
 
 def main() -> IO(Unit):
   do IO<Unit>:
