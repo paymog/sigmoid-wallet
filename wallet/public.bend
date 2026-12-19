@@ -1,6 +1,7 @@
 import Base
 import ./psbt.bend as B
 import ./origin.bend as D
+import ./keypath.bend as K
 import ../bitcoin/bip32.bend as Bip
 import ../bitcoin/address.bend as Addr
 import ../bitcoin/tx.bend as Tx
@@ -74,13 +75,6 @@ def witness(tap: Bool, pub: B.Octets) -> IO(B.Octets):
         result : B.Octets <- tweak(True{}, Tx.to_bytes(x), Tx.to_bytes(hash))
         return Addr.segwit.script(1n, result)
 
-def steps(xs: List<&2, Bip.Step>) -> B.Octets:
-  match xs:
-    case Nil{}:
-      []
-    case Con{Bip.Step{n, hard}, rest}:
-      Tx.cat(Tx.le(4n, Bip.child.number(hard, n)), steps(rest))
-
 def account(key: Bip.Ext) -> IO(Public):
   match key:
     case Bip.Ext{_, _, _, _, chain, Bip.Public{pub}}:
@@ -114,4 +108,4 @@ def derive(+net: Addr.Network, fingerprint: String, +path: String, +xpub: String
     root : Public <- decode(raw, base, net)
     chain : Public <- child(root, branch)
     leaf : Public <- child(chain, index)
-    bind(leaf, tap, Tx.cat(fp, Tx.cat(steps(base), Tx.cat(Tx.le(4n, branch), Tx.le(4n, index)))))
+    bind(leaf, tap, K.encode(fp, base, branch, index))
