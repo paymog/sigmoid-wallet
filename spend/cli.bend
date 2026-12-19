@@ -2,6 +2,7 @@ import Base
 import ./state.bend as State
 import ./trusted.bend as Trusted
 import ./explain.bend as Explain
+import ./attest.bend as Attest
 import ./rules.bend as R
 import ../approval.bend as Approval
 import ../input.bend as Input
@@ -19,7 +20,7 @@ def show(id: String) -> IO(Unit):
     Approval.rules_digest(rules, digest => IO.print(R.show(rules) ++ digest))
 
 def usage() -> IO(Unit):
-  IO.die(Unit, 2, "Usage: sigmoid policy enroll FILE [--replace] | sigmoid policy show SIGNER | sigmoid policy explain SIGNER | sigmoid policy quote FILE")
+  IO.die(Unit, 2, "Usage: sigmoid policy enroll FILE [--replace] | sigmoid policy show SIGNER | sigmoid policy explain SIGNER [CODE] | sigmoid policy quote FILE | sigmoid policy approver | sigmoid policy attest CODE EXPIRY")
 
 def command(kind: String, args: List<String>) -> IO(Unit):
   match kind:
@@ -33,10 +34,26 @@ def command(kind: String, args: List<String>) -> IO(Unit):
             enroll(path, True{})
         case _:
           usage()
+    case "approver":
+      match args:
+        case Nil{}:
+          Attest.approver()
+        case _:
+          usage()
+    case "attest":
+      match args:
+        case [code, expiry]:
+          Attest.attest(code, expiry)
+        case _:
+          usage()
     case "explain":
       match args:
         case [id]:
-          Explain.run(id)
+          Explain.run(id, "")
+        case [id, +code]:
+          do IO<Unit>:
+            Input.check(R.hex(code, 64n), "Invalid review code")
+            Explain.run(id, code)
         case _:
           usage()
     case "quote":
