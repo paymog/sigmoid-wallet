@@ -79,6 +79,66 @@ class Policy(unittest.TestCase):
         self.assertFalse(self.path.exists())
         self.assertIn(b'Invalid policy signer', command(['policy', 'show', '../test']).stderr)
 
+    def test_explain(self):
+        args = ['policy', 'explain', ETH]
+        contract = '12' * 20
+        rules = (RULES.replace(SIGNER, ETH).replace('btc:signet', 'evm:1')
+                 .replace('asset evm:1', 'asset evm:1:erc20:' + contract).replace('any', 'alice,bob'))
+        facts = f'''facts 1
+network evm:1
+signer {ETH}
+action transfer
+asset evm:1:erc20:{contract}
+fee 50
+recipient alice
+amount 10
+'''
+        missing = command(args, facts.encode())
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn(b'No spending policy enrolled', missing.stderr)
+        self.assertEqual(self.enroll(rules).returncode, 0)
+        for text in (facts, facts + 'recipient bob\namount 0\n'):
+            result = command(args, text.encode())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, b'allowed\n')
+
+        invalid = b'Invalid or non-canonical payment facts'
+        for text, reason in [
+            (facts.replace(contract, '34' * 20), b'unknown asset'),
+            (facts + 'recipient change\namount 1\n', b'recipient not allowed at payment 2'),
+            (facts.replace('evm:1', 'evm:10'), b'wrong network\nunknown asset'),
+            (facts.replace(ETH, 'other'), b'wrong signer'),
+            (facts.split('recipient')[0], b'no payment'),
+            (facts.replace('10\n', '010\n'), invalid),
+            (facts.replace('50\n', str(2**256) + '\n'), invalid),
+            (facts.rstrip(), invalid),
+            (facts + '\n', invalid),
+            (facts + '\0', invalid),
+            (facts.replace('transfer', 'approve'), invalid),
+            (facts.replace('transfer', 'create'), invalid),
+            (facts.replace('transfer', 'call'), invalid),
+        ]:
+            with self.subTest(text=text):
+                denied = command(args, text.encode())
+                self.assertEqual(denied.returncode, 1, denied.stderr)
+                self.assertIn(reason, denied.stderr)
+                self.assertFalse(denied.stdout)
+
+    def test_explain_full_width(self):
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        facts = f'''facts 1
+network btc:signet
+signer {SIGNER}
+action transfer
+asset btc:signet
+fee 0
+recipient alice
+amount {2**256 - 1}
+'''
+        result = command(['policy', 'explain', SIGNER], facts.encode())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, b'allowed\n')
+
     def test_approval_binding(self):
         original = command(REVIEW, DATA)
         self.assertIn(b'No spending policy enrolled', original.stderr)
