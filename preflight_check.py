@@ -58,6 +58,8 @@ def check(db, port, cookie, address):
             scope.unknown = {**scope.unknown, b'\x13': bytes(body)}
         result = subprocess.run([*wallet, 'preflight', name, *node], input=forged.to_base64().encode(), capture_output=True, timeout=20)
         assert result.returncode and not result.stdout, result
+        offline = subprocess.run([*wallet, 'import-signed', name], input=forged.to_base64().encode(), capture_output=True, timeout=20)
+        assert offline.returncode and not offline.stdout and b'does not verify' in offline.stderr, offline
         raw = preflight(name, signed)
         expected = json.loads(subprocess.check_output([*cli, '-stdin', 'finalizepsbt'], input=signed))
         assert raw == expected['hex']
