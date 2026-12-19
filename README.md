@@ -463,7 +463,7 @@ With a spending policy, set both `network` and `asset` to `btc:mainnet`, `btc:si
 
 Use each address exactly as review prints it: lowercase Bech32 or Bech32m, or case-sensitive Base58Check for P2PKH. The signer checks every recipient and adds the payments before signing, including when another cosigner has already signed. Only verified change is excluded. For BIP84 and BIP86, the signer derives the key on branch 1 and checks both the key and the output script. A missing or false origin does not exempt a payment. For multisig, a claimed local output must match the account's branch 1 script or signing stops. Review still shows every output.
 
-An RBF replacement needs a new review code. It reserves its payments again because the offline signer cannot know which transaction will confirm. The original reservation does not release credit. A CPFP child is a separate request. If all its outputs are verified change, it has no payments and only its own fee.
+The `daily` limit counts payments plus fees. An RBF replacement needs a new review code and reserves its payments plus its new fee. The original reservation stays in place because the offline signer cannot know which transaction will confirm. A CPFP child is a separate request. A pure self-spend with only verified change outputs is permitted within the fee cap and remaining daily budget. It counts only its own fee.
 
 ### Bitcoin recovery
 

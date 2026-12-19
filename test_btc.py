@@ -137,13 +137,40 @@ second {second}
         self.assertRegex(result.stdout, rb'^[0-9a-f]{64}\n$')
         return result.stdout.decode().strip()
 
+    def assert_usage(self, amount):
+        result = command(['policy', 'usage', ROOT.sec().hex()])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'btc:mainnet used {amount} daily '.encode(), result.stdout)
+
+    def test_change_only_fee(self):
+        self.enroll(payment=0, fee=301, daily=600)
+        self.request.outputs.pop(0)
+        change = self.request.outputs[0]
+        change.value = 299_698
+        self.refused(command(REVIEW, self.request.to_base64().encode()), b'fee exceeds cap')
+        change.value = 299_699
+        later = self.request.to_base64().encode()
+        later_code = self.review(later)
+        change.value = 299_700
+        data = self.request.to_base64().encode()
+        code = self.review(data)
+        self.assert_usage(0)
+        result = command([*SIGN, '--approve', code], data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reply = psbt.PSBT.from_base64(result.stdout.decode().strip())
+        self.assertTrue(reply.inputs[0].partial_sigs)
+        self.assertIn(b'\x13', reply.inputs[1].unknown)
+        self.assert_usage(300)
+        self.refused(command([*SIGN, '--approve', later_code], later), b'daily limit exceeded')
+        self.assert_usage(300)
+
     def test_mixed_and_replacement(self):
         data = self.request.to_base64().encode()
         original = invoke(SIGN, data)
         self.assertEqual(original.returncode, 0, original.stderr)
         self.enroll()
         previous = self.review(data)
-        self.enroll(fee=400)
+        self.enroll(fee=400, daily=200099)
         self.refused(command([*SIGN, '--approve', previous], data), b'Approval mismatch')
         code = self.review(data)
         self.request.outputs[1].value -= 100
@@ -153,7 +180,12 @@ second {second}
         signed = command([*SIGN, '--approve', code], data)
         self.assertEqual(signed.returncode, 0, signed.stderr)
         self.assertEqual(signed.stdout, original.stdout)
+        self.assert_usage(100000)
         self.refused(command([*SIGN, '--approve', next_code], replacement), b'daily limit exceeded')
+        self.enroll(fee=400, daily=200100)
+        approved = command([*SIGN, '--approve', self.review(replacement)], replacement)
+        self.assertEqual(approved.returncode, 0, approved.stderr)
+        self.assert_usage(200100)
 
     def test_limits_and_false_change(self):
         data = self.request.to_base64().encode()
