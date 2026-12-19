@@ -1,5 +1,6 @@
 import Base
 import ./spend/usage.bend as Usage
+import ./spend/ledger.bend as L
 import ./spend/rules.bend as R
 import ./spend/state.bend as State
 import ./input.bend as Input
@@ -11,7 +12,7 @@ def run(args: List<String>) -> IO(Unit):
         found : Maybe<&2, R.Rules> <- State.load(id)
         rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
         w : Word(256n) <- Input.require(Word(256n), R.limit(amount), "Invalid amount")
-        Usage.reserve(rules, asset, w, code)
+        IO.bind(L.Outcome, Unit, Usage.reserve(rules, asset, w, code), Usage.require)
     case _:
       IO.die(Unit, 2, "Expected signer, asset, amount and code")
 

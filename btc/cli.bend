@@ -78,7 +78,7 @@ def request(+mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
     fp : List<&2, Nat> <- fingerprint(pub)
     jobs : List<Sign.Job> <- Sign.prepare(root, fp, p, reviewed, net)
     signing : Maybe<&2, Bip.Ext> = Keys.for_sign(Bip.Ext, mode, root)
-    Approval.authorize(mode, scope, Bytes.to_hex(Tx.to_bytes(pub)), text, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
+    Approval.authorize(mode, scope, Bytes.to_hex(Tx.to_bytes(pub)), text, None{}, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
 
 def enrolled(+net: Addr.Network, desc: String, +pub: List<&2, Nat>, root: Bip.Ext) -> IO(Cosign.Account):
   do IO<Cosign.Account>:
@@ -115,7 +115,7 @@ def cosign(+mode: Policy.Mode, +name: String, +net: Addr.Network, file: String) 
     account : Cosign.Account <- enrolled(net, desc, pub, root)
     jobs : List<Sign.Job> <- Cosign.prepare(root, p, reviewed, account)
     signing : Maybe<&2, Bip.Ext> = Keys.for_sign(Bip.Ext, mode, root)
-    Approval.authorize(mode, "btc:" ++ name ++ ":" ++ desc, Bytes.to_hex(Tx.to_bytes(pub)), text, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
+    Approval.authorize(mode, "btc:" ++ name ++ ":" ++ desc, Bytes.to_hex(Tx.to_bytes(pub)), text, None{}, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
 
 def account(review: Bool, +cmd: String, net: Addr.Network, name: String, file: String) -> IO(Unit):
   match review:

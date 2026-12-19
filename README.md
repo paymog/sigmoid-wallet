@@ -172,7 +172,11 @@ Use `btc fees` with the same connection flags and `--blocks 6` to request a six-
 
 ## Offline spending policies
 
-**Enrollment currently blocks all signing for that signer.** Review still works. The signer cannot yet enforce the individual limits. Do not enroll a key you need for payments.
+**Enrolled signers cannot sign on any current chain route.** Bitcoin, EVM, Solana and Hyperliquid do not yet supply verified payment facts. Review reports this and still prints the diagnostic code for the route. That code cannot authorize signing. Do not enroll a key you need for payments.
+
+When a route supplies facts, review prints the rules digest and `Spending policy: allowed` or each reason for refusal. It checks the current budget without reserving funds. If only a second approval is missing, review prints the code for the approver. Other denials with facts exit 1 without a code.
+
+Signing checks the review code first. It then checks the network, signer, action, asset, recipients, total, fee, local quotes and any required second approval. Only a passing request can reserve the payment under the usage lock. Only a successful append or an identical reservation can reach the signing callback.
 
 On the offline host, copy the exact `signer:` value from review. Save the following example as `my.rules` and replace the signer and limits. Use ASCII, one space after each key, LF line endings and one final LF. The file must fit in 16 KiB.
 
@@ -228,7 +232,7 @@ amount 4000
 ./sigmoid policy explain 03d902f35f560e0470c63313c7369168d9d7df2d49bf295fd9fb7cb109ccee0494 < payment.facts
 ```
 
-`policy explain SIGNER` reads up to 1 MiB from standard input. It prints `allowed` and exits 0 only if the network and signer match, the exact asset ID and action have a rule, and at least one payment exists and every recipient is permitted. Token symbols have no effect. A denial prints one reason per line on stderr. Payment positions start at 1. Denial, malformed facts and missing rules all exit 1.
+`policy explain SIGNER` reads up to 1 MiB from standard input. It runs the same checks as review without reserving funds. It prints `allowed` and exits 0 only if the network and signer match, the exact asset ID and action have a rule, and at least one payment exists and every recipient is permitted. Token symbols have no effect. A denial prints one reason per line on stderr. Payment positions start at 1. Denial, malformed facts and missing rules all exit 1.
 
 The default is denial. Only `transfer` has a facts representation. Unknown calls, contract creation and unbounded approvals have none. This read-only command checks the supplied facts, not a transaction or its change. It does not request secrets or authorize signing.
 
@@ -240,7 +244,7 @@ Run `./sigmoid policy usage SIGNER` for the amount used and the `daily` limit of
 
 First enrollment creates `usage/SIGNER.log` under the signer state directory. Replacing rules does not clear it. Each line contains Unix seconds, asset ID, base units and the review code, separated by spaces and terminated by LF. A missing, unreadable or malformed log blocks reservations. The signer trusts its own clock and refuses times earlier than the last entry. Protect the clock and the entire directory against changes and snapshot rollback. A restored copy can erase reservations.
 
-Reserve before signing. A failed signature, cancellation or abandoned payment never restores credit. An exported signature can still be used. Only time releases the budget. Repeating a code with the same asset and amount adds nothing, even after expiry. A different asset or amount for that code fails. The signing routes still refuse enrolled requests. Only the separate test driver (`bend usage-check.bend -o usage-check` before running `test_policy.py`) makes reservations today.
+The signer reserves before signing. A failed signature, cancellation or abandoned payment never restores credit. An exported signature can still be used. Only time releases the budget. Repeating a code with the same asset and amount adds nothing, even after expiry. A different asset or amount for that code fails. To run `test_policy.py`, build the test drivers with `bend usage-check.bend -o usage-check` and `bend gate-check.bend -o gate-check`. The latter supplies test facts to the signing gate and prints `signed` instead of making a signature.
 
 An exclusive `usage/SIGNER.log.lock` covers the read, check and append. Contenders fail immediately. After a crash or a write error, stop all signer processes and check the log against any exported signatures. Remove only the stale `.lock` file. Never reset the log to recover a lock.
 
@@ -266,9 +270,9 @@ On a separate offline machine, the approver runs `./sigmoid policy approver` and
 
 After enrollment, check the payment details and obtain `CODE` from the trusted signer's review. Never approve a code supplied by the transaction creator. The approver runs `./sigmoid policy attest CODE EXPIRY > approval.attest`. Use Unix seconds in unsigned decimal without leading zeros (at most ten digits). At issue and verification, expiry must be between the current second and seven days ahead, inclusive. Copy the file unchanged to `approvals/CODE.attest` under the signer state directory. Create `approvals` if necessary. Replace `CODE` throughout with the 64 lowercase hex digits.
 
-`./sigmoid policy explain SIGNER CODE < payment.facts` checks the file when required. It cannot connect the supplied code to these facts or check for self-approval. The signing gate still refuses enrolled requests. The decision rejects the signer's own approval key when given that key. It cannot detect one person who controls two seeds.
+`./sigmoid policy explain SIGNER CODE < payment.facts` checks the file when required. It cannot connect the supplied code to these facts or check for self-approval. It reports these limits on stderr. The decision rejects the signer's own approval key when given that key. It cannot detect one person who controls two seeds.
 
-The BIP340 signature covers SHA-256 of `sigmoid-attest-v1\nCODE\nEXPIRY` with LF separators and no final LF. For enrolled requests the code is SHA-256 of `sigmoid-review-v1\nSCOPE\nSIGNER\nRULES_DIGEST\nTEXT`. The digest covers the exact rules file, including its version and approver. `TEXT` is the review input supplied by the route, not a reconstruction from facts. Changing any of those bytes changes the challenge unless hashes collide. Identical requests reuse the challenge. An attestation can be reused for that exact challenge until expiry.
+The BIP340 signature covers SHA-256 of `sigmoid-attest-v1\nCODE\nEXPIRY` with LF separators and no final LF. With enrolled rules and facts the code is SHA-256 of `sigmoid-review-v1\nSCOPE\nSIGNER\nRULES_DIGEST\nLENGTH\nFACTSTEXT`. `LENGTH` is the decimal byte count of the canonical ASCII `FACTS`, including the final LF. `TEXT` immediately follows those bytes. Without facts the diagnostic frame omits `LENGTH`, its LF and `FACTS`. The digest covers the exact rules file, including its version and approver. `TEXT` is the review input supplied by the route, not a reconstruction from facts. Changing any of those bytes changes the challenge unless hashes collide. Identical requests reuse the challenge. An attestation can be reused for that exact challenge until expiry.
 
 ## Signing
 

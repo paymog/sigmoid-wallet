@@ -56,5 +56,5 @@ def sign(+mainnet: Bool, mode: Policy.Mode, signer: String, key: Maybe<&2, List<
     Input.check(Amount.digits(time), "Expected a positive integer timestamp in milliseconds")
     +a : Intent.Action <- IO.pass(Intent.Action, Address.prepare(mainnet, dest, amount, time))
     IO.print_err(Intent.review(a))
-    Approval.authorize(mode, Intent.scope(a), signer, text, u =>
+    Approval.authorize(mode, Intent.scope(a), signer, text, None{}, u =>
       Intent.exchange(IO(Unit), a, parts => next => sign_parts(key, parts, next), output => IO.print(output)))

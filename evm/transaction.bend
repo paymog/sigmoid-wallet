@@ -43,7 +43,7 @@ def token(mode: Policy.Mode, signer: String, key: Maybe<&2, Octets>, +network: I
     raw : Octets <- Keys.unhex(String.drop(text, 8n))
     +p : Token.Payment <- Input.accepted(Token.Payment, Token.prepare(raw, network))
     display(Token.lines(~Keys.hex, p))
-    Approval.authorize(mode, Token.scope(network), signer, text, _ => sign_token(key, p))
+    Approval.authorize(mode, Token.scope(network), signer, text, None{}, _ => sign_token(key, p))
 
 def sign(mode: Policy.Mode, signer: String, key: Maybe<&2, Octets>, network: Intent.Network, +text: String) -> IO(Unit):
   do IO<Unit>:
@@ -53,4 +53,4 @@ def sign(mode: Policy.Mode, signer: String, key: Maybe<&2, Octets>, network: Int
     +plan : Intent.Plan <- Input.accepted(Intent.Plan, Intent.prepare(raw, network))
     lines : List<&2, String> <- Input.require(List<&2, String>, Address.review(Keys.hex, plan), "EVM recipient address did not round trip")
     display(lines)
-    Approval.authorize(mode, Review.scope(plan), signer, text, _ => sign_approved(key, plan))
+    Approval.authorize(mode, Review.scope(plan), signer, text, None{}, _ => sign_approved(key, plan))

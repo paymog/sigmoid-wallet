@@ -12,10 +12,13 @@ def name(digest: U32 & Array<U32>) -> String:
   (n, words) = digest
   Bytes.to_hex(Bytes.Bytes{n, words})
 
-def hashed(base: String, bytes: Bytes.Bytes) -> IO(String):
+def digest(bytes: Bytes.Bytes) -> IO(U32 & Array<U32>):
   Bytes.Bytes{n, words} = bytes
+  IO.try(U32 & Array<U32>, Crypto.sha256.words(n, words))
+
+def hashed(base: String, bytes: Bytes.Bytes) -> IO(String):
   do IO<String>:
-    digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Crypto.sha256.words(n, words))
+    digest : U32 & Array<U32> <- digest(bytes)
     return base ++ "/quotes/" ++ name(digest) ++ ".quote"
 
 def path(base: String, id: String) -> IO(String):

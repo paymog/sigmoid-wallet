@@ -69,18 +69,11 @@ def decide(xs: Maybe<&2, L.Entries>, daily: Maybe<&2, Word(256n)>, e: L.Entry) -
         case Some{cap}:
           L.reserve(entries, cap, e)
 
-def errors(result: L.Outcome) -> List<&2, String>:
-  match result:
-    case L.Refuse{reason}:
-      [reason]
-    case _:
-      []
-
-def explain(+rules: R.Rules, +id: String, w: Word(256n), code: String, t: Nat) -> IO(List<&2, String>):
-  do IO<List<&2, String>>:
+def preview(+rules: R.Rules, +id: String, w: Word(256n), code: String, t: Nat) -> IO(L.Outcome):
+  do IO<L.Outcome>:
     file : String <- path(rules)
     xs : Maybe<&2, L.Entries> <- load(file)
-    return errors(decide(xs, limit(R.find(rules, id)), L.Entry{t, id, w, code}))
+    return decide(xs, limit(R.find(rules, id)), L.Entry{t, id, w, code})
 
 def acquire(result: Result<&1, &1, U32 & String, File>, lock: String) -> IO(Unit):
   match result:
@@ -106,8 +99,8 @@ def require(result: L.Outcome) -> IO(Unit):
     case _:
       IO.pure(Unit, Unit{})
 
-def reserve(+rules: R.Rules, +id: String, w: Word(256n), +code: String) -> IO(Unit):
-  do IO<Unit>:
+def reserve(+rules: R.Rules, +id: String, w: Word(256n), +code: String) -> IO(L.Outcome):
+  do IO<L.Outcome>:
     Input.check(R.hex(code, 64n), "Invalid review code")
     +file : String <- path(rules)
     result : Result<&1, &1, U32 & String, File> <- File.open(file ++ ".lock", "x")
@@ -118,7 +111,7 @@ def reserve(+rules: R.Rules, +id: String, w: Word(256n), +code: String) -> IO(Un
     +answer : L.Outcome = decide(xs, limit(R.find(rules, id)), e)
     commit(answer, file, e)
     IO.try(Unit, Fs.remove(file ++ ".lock"))
-    require(answer)
+    return answer
 
 def report(assets: List<&2, R.Asset>, +xs: L.Entries, +t: Nat) -> IO(Unit):
   match assets:

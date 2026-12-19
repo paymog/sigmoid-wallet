@@ -65,7 +65,7 @@ def approve(mode: Policy.Mode, scope: String, hash: String, text: String, secret
   do IO<Unit>:
     IO.print_err("Recent blockhash: " ++ hash)
     display(lines)
-    Approval.authorize(mode, scope, payer, text, u => sign(secret, preimage))
+    Approval.authorize(mode, scope, payer, text, None{}, u => sign(secret, preimage))
 
 def review.request(mode: Policy.Mode, scope: String, +hash: String, text: String, secret: Maybe<&2, List<&2, Nat>>, request: Message.Request) -> IO(Unit):
   Message.bind_hash(IO(Unit), request, hash, _ => IO.die(Unit, 1, "Recent blockhash does not match --blockhash"),
