@@ -15,6 +15,9 @@ def permits(mode: Mode, expected: String) -> Bool:
 type Request is Data:
   Request{scope: String, signer: String, text: String}
 
+def bound(scope: String, signer: String, text: String, digest: String) -> Request:
+  Request{scope, signer, digest ++ ("\n" ++ text)}
+
 def field(s: String) -> Bool:
   match s:
     case SNil{}:

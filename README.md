@@ -170,6 +170,45 @@ Use a trusted local Core node with cookie authentication. The client uses `/usr/
 
 Use `btc fees` with the same connection flags and `--blocks 6` to request a six-block estimate. If Core has no estimate, supply `--rate 2` instead for an explicit 2 sat/vB. Sigmoid rounds estimates up to whole sat/vB, shows both policy minimums in sat/kvB and refuses rates below either. Core quotes must fit in 32-bit sat/kvB and use at most eight decimal places in BTC/kvB.
 
+## Offline spending policies
+
+**Enrollment currently blocks all signing for that signer.** Review still works. The signer cannot yet enforce the individual limits. Do not enroll a key you need for payments.
+
+On the offline host, copy the exact `signer:` value from review. Save the following example as `my.rules` and replace the signer and limits. Use ASCII, one space after each key, LF line endings and one final LF. The file must fit in 16 KiB.
+
+```text
+version 1
+network btc:signet
+signer 03d902f35f560e0470c63313c7369168d9d7df2d49bf295fd9fb7cb109ccee0494
+fee 5000
+currency -
+fiat-payment -
+fiat-fee -
+approver -
+asset btc:signet
+action transfer
+recipients any
+payment 100000
+daily 200000
+second -
+```
+
+```sh
+./sigmoid policy enroll my.rules
+./sigmoid policy show 03d902f35f560e0470c63313c7369168d9d7df2d49bf295fd9fb7cb109ccee0494
+```
+
+Enrollment prints the SHA-256 digest of the exact file. `show` prints the file followed by its digest. Use `policy enroll my.rules --replace` to replace different rules. The version selects a format, not a revision. Only version 1 is accepted, even with `--replace`. Review prints the digest and includes it in the approval code. Review again after a change.
+
+The signer reads `policy/SIGNER.rules` under `SIGMOID_HOME` (default `$HOME/.sigmoid`). Protect this directory and use the same location for enrollment, review and signing. Missing rules mean **no policy**: review says so and signing uses the original approval code. A malformed or unreadable file blocks review and signing. An operator who can delete the file, restore an older copy or redirect the directory can bypass the policy.
+
+Use exactly the fields above, in order. The first eight lines apply to one signer and one network. Repeat the six lines from `asset` through `second` once per asset. Sort assets by full ID in increasing ASCII order. No duplicates are allowed.
+
+- `network` is the first two components of each asset ID. Use `btc:mainnet`, `btc:signet` or `btc:regtest` for Bitcoin. EVM IDs are `evm:CHAIN:native` or `evm:CHAIN:erc20:CONTRACT` with a positive decimal chain ID and 40 lowercase hex digits. Solana IDs are `sol:CLUSTER:native` or `sol:CLUSTER:spl:MINT` with `mainnet` or `devnet` and a base58 mint of 32 bytes. HyperCore IDs are `hype:NETWORK:spot:TOKEN` with `mainnet` or `testnet` and 32 lowercase hex digits. Omit `0x` from asset IDs.
+- The only action is `transfer`. `recipients` accepts `any` or a comma-separated list in strictly increasing ASCII order. Signer and recipient IDs contain only ASCII letters and digits. Use exact case.
+- `payment` caps one payment. `daily` caps a rolling day. `second` is the amount above which a second approval is required, or `-` to disable it. A threshold needs an `approver` public key (32 bytes in lowercase hex); otherwise the key can be `-`.
+- Use asset base units (satoshis, wei, lamports or token base units). `fee` caps one payment's fee in native base units. For fiat limits, set `currency` to three uppercase letters and both `fiat-payment` and `fiat-fee` to minor units. Otherwise use `-` for all three. All numbers are unsigned decimal integers up to 2²⁵⁶ − 1. Do not use signs, fractions or leading zeros.
+
 ## Signing
 
 On a private offline terminal, run `./sigmoid create 12` or `./sigmoid create 24`.

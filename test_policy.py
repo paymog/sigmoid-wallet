@@ -1,0 +1,143 @@
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import rlp
+
+import test_eth
+import test_hype
+import test_sol
+import test_spl
+from test_profiles import ETH
+from check import PSBT, SIGN, command
+
+SIGNER = '03d902f35f560e0470c63313c7369168d9d7df2d49bf295fd9fb7cb109ccee0494'
+REVIEW = ['btc', 'review', *SIGN[2:]]
+DATA = base64.b64encode(PSBT)
+RULES = f'''version 1
+network btc:signet
+signer {SIGNER}
+fee 5000
+currency -
+fiat-payment -
+fiat-fee -
+approver -
+asset btc:signet
+action transfer
+recipients any
+payment 100000
+daily 200000
+second -
+'''
+
+
+class Policy(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / 'state'
+        self.path = self.home / 'policy' / f'{SIGNER}.rules'
+        self.source = Path(tmp.name) / 'input'
+        env = patch.dict(os.environ, SIGMOID_HOME=str(self.home))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def enroll(self, text, *args):
+        self.source.write_bytes(text.encode())
+        return command(['policy', 'enroll', str(self.source), *args])
+
+    def test_round_trip(self):
+        text = (RULES.replace('currency -', 'currency USD').replace('fiat-payment -', 'fiat-payment 2100')
+                .replace('fiat-fee -', 'fiat-fee 100').replace('approver -', 'approver ' + '12' * 32)
+                .replace('second -', 'second 500').replace('any', 'alice,bob'))
+        digest = hashlib.sha256(text.encode()).hexdigest().encode() + b'\n'
+        result = self.enroll(text)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, digest)
+        self.assertEqual(self.path.read_bytes(), text.encode())
+        self.assertEqual(command(['policy', 'show', SIGNER]).stdout, text.encode() + digest)
+        self.assertNotEqual(self.enroll(RULES).returncode, 0)
+        self.assertEqual(self.path.read_bytes(), text.encode())
+
+    def test_invalid(self):
+        for old, new in [('fee 5000', 'fee 5000\nfee 1'), ('transfer', 'swap'),
+                         ('second -', 'second -\n' + RULES[RULES.index('asset '):].strip().replace('100000', '1')),
+                         ('5000', '-1'), ('5000', '01'), ('5000', str(2**256)), ('5000', '0.5'),
+                         ('version 1', 'version 0'), ('version 1', 'version 2'), ('fee ', 'fee  '),
+                         ('fee ', 'tax '), ('\n', '\r\n'), ('any', 'bob,bob'), ('any', 'bob,alice'),
+                         ('any', 'any,bob'), ('second -', 'second 5'), ('btc:signet', 'BTC'),
+                         ('asset btc:signet', 'asset btc:mainnet'), (SIGNER, '../test')]:
+            with self.subTest(new=new):
+                self.assertNotEqual(self.enroll(RULES.replace(old, new), '--replace').returncode, 0)
+        for bad in (RULES.rstrip(), RULES + '\n', RULES + '\0', RULES + 'x' * 16384):
+            self.assertNotEqual(self.enroll(bad).returncode, 0)
+        self.assertFalse(self.path.exists())
+        self.assertIn(b'Invalid policy signer', command(['policy', 'show', '../test']).stderr)
+
+    def test_approval_binding(self):
+        original = command(REVIEW, DATA)
+        self.assertIn(b'No spending policy enrolled', original.stderr)
+        self.assertEqual(command([*SIGN, '--approve', original.stdout.strip().decode()], DATA).returncode, 0)
+        previous = original.stdout.strip().decode()
+        for text in (RULES, RULES.replace('5000', '4999')):
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            self.assertEqual(self.enroll(text, '--replace').returncode, 0)
+            result = command(REVIEW, DATA)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(b'Spending policy SHA-256: ' + digest.encode(), result.stderr)
+            frame = f'sigmoid-review-v1\nbtc:signet\n{SIGNER}\n{digest}\n'.encode() + DATA
+            current = result.stdout.strip().decode()
+            self.assertEqual(current, hashlib.sha256(frame).hexdigest())
+            self.assertNotEqual(previous, current)
+            for code, reason in [(previous, b'Approval mismatch'), (current, b'cannot enforce')]:
+                refused = command([*SIGN, '--approve', code], DATA)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(reason, refused.stderr)
+                self.assertFalse(refused.stdout)
+            previous = current
+
+    def test_account_routes_fail_closed(self):
+        contract = b'\x12' * 20
+        calldata = bytes.fromhex('a9059cbb') + bytes(12) + b'\x34' * 20 + (42).to_bytes(32)
+        token = b'erc20:0x02' + rlp.encode([11155111, 1, 2, 3, 80000, contract, 0, calldata, []]).hex().encode()
+        spl = ['sol', 'sign', '--network', 'devnet', '--blockhash', str(test_spl.BLOCK)]
+        cases = [
+            (ETH, 'evm:11155111', ['erc20:' + contract.hex(), 'native'],
+             [(test_eth.SEPOLIA, test_eth.text(test_eth.envelope(test_eth.FIELDS))), (test_eth.SEPOLIA, token)]),
+            (ETH, 'hype:testnet', ['spot:7317beb7cceed72ef0b346074cc8e7ab'],
+             [(test_hype.SIGN, json.dumps(test_hype.ACTION).encode())]),
+            (str(test_spl.PAYER), 'sol:devnet', ['native', 'spl:' + str(test_spl.MINT)],
+             [(test_sol.SIGN, base64.b64encode(test_sol.UNSIGNED + test_sol.MESSAGE)), (spl, test_spl.packet())]),
+        ]
+        header, block = RULES.split('asset ')
+        for signer, network, ids, routes in cases:
+            text = header.replace(SIGNER, signer).replace('btc:signet', network)
+            text += ''.join('asset ' + block.replace('btc:signet', network + ':' + suffix) for suffix in ids)
+            result = self.enroll(text, '--replace')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for args, data in routes:
+                with self.subTest(network=network, prefix=data[:6]):
+                    review = command([args[0], 'review', *args[2:]], data)
+                    self.assertEqual(review.returncode, 0, review.stderr)
+                    self.assertIn(result.stdout.strip(), review.stderr)
+                    denied = command([*args, '--approve', review.stdout.strip().decode()], data)
+                    self.assertNotEqual(denied.returncode, 0)
+                    self.assertIn(b'cannot enforce', denied.stderr)
+                    self.assertFalse(denied.stdout)
+
+    def test_corrupt_state_never_means_unenrolled(self):
+        self.path.parent.mkdir(parents=True)
+        for text in ('', RULES.replace(SIGNER, 'other'), RULES + ' ' * 16384):
+            self.path.write_text(text)
+            self.assertNotEqual(command(REVIEW, DATA).returncode, 0)
+        self.path.unlink()
+        self.path.symlink_to(self.source)
+        self.assertNotEqual(command(REVIEW, DATA).returncode, 0)
+        self.path.unlink()
+        self.path.mkdir()
+        self.assertNotEqual(command(REVIEW, DATA).returncode, 0)
