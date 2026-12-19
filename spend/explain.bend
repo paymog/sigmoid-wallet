@@ -5,6 +5,7 @@ import ./allow.bend as A
 import ./ceiling.bend as C
 import ./clock.bend as Clock
 import ./trusted.bend as Trusted
+import ./usage.bend as Usage
 import ./attest.bend as Attest
 import ./state.bend as State
 import ../input.bend as Input
@@ -70,13 +71,14 @@ def reasons(xs: C.Errors) -> List<&2, String>:
     case reason <> rest:
       ceiling(reason) <> reasons(rest)
 
-def ceilings(+rules: R.Rules, facts: F.Facts) -> IO(List<&2, String>):
+def ceilings(+rules: R.Rules, facts: F.Facts, code: String) -> IO(List<&2, String>):
   F.Facts{_, _, _, +id, xs, fee} = facts
   do IO<List<&2, String>>:
-    total : Word(256n) <- Input.require(Word(256n), F.total(xs), "payment total overflow")
+    +total : Word(256n) <- Input.require(Word(256n), F.total(xs), "payment total overflow")
     quotes : C.Quotes <- Trusted.quotes(rules, id)
-    now : Nat <- Clock.now()
-    return reasons(C.check(rules, id, total, fee, now, quotes))
+    +now : Nat <- Clock.now()
+    daily : List<&2, String> <- Usage.explain(rules, id, total, code, now)
+    return List.append(&2, String, reasons(C.check(rules, id, total, fee, now, quotes)), daily)
 
 def report(xs: List<&2, String>) -> IO(Unit):
   match xs:
@@ -94,13 +96,13 @@ def finish(pair: File & Result<&1, &1, U32 & String, String>) -> IO(F.Facts):
     Input.check(Nat.is_le(String.length(text), 1048576n), "Input exceeds 1 MiB")
     Input.require(F.Facts, F.parse(text), "Invalid or non-canonical payment facts")
 
-def run(id: String, code: String) -> IO(Unit):
+def run(id: String, +code: String) -> IO(Unit):
   do IO<Unit>:
     found : Maybe<&2, R.Rules> <- State.load(id)
     +rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
     file : File <- IO.try(File, File.open("/dev/stdin", "r"))
     pair : File & Result<&1, &1, U32 & String, String> <- File.read(file, 1048577)
     +facts : F.Facts <- finish(pair)
-    limits : List<&2, String> <- ceilings(rules, facts)
+    limits : List<&2, String> <- ceilings(rules, facts, code)
     second : List<&2, String> <- Attest.explain(rules, facts, code)
     report(List.append(&2, String, messages(A.check(rules, facts)), List.append(&2, String, limits, second)))

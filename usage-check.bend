@@ -1,0 +1,21 @@
+import Base
+import ./spend/usage.bend as Usage
+import ./spend/rules.bend as R
+import ./spend/state.bend as State
+import ./input.bend as Input
+
+def run(args: List<String>) -> IO(Unit):
+  match args:
+    case [_, id, asset, amount, code]:
+      do IO<Unit>:
+        found : Maybe<&2, R.Rules> <- State.load(id)
+        rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
+        w : Word(256n) <- Input.require(Word(256n), R.limit(amount), "Invalid amount")
+        Usage.reserve(rules, asset, w, code)
+    case _:
+      IO.die(Unit, 2, "Expected signer, asset, amount and code")
+
+def main() -> IO(Unit):
+  do IO<Unit>:
+    args : List<String> <- IO.args()
+    run(args)

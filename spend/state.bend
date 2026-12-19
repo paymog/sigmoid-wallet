@@ -101,10 +101,20 @@ def install(old: Maybe<&2, R.Rules>, +path: String, +text: String, replace: Bool
         save(path ++ ".new", text)
         IO.try(Unit, Fs.rename(path ++ ".new", path))
 
+def initialize(old: Maybe<&2, R.Rules>, +base: String, id: String) -> IO(Unit):
+  match old:
+    case Some{_}:
+      IO.pure(Unit, Unit{})
+    case None{}:
+      do IO<Unit>:
+        IO.try(Unit, Fs.mkdir_all(base ++ "/usage"))
+        save(base ++ "/usage/" ++ id ++ ".log", "")
+
 def enroll(+r: R.Rules, replace: Bool) -> IO(Unit):
   +id = R.signer(r)
   do IO<Unit>:
     +base : String <- home()
     IO.try(Unit, Fs.mkdir_all(base ++ "/policy"))
-    old : Maybe<&2, R.Rules> <- load(id)
+    +old : Maybe<&2, R.Rules> <- load(id)
+    initialize(old, base, id)
     install(old, base ++ "/policy/" ++ id ++ ".rules", R.show(r), replace)
