@@ -87,6 +87,13 @@ def enroll(+desc: String, net: Addr.Network, fp: T.Octets, root: Bip.Ext) -> IO(
     parsed : M.Parsed <- Input.require(M.Parsed, M.parse(desc), "Expected wsh(sortedmulti(K,[ORIGIN]XPUB/0/*,...))")
     enroll.parsed(parsed, desc, net, fp, root)
 
+# The first receive address commits to the threshold and the sorted keys, in any key order.
+def fingerprint(account: Account, net: Addr.Network) -> IO(String):
+  Account{k, keys, _, _, _} = account
+  do IO<String>:
+    key : B.Key <- MK.key(k, keys, 0n, 0n)
+    return MK.address(net, key)
+
 def job(key: B.Key, +m: List<&2, P.Entry>, prev: Tx.TxOut, pub: T.Octets, +mine: T.Octets, plan: Intent.Plan, i: Nat, path: List<&2, Bip.Step>) -> IO(Sign.Job):
   B.OriginKey{_, first, _, spk, +witness, others} = key
   do IO<Sign.Job>:

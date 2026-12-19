@@ -12,6 +12,21 @@ import subprocess
 
 from check import BINARY, PHRASE, command, invoke
 
+ACCOUNTS = tempfile.TemporaryDirectory(prefix='sigmoid-accounts.')
+
+
+def foreign_account(net):
+    from multisig_check import pair
+    strangers = [bip32.HDKey.from_seed(bytes([seed]) * 32) for seed in (7, 8, 9)]
+    return pair([f"[{root.my_fingerprint.hex()}/48'/1'/0'/2']{root.derive('m/48h/1h/0h/2h').to_public().to_base58(net['xpub'])}" for root in strangers])[0]
+
+
+def account(text):
+    path = os.path.join(ACCOUNTS.name, hashlib.sha256(text.encode()).hexdigest())
+    with open(path, 'w') as file:
+        file.write(text + '\n')
+    return path
+
 
 MAIN = ['--network', 'mainnet']
 SIGN = ['btc', 'sign', *MAIN]
@@ -156,7 +171,7 @@ class BitcoinMainnet(unittest.TestCase):
             unsigned = build('380', record).stdout
         receive, change = pair(keys)
         internal = descriptor.Descriptor.from_string(change)
-        args = ['btc', 'sign', '--network', 'regtest', '--multisig', receive]
+        args = ['btc', 'sign', '--network', 'regtest', '--account', account(receive)]
         mine = ROOT.derive('m/48h/1h/0h/2h/0/4').get_public_key()
 
         def fresh():
@@ -165,6 +180,15 @@ class BitcoinMainnet(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         shown = result.stderr.decode()
         self.assertIn('Multisig: 2 of 3 signatures. Cosigners: ' + ' '.join(root.my_fingerprint.hex() for root in roots), shown)
+        mark = descriptor.Descriptor.from_string(receive).derive(0).address(net)
+        self.assertIn('Account fingerprint (first receive address): ' + mark, shown)
+        enroll = ['btc', 'enroll', '--network', 'regtest', '--account']
+        for text, same in [(receive, True), (pair(keys[::-1])[0], True), (pair(keys, 3)[0], False)]:
+            enrolled = command([*enroll, account(text)], b'')
+            self.assertEqual(enrolled.returncode, 0, enrolled.stderr)
+            self.assertEqual(enrolled.stdout.decode().strip() == mark, same)
+        self.assertNotEqual(command([*enroll, os.path.join(ACCOUNTS.name, 'unknown')], b'').returncode, 0)
+        self.assertIn(b'not a cosigner', command([*enroll, account(foreign_account(net))], b'').stderr)
         self.assertIn(dest.address(net), shown)
         self.assertIn(internal.derive(0).address(net), shown)
         self.assertIn('Output 2 is change of this multisig account', shown)
@@ -187,8 +211,7 @@ class BitcoinMainnet(unittest.TestCase):
         self.assertEqual(set(merged.inputs[0].partial_sigs), {mine, roots[2].derive('m/48h/1h/0h/2h/0/4').get_public_key()})
         self.assertIsNotNone(finalize_psbt(merged))
 
-        strangers = [bip32.HDKey.from_seed(bytes([seed]) * 32) for seed in (7, 8, 9)]
-        foreign = pair([f"[{root.my_fingerprint.hex()}/48'/1'/0'/2']{root.derive('m/48h/1h/0h/2h').to_public().to_base58(net['xpub'])}" for root in strangers])
+        foreign = [foreign_account(net)]
         other = descriptor.Descriptor.from_string(pair(keys, 3)[0])
         redirected = fresh()
         redirected.outputs[1].script_pubkey = other.derive(0).script_pubkey()
@@ -207,9 +230,10 @@ class BitcoinMainnet(unittest.TestCase):
         weak = fresh()
         weak.inputs[0].sighash_type = 3
         for bad, data, reason in [
-                (args, result.stdout, b'already signed'), ([*args[:-1], pair(keys, 3)[0]], unsigned, b'enrolled multisig script'),
-                ([*args[:-1], foreign[0]], unsigned, b'not a cosigner'), ([*args[:-1], change], unsigned, b'receive descriptor'),
-                ([*args[:-1], receive[:-1] + '!'], unsigned, b'receive descriptor'), (args[:-2], unsigned, b'Unsupported output script'),
+                (args, result.stdout, b'already signed'), ([*args[:-1], account(pair(keys, 3)[0])], unsigned, b'enrolled multisig script'),
+                ([*args[:-1], account(foreign[0])], unsigned, b'not a cosigner'), ([*args[:-1], account(change)], unsigned, b'receive descriptor'),
+                ([*args[:-1], account(receive[:-1] + '!')], unsigned, b'receive descriptor'), (args[:-2], unsigned, b'Unsupported output script'),
+                ([*args[:-1], os.path.join(ACCOUNTS.name, 'unknown')], unsigned, b'No such file'),
                 (args, redirected.to_base64().encode(), b'pays another script'), (args, moved.to_base64().encode(), b'derivation key'),
                 (args, alien.to_base64().encode(), b'enrolled multisig script'), (args, unowned.to_base64().encode(), b'enrolled multisig script'),
                 (args, bare.to_base64().encode(), b'full previous transaction'), (args, weak.to_base64().encode(), b'unsupported sighash')]:
@@ -221,6 +245,7 @@ class BitcoinMainnet(unittest.TestCase):
         cheaper = fresh()
         cheaper.outputs[0].value -= 1
         for reused in [command([*args, '--approve', code], cheaper.to_base64().encode()),
+                       command([*args[:-1], account(pair(keys[::-1])[0]), '--approve', code], unsigned),
                        command(['btc', 'sign', '--network', 'regtest', '--approve', code], unsigned)]:
             self.assertNotEqual(reused.returncode, 0)
             self.assertFalse(reused.stdout)
@@ -248,7 +273,7 @@ class BitcoinMainnet(unittest.TestCase):
                 reply = psbt.PSBT.from_base64(base)
                 self.assertEqual(reply.sign_with(root), 1)
                 return reply
-            own = invoke(['btc', 'sign', '--network', 'regtest', '--multisig', pair(keys)[0]], unsigned.encode())
+            own = invoke(['btc', 'sign', '--network', 'regtest', '--account', account(pair(keys)[0])], unsigned.encode())
             self.assertEqual(own.returncode, 0, own.stderr)
             a = own.stdout.decode().strip()
             b, c = (partial(root).to_base64() for root in roots[1:])
@@ -315,7 +340,7 @@ class BitcoinMainnet(unittest.TestCase):
 
             device = psbt.PSBT.from_base64(exported.stdout.decode().strip())
             self.assertEqual(device.sign_with(roots[1]), 1)
-            own = invoke(['btc', 'sign', '--network', 'regtest', '--multisig', pair(keys)[0]], unsigned.encode())
+            own = invoke(['btc', 'sign', '--network', 'regtest', '--account', account(pair(keys)[0])], unsigned.encode())
             self.assertEqual(own.returncode, 0, own.stderr)
             merged = run('combine', own.stdout.strip() + b'\n' + device.to_base64().encode())
             self.assertEqual(merged.returncode, 0, merged.stderr)
