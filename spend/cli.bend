@@ -1,5 +1,6 @@
 import Base
 import ./state.bend as State
+import ./trusted.bend as Trusted
 import ./explain.bend as Explain
 import ./rules.bend as R
 import ../approval.bend as Approval
@@ -18,7 +19,7 @@ def show(id: String) -> IO(Unit):
     Approval.rules_digest(rules, digest => IO.print(R.show(rules) ++ digest))
 
 def usage() -> IO(Unit):
-  IO.die(Unit, 2, "Usage: sigmoid policy enroll FILE [--replace] | sigmoid policy show SIGNER | sigmoid policy explain SIGNER")
+  IO.die(Unit, 2, "Usage: sigmoid policy enroll FILE [--replace] | sigmoid policy show SIGNER | sigmoid policy explain SIGNER | sigmoid policy quote FILE")
 
 def command(kind: String, args: List<String>) -> IO(Unit):
   match kind:
@@ -36,6 +37,12 @@ def command(kind: String, args: List<String>) -> IO(Unit):
       match args:
         case [id]:
           Explain.run(id)
+        case _:
+          usage()
+    case "quote":
+      match args:
+        case [path]:
+          Trusted.install(path)
         case _:
           usage()
     case "show":
