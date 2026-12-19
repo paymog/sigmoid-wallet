@@ -105,6 +105,7 @@ def spend(db, network, port, cookie, address):
     assert payment.outputs[1].witness_script == internal.derive(2).witness_script()
     assert len(payment.outputs[1].bip32_derivations) == 3
     assert 0 < payment.fee() <= 2000 and scope.utxo.value == paid.value + kept.value + payment.fee()
+    assert psbt.PSBT.from_base64(run('export-device', 'multi-pay')).serialize() == payment.serialize()
     refused = subprocess.run(['./sigmoid-wallet', '--db', db, 'prepare', 'multi_other', *node, 'other-pay', '--rate', '2', '2000', address, '0.1'],
                              capture_output=True, timeout=180)
     assert refused.returncode and not refused.stdout, refused

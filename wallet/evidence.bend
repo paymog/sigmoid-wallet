@@ -93,5 +93,58 @@ def outputs_ok(maps: List<&2, List<&2, P.Entry>>, +fp: Octets, +account: List<&2
     case Con{+m, rest}:
       Bool.and(Bool.or(Bool.not(claims(P.out.bip32_derivations(m), P.out.tap_bip32_derivations(m))), change(fp, account, m)), outputs_ok(rest, fp, account))
 
+type Spot is Data:
+  Spot{branch: Nat, index: Nat}
+
+def spot(path: List<&2, Nat>) -> Maybe<&2, Spot>:
+  match path:
+    case Nil{}:
+      None{}
+    case Con{_, Nil{}}:
+      None{}
+    case Con{branch, Con{index, Nil{}}}:
+      Some{Spot{branch, index}}
+    case Con{_, Con{b, Con{c, rest}}}:
+      spot(b <> c <> rest)
+
+# The branch and index that the first key origin of a map claims.
+def first(ds: List<&2, P.Derivation>) -> Maybe<&2, Spot>:
+  match ds:
+    case Nil{}:
+      None{}
+    case Con{P.Derivation{_, P.Origin{_, path}}, _}:
+      spot(path)
+
+def holds(found: Maybe<&2, Octets>, value: Octets) -> Bool:
+  match found:
+    case None{}:
+      False{}
+    case Some{x}:
+      P.same(x, value)
+
+# The map holds every expected entry with the expected value.
+def carries(+m: List<&2, P.Entry>, expected: List<&2, P.Entry>) -> Bool:
+  match expected:
+    case Nil{}:
+      True{}
+    case Con{P.Entry{key, value}, rest}:
+      Bool.and(holds(P.get(m, key), value), carries(m, rest))
+
+def pays(out: Maybe<&2, Tx.TxOut>, script: Octets) -> Bool:
+  match out:
+    case None{}:
+      False{}
+    case Some{Tx.TxOut{_, raw}}:
+      P.same(raw, script)
+
+# expected holds the key origin of each cosigner and the witness script. The map names no other key.
+def cosigned_input(input: Tx.TxIn, +m: List<&2, P.Entry>, id: Octets, expected: List<&2, P.Entry>, keys: Nat, script: Octets) -> Bool:
+  match input:
+    case Tx.TxIn{Tx.OutPoint{hash, vout}, _, _, _}:
+      Bool.and(evidence(P.in.non_witness_utxo(m), P.in.witness_utxo(m), hash, vout, id), Bool.and(carries(m, expected), Bool.and(Nat.is_eq(List.length(&2, P.Derivation, P.in.bip32_derivations(m)), keys), Bool.and(Bool.not(claims([], P.in.tap_bip32_derivations(m))), pays(P.in.witness_utxo(m), script)))))
+
+def cosigned_output(+m: List<&2, P.Entry>, expected: List<&2, P.Entry>, keys: Nat, out: Tx.TxOut, script: Octets) -> Bool:
+  Bool.and(carries(m, expected), Bool.and(Nat.is_eq(List.length(&2, P.Derivation, P.out.bip32_derivations(m)), keys), Bool.and(Bool.not(claims([], P.out.tap_bip32_derivations(m))), pays(Some{out}, script))))
+
 def ready(tx: Tx.Tx, ins: List<&2, List<&2, P.Entry>>, outs: List<&2, List<&2, P.Entry>>, ids: List<&2, Octets>, +fp: Octets, +account: List<&2, Nat>) -> Bool:
   Bool.and(inputs_ok(Tx.inputs(tx), ins, ids, fp, account), outputs_ok(outs, fp, account))
