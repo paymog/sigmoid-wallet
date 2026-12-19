@@ -10,9 +10,9 @@ import ./address.bend as Addr
 import ./bip39.bend as Bip39
 import ./bip32.bend as Bip32
 import bend-mathlib@0.8.0.0/string.bend as MStr
-import bend-kit-bech32@0.1.0.1/bech32.bend as B32
-import bend-kit-bech32@0.1.0.1/LAWS.bend as B32L
-import bend-kit-bech32@0.1.0.1/PROOF.bend as B32P
+import bend-kit-bech32@0.1.0.2/bech32.bend as B32
+import bend-kit-bech32@0.1.0.2/LAWS.bend as B32L
+import bend-kit-bech32@0.1.0.2/PROOF.bend as B32P
 import bend-kit-base58@0.1.0.1/base58.bend as B58
 import bend-kit-base58@0.1.0.1/LAWS.bend as B58L
 import bend-kit-base58@0.1.0.1/PROOF.bend as B58P

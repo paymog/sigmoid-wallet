@@ -1,7 +1,7 @@
 # Bitcoin networks, scriptPubKeys, and addresses: P2PKH over Base58Check, P2WPKH and P2TR over Bech32 and Bech32m.
 import Base
 import bend-kit-base58@0.1.0.1/base58.bend as B58
-import bend-kit-bech32@0.1.0.1/bech32.bend as B32
+import bend-kit-bech32@0.1.0.2/bech32.bend as B32
 import ./tx.bend as Tx
 
 # 2^k - 1. Written this way, pow2(1+j) reduces to pow2(j) + pow2(j).
