@@ -1,5 +1,10 @@
 import Base
 import ./checked.bend as Checked
+import ./token.bend as T
+import ./policy.bend as Spend
+import ../spend/attest.bend as Attest
+import ../spend/decision.bend as G
+import ../spend/facts.bend as F
 import ./build.bend as Build
 import ./wire.bend as Wire
 import ./message.bend as Message
@@ -34,16 +39,13 @@ def path_indices(+parts: List<&2, String>) -> IO(List<&2, U32>):
       IO.die(List<&2, U32>, 1, "Expected m/44'/501'/account' or m/44'/501'/account'/change'")
 
 
-def key(path: String) -> IO(List<&2, Nat>):
-  do IO<List<&2, Nat>>:
+def signer(path: String, next: Build.Bytes -> Derive.Signer -> IO(Unit)) -> IO(Unit):
+  do IO<Unit>:
     steps : List<&2, U32> <- path_indices(String.split(path, '/'))
-    seed : List<&2, Nat> <- Keys.seed()
-    IO.try(List<&2, Nat>, Key.slip.key(~Btc.Derivation, ~Btc.derive.pure, ~Btc.derive.bind, ~Btc.derive.ask, steps, seed))
-
-def signer(path: String) -> IO(Derive.Signer):
-  do IO<Derive.Signer>:
-    secret : List<&2, Nat> <- key(path)
-    Key.sol.signer(~IO, ~IO.pure, ~IO.bind, ~Keys.edpub, secret)
+    +seed : Build.Bytes <- Keys.seed()
+    secret : Build.Bytes <- IO.try(Build.Bytes, Key.slip.key(~Btc.Derivation, ~Btc.derive.pure, ~Btc.derive.bind, ~Btc.derive.ask, steps, seed))
+    bound : Derive.Signer <- Key.sol.signer(~IO, ~IO.pure, ~IO.bind, ~Keys.edpub, secret)
+    next(seed, bound)
 
 def display(xs: List<&2, String>) -> IO(Unit):
   match xs:
@@ -61,41 +63,34 @@ def sign(key: Maybe<&2, List<&2, Nat>>, +message: List<&2, Nat>) -> IO(Unit):
     raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Wire.insert(signature, message), "Expected a 64-byte Solana signature")
     IO.print(Bytes.to_base64(Tx.to_bytes(raw)))
 
-def approve(mode: Policy.Mode, scope: String, hash: String, text: String, secret: Maybe<&2, List<&2, Nat>>, preimage: Build.Bytes, payer: String, lines: List<&2, String>) -> IO(Unit):
+def approve(mode: Policy.Mode, scope: String, hash: String, text: String, secret: Maybe<&2, Build.Bytes>, preimage: Build.Bytes, +payer: String, lines: List<&2, String>, seed: Build.Bytes, facts: String -> F.Facts) -> IO(Unit):
   do IO<Unit>:
     IO.print_err("Recent blockhash: " ++ hash)
     display(lines)
-    Approval.authorize(mode, scope, payer, text, None{}, u => sign(secret, preimage))
+    own : String <- Attest.own(seed)
+    Approval.authorize(mode, scope, payer, text, Some{G.Evidence{facts(payer), own}}, u => sign(secret, preimage))
 
-def review.request(mode: Policy.Mode, scope: String, +hash: String, text: String, secret: Maybe<&2, List<&2, Nat>>, request: Message.Request) -> IO(Unit):
+def review.request(+mode: Policy.Mode, scope: String, +hash: String, text: String, seed: Build.Bytes, secret: Build.Bytes, request: Message.Request, facts: String -> F.Facts) -> IO(Unit):
   Message.bind_hash(IO(Unit), request, hash, _ => IO.die(Unit, 1, "Recent blockhash does not match --blockhash"),
-    message => payer => lines => approve(mode, scope, hash, text, secret, message, payer, lines))
+    message => payer => lines => approve(mode, scope, hash, text, Keys.for_sign(Build.Bytes, mode, secret), message, payer, lines, seed, facts))
 
-def review.bound(+mode: Policy.Mode, scope: String, hash: String, text: String, message: List<&2, Nat>, bound: Derive.Signer) -> IO(Unit):
-  Derive.Signer{secret, pub} = bound
-  do IO<Unit>:
-    request : Message.Request <- Input.accepted(Message.Request, Message.prepare(message, pub))
-    review.request(mode, scope, hash, text, Keys.for_sign(List<&2, Nat>, mode, secret), request)
-
-def review.token(+mode: Policy.Mode, scope: String, hash: String, text: String, message: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
-  Derive.Signer{secret, pub} = bound
-  do IO<Unit>:
-    request : Message.Request <- Checked.request(message, pub)
-    review.request(mode, scope ++ ":spl", hash, text, Keys.for_sign(List<&2, Nat>, mode, secret), request)
-
-def review.dispatch(token: Bool, mode: Policy.Mode, scope: String, hash: String, text: String, message: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
-  match token:
-    case True{}:
-      review.token(mode, scope, hash, text, message, bound)
-    case False{}:
-      review.bound(mode, scope, hash, text, message, bound)
+def review.dispatch(token: Bool, mode: Policy.Mode, +scope: String, hash: String, text: String, +message: Build.Bytes, seed: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
+  match token bound:
+    case True{} Derive.Signer{secret, pub}:
+      do IO<Unit>:
+        +t : T.Transfer <- Checked.candidate(message, pub)
+        request : Message.Request <- Input.require(Message.Request, T.request(message, t), "Invalid SPL program, accounts or instruction")
+        review.request(mode, scope ++ ":spl", hash, text, seed, secret, request, payer => Spend.spl(scope, payer, t))
+    case False{} Derive.Signer{secret, +pub}:
+      do IO<Unit>:
+        +rows : List<&2, Message.Transfer> <- Input.accepted(List<&2, Message.Transfer>, Message.parse(message, pub))
+        request : Message.Request <- Input.accepted(Message.Request, Message.request(message, pub, rows))
+        review.request(mode, scope, hash, text, seed, secret, request, payer => Spend.native(scope, payer, rows))
 
 def run(mode: Maybe<&2, Policy.Mode>, mainnet: Bool, +hash: String, path: String) -> IO(Unit):
   match mode:
     case None{}:
-      do IO<Unit>:
-        bound : Derive.Signer <- signer(path)
-        IO.print(Message.address(Derive.public(bound)))
+      signer(path, _ => bound => IO.print(Message.address(Derive.public(bound))))
     case Some{review}:
       do IO<Unit>:
         Input.check(Nat.is_le(32n, String.length(hash)) && Nat.is_le(String.length(hash), 44n), "Supply --blockhash HASH from the selected Solana cluster")
@@ -105,5 +100,4 @@ def run(mode: Maybe<&2, Policy.Mode>, mainnet: Bool, +hash: String, path: String
         +raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(String.drop(text, Bool.pick(Nat, token, 4n, 0n))), "Invalid base64 Solana transaction")
         Input.check(Nat.is_le(List.length(&2, Nat, raw), 1232n), "Solana transaction exceeds 1232 bytes")
         message : List<&2, Nat> <- Input.accepted(List<&2, Nat>, Wire.unsigned(raw))
-        bound : Derive.Signer <- signer(path)
-        review.dispatch(token, review, Build.scope(mainnet), hash, text, message, bound)
+        signer(path, seed => bound => review.dispatch(token, review, Build.scope(mainnet), hash, text, message, seed, bound))

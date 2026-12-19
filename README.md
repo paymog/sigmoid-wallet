@@ -346,6 +346,10 @@ Get a recent blockhash from a trusted node on the selected cluster and use it to
 
 The default Ed25519 path is `m/44'/501'/0'/0'`. Use the same `--path` for address derivation and signing. Supply a base64 legacy or v0 transaction with one empty 64-byte signature slot. The derived key must be the fee payer and sole signer. Plain base64 requests allow only native SOL transfers from that account through the System Program. [Classic SPL transfers](#solana-payments) require the `spl:` prefix. Neither format accepts lookup tables or unrelated instructions.
 
+For a spending policy, use `sol:mainnet` or `sol:devnet` and the fee payer's exact, case-sensitive base58 public key. Use the same base58 form for recipients and mints. For `sol:CLUSTER:native`, the signer checks every destination in order and sums all transfers in lamports, including repeated destinations. For `sol:CLUSTER:spl:MINT`, list the **wallet owner**, not the token account. The signer requires one classic `TransferChecked` from the payer's associated account to the owner's associated account for that mint. The payer must authorize it. The signed decimals field does not scale the policy amount: use the integer base units in the instruction. Check current account ownership and mint precision independently.
+
+Include a native rule for fees even for SPL. Both formats cost 5,000 lamports under the current one-signature fee schedule. The signer ignores online fee estimates and rejects compute-budget instructions, account creation and other programs. Do not rely on this cap if the cluster changes its fee schedule.
+
 ## Bitcoin
 
 `xpub` prints three lines: the account public key, the checksummed receive descriptor and the checksummed change descriptor. Use `m/84'/0'/0'` on mainnet (`xpub`) or `m/84'/1'/0'` on signet and regtest (`tpub`). Replace `84'` with `86'` for Taproot. Address paths end in `/0/index` for receive or `/1/index` for change.

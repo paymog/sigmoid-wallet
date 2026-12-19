@@ -12,8 +12,6 @@ from unittest.mock import patch
 from embit import bip32, bip39, ec
 
 import test_hype
-import test_sol
-import test_spl
 from test_profiles import ETH
 from check import PSBT, SIGN, command
 
@@ -534,12 +532,9 @@ amount '''
             previous = current
 
     def test_account_routes_fail_closed(self):
-        spl = ['sol', 'sign', '--network', 'devnet', '--blockhash', str(test_spl.BLOCK)]
         cases = [
             (ETH, 'hype:testnet', ['spot:7317beb7cceed72ef0b346074cc8e7ab'],
              [(test_hype.SIGN, json.dumps(test_hype.ACTION).encode())]),
-            (str(test_spl.PAYER), 'sol:devnet', ['native', 'spl:' + str(test_spl.MINT)],
-             [(test_sol.SIGN, base64.b64encode(test_sol.UNSIGNED + test_sol.MESSAGE)), (spl, test_spl.packet())]),
         ]
         header, block = RULES.split('asset ')
         for signer, network, ids, routes in cases:
