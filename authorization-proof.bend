@@ -2,9 +2,40 @@ import Base
 import ./policy.bend as P
 import ./LAWS.bend as L
 import ./PROOF.bend as Proof
+import ./frame-proof.bend as Frame
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 import bend-mathlib@0.8.0.0/bool.bend as B
 import bend-mathlib@0.8.0.0/string.bend as S
+
+def first_line(r: P.Request) -> Frame.Line:
+  P.Request{_, _, text} = r
+  Frame.split(text)
+
+law rules_binding:
+  for +scope: String
+  for +signer: String
+  for +text: String
+  for +x: String
+  for +y: String
+  for +valid: {Bool.and(P.field(scope), P.field(signer)) == True{} : Bool}
+  for +left: {P.field(x) == True{} : Bool}
+  for +right: {P.field(y) == True{} : Bool}
+  for different: {x == y : String} -> Empty
+  {P.frame(P.bound(scope, signer, text, x)) == P.frame(P.bound(scope, signer, text, y)) : String} -> Empty
+
+def line_value(l: Frame.Line) -> String:
+  Frame.Line{x, _} = l
+  x
+
+def rules_binding(scope, signer, text, x, y, valid, left, right, different):
+  +a = P.bound(scope, signer, text, x)
+  +b = P.bound(scope, signer, text, y)
+  same =>
+    +eq = Equal.cong(P.Request, Frame.Line, first_line, a, b, Proof.unique(a, b, valid, valid, same))
+    +lines = Equal.trans(Frame.Line, Frame.Line{x, text}, first_line(a), Frame.Line{y, text},
+      Equal.sym(Frame.Line, first_line(a), Frame.Line{x, text}, Frame.split_ok(x, text, left)),
+      Equal.trans(Frame.Line, first_line(a), first_line(b), Frame.Line{y, text}, eq, Frame.split_ok(y, text, right)))
+    different(Equal.cong(Frame.Line, String, line_value, Frame.Line{x, text}, Frame.Line{y, text}, lines))
 
 def signs(~digest: Bytes.Bytes -> String, +r: P.Request, mode: P.Mode) -> Bool:
   P.authorize(Bool, r, mode, b => next => next(digest(b)), _ => False{}, _ => False{}, _ => True{})

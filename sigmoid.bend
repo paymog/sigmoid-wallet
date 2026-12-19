@@ -6,6 +6,7 @@ import ./sol/cli.bend as Sol
 import ./policy.bend as Policy
 import ./keys.bend as Keys
 import ./source.bend as Source
+import ./spend/cli.bend as Spend
 
 type Chain is Data:
   Eth{}
@@ -132,7 +133,7 @@ def route(btc: Bool, eth: Bool, sol: Bool, hype: Bool, help: Bool, args: List<St
     case _ _ _ True{} _:
       run(Hype{}, args)
     case _ _ _ _ True{}:
-      IO.print("Usage: sigmoid create 12|24\n       sigmoid <btc|eth|sol|hype> <command> [options]\nRun sigmoid <chain> --help for usage.")
+      IO.print("Usage: sigmoid create 12|24\n       sigmoid policy enroll FILE [--replace]\n       sigmoid policy show SIGNER\n       sigmoid <btc|eth|sol|hype> <command> [options]\nRun sigmoid <chain> --help for usage.")
     case _ _ _ _ _:
       IO.die(Unit, 2, "Unknown chain. Run sigmoid --help.")
 
@@ -140,6 +141,13 @@ def create(strength: Keys.Strength) -> IO(Unit):
   do IO<Unit>:
     words : String <- Keys.generate(strength)
     Source.confirm(words)
+
+def select_command(+kind: String, rest: List<String>) -> IO(Unit):
+  match kind:
+    case "policy":
+      Spend.run(rest)
+    case _:
+      route(String.eq(kind, "btc"), String.eq(kind, "eth"), String.eq(kind, "sol"), String.eq(kind, "hype"), String.eq(kind, "--help"), rest)
 
 def dispatch(args: List<String>) -> IO(Unit):
   match args:
@@ -149,8 +157,8 @@ def dispatch(args: List<String>) -> IO(Unit):
       create(Keys.Words24{})
     case Con{_, Con{"create", _}}:
       IO.die(Unit, 2, "Usage: sigmoid create 12|24")
-    case Con{_, Con{+chain, rest}}:
-      route(String.eq(chain, "btc"), String.eq(chain, "eth"), String.eq(chain, "sol"), String.eq(chain, "hype"), String.eq(chain, "--help"), rest)
+    case Con{_, Con{chain, rest}}:
+      select_command(chain, rest)
     case _:
       IO.die(Unit, 2, "Specify a chain. Run sigmoid --help.")
 

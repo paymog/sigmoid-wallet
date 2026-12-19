@@ -8,6 +8,8 @@ Baseline: [f76a113](https://github.com/paymog/sigmoid-wallet/tree/f76a113). The 
 
 | Module | Goal and evidence | What could still go wrong |
 | --- | --- | --- |
+| `spend/rules-proof.bend` | Exact codec. `roundtrip` assumes `valid`; `canonical` assumes a successful parse. `wrong_version` rejects every text without the version 1 header. For any rules and query, `find_exact` proves the returned asset has the requested ID or no asset has it. | The lookup law does not prove uniqueness. Validation, decimal conversion to a 256-bit word, file IO and SHA-256 are outside these proofs. |
+| `authorization-proof.bend` | `signs_exactly`, `review_then_sign` and `same_request` cover pure dispatch. `rules_binding` separates frames with different single-line digests for a fixed valid scope, signer and text. | Digest collisions, state lookup and callback selection remain outside the proof. The enrolled callback refuses to sign. |
 | `PROOF.bend` | Authorization, exact. `only_approved` and `every_approved` cover permission. `signing_gate` specifies dispatch with a digest continuation. Packed substitution needs a collision for different encodable requests. | The theorem supplies a pure digest callback. It does not prove the IO callback invokes its continuation, that a human approved, or that a submitted CLI value satisfies every encoding premise. |
 | `frame-proof.bend` | Authorization layer. `recover` separates framed fields. | Newlines in identity fields would make separators ambiguous without validation. |
 | `validation-proof.bend` | Authorization layer. `result`, `optional` and `guard` cover continuation behavior. | A caller could omit a guard entirely. |
