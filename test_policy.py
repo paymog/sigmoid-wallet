@@ -116,7 +116,14 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.gate(codes[0], facts, '0').stdout, b'signed\n')
         self.refused(b'daily limit exceeded', codes[3], facts, '3')
         self.refused(b'daily limit exceeded', facts=facts, text='3')
-        self.assertIn(b'daily limit exceeded', command(explain, facts.encode()).stderr)
+        preview = subprocess.run(['./sigmoid', *explain], input=facts.encode(), capture_output=True,
+                                 start_new_session=True, timeout=10)
+        self.assertEqual(preview.returncode, 1)
+        self.assertFalse(preview.stdout)
+        self.assertIn(facts.encode(), preview.stderr)
+        self.assertIn(b'payment total 1\nfee cap 5000\nfee budget evm:1:native', preview.stderr)
+        self.assertIn(f'{token} used 4 daily 200000\nevm:1:native used 15000 daily 15000'.encode(), preview.stderr)
+        self.assertIn(b'rolling limit: refused\ndaily limit exceeded', preview.stderr)
         self.assertEqual(log.read_bytes(), full)
         self.assertEqual(command(['policy', 'usage', SIGNER]).stdout,
                          f'{token} used 4 daily 200000\nevm:1:native used 15000 daily 15000\n'.encode())
@@ -283,7 +290,11 @@ amount {2**256 - 1}
         explain = ['policy', 'explain', SIGNER]
         full = log.read_bytes()
         self.assertIn(b'daily limit exceeded', command(explain, facts).stderr)
-        self.assertEqual(command([*explain, 'a' * 64], facts).stdout, b'allowed\n')
+        replay = subprocess.run(['./sigmoid', *explain, 'a' * 64], input=facts, capture_output=True,
+                                start_new_session=True, timeout=10)
+        self.assertEqual(replay.stdout, b'allowed\n', replay.stderr)
+        self.assertIn(b'Cannot check self-approval', replay.stderr)
+        self.assertIn(b'rolling limit: duplicate', replay.stderr)
         self.assertEqual(log.read_bytes(), full)
         log.write_text(f'{int(time.time()) - 86400} btc:signet 200000 0 {"a" * 64}\n')
         self.assertEqual(command(args).stdout, b'btc:signet used 0 daily 200000\n')
