@@ -4,7 +4,7 @@ import ./package.bend as Package
 import ./funding.bend as F
 import ./build.bend as Build
 import ./bump.bend as Bump
-import ./preflight.bend as Preflight
+import ./sigcheck.bend as Sigcheck
 import ./prepare.bend as Prepare
 import ./payment.bend as Payment
 import ./psbt.bend as B
@@ -26,7 +26,7 @@ def parent_fee(saved: P.Psbt) -> IO(Tx.Sats):
   P.Psbt{global, +maps, metadata} = saved
   do IO<Tx.Sats>:
     tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(P.Psbt{global, maps, metadata}), "Missing parent transaction")
-    prev : List<&2, Tx.TxOut> <- Preflight.prevouts(maps)
+    prev : List<&2, Tx.TxOut> <- Sigcheck.prevouts(maps)
     sum : Int.U64 <- Input.require(Int.U64, I.total(prev), "Invalid parent inputs")
     Bump.fee(Payment.halves(sum), Build.outputs(tx))
 
