@@ -23,11 +23,11 @@ def network(hype: Bool, mainnet: Bool) -> Intent.Network:
 def transfer(token: Bool, hype: Bool, json: Bool, mainnet: Bool, mode: Policy.Mode, signer: String, key: Maybe<&2, List<&2, Nat>>, text: String, own: String) -> IO(Unit):
   match token hype json:
     case True{} _ _:
-      Transaction.token(mode, signer, key, network(hype, mainnet), text)
+      Transaction.token(mode, signer, key, network(hype, mainnet), text, own)
     case False{} True{} True{}:
       Spot.sign(mainnet, mode, signer, key, text, own)
     case _ _ _:
-      Transaction.sign(mode, signer, key, network(hype, mainnet), text)
+      Transaction.sign(mode, signer, key, network(hype, mainnet), text, own)
 
 def print.signer(bound: Key.EvmSigner) -> IO(Unit):
   Key.EvmSigner{_, address} = bound

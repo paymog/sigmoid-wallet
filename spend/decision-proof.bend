@@ -43,7 +43,7 @@ def allow(+xs: List<&2, A.Reason>, +rest: G.Reasons, +other: Bool, +eq: {empty(r
       {==}
 
 def charge(+sum: Maybe<&2, Word(256n)>, +xs: List<&2, A.Reason>, +r: R.Rules, +id: String, +fee: Word(256n), +own: String, +ctx: G.Context) ->
-  {empty(G.charge(G.Reasons, sum, xs, r, id, fee, own, errors => errors, _ => _ => f => f(ctx))) == Bool.and(List.is_empty(&2, A.Reason, xs), amounts(sum, r, id, fee, own, ctx)) : Bool}:
+  {empty(G.charge(G.Reasons, sum, xs, r, id, fee, own, errors => errors, _ => _ => _ => f => f(ctx))) == Bool.and(List.is_empty(&2, A.Reason, xs), amounts(sum, r, id, fee, own, ctx)) : Bool}:
   match sum ctx:
     case None{} _:
       allow(xs, ["payment total overflow"], False{}, {==})
@@ -56,7 +56,7 @@ law checks_exactly:
   for +e: Maybe<&2, G.Evidence>
   for +r: R.Rules
   for +ctx: G.Context
-  {empty(G.check(G.Reasons, e, r, errors => errors, _ => _ => f => f(ctx))) == permitted(e, r, ctx) : Bool}
+  {empty(G.check(G.Reasons, e, r, errors => errors, _ => _ => _ => f => f(ctx))) == permitted(e, r, ctx) : Bool}
 
 def checks_exactly(e, r, ctx):
   match e:

@@ -172,11 +172,11 @@ Use `btc fees` with the same connection flags and `--blocks 6` to request a six-
 
 ## Offline spending policies
 
-**Enrolled signers cannot sign on any current chain route.** Bitcoin, EVM, Solana and Hyperliquid do not yet supply verified payment facts. Review reports this and still prints the diagnostic code for the route. That code cannot authorize signing. Do not enroll a key you need for payments.
+An enrolled signer refuses a request if the route cannot supply verified payment facts. Review can print a diagnostic code in this case. That code cannot authorize signing.
 
 When a route supplies facts, review prints the rules digest and `Spending policy: allowed` or each reason for refusal. It checks the current budget without reserving funds. If only a second approval is missing, review prints the code for the approver. Other denials with facts exit 1 without a code.
 
-Signing checks the review code first. It then checks the network, signer, action, asset, recipients, total, fee, local quotes and any required second approval. Only a passing request can reserve the payment under the usage lock. Only a successful append or an identical reservation can reach the signing callback.
+Signing checks the review code first. It then checks the network, signer, action, asset, recipients, total, fee, local quotes and any required second approval. Only a passing request can reserve the payment and fee together under the usage lock. Only a successful append or an identical reservation can reach the signing callback.
 
 On the offline host, copy the exact `signer:` value from review. Save the following example as `my.rules` and replace the signer and limits. Use ASCII, one space after each key, LF line endings and one final LF. The file must fit in 16 KiB.
 
@@ -210,7 +210,7 @@ Use exactly the fields above, in order. The first eight lines apply to one signe
 
 - `network` is the first two components of each asset ID. Use `btc:mainnet`, `btc:signet` or `btc:regtest` for Bitcoin. EVM IDs are `evm:CHAIN:native` or `evm:CHAIN:erc20:CONTRACT` with a positive decimal chain ID and 40 lowercase hex digits. Solana IDs are `sol:CLUSTER:native` or `sol:CLUSTER:spl:MINT` with `mainnet` or `devnet` and a base58 mint of 32 bytes. HyperCore IDs are `hype:NETWORK:spot:TOKEN` with `mainnet` or `testnet` and 32 lowercase hex digits. Omit `0x` from asset IDs.
 - The only action is `transfer`. `recipients` accepts `any` or a comma-separated list in strictly increasing ASCII order. Signer and recipient IDs contain only ASCII letters and digits. Use exact case.
-- `payment` caps one payment. `daily` caps a rolling day. `second` is the amount above which a second approval is required, or `-` to disable it. A threshold needs an `approver` public key (32 bytes in lowercase hex); otherwise the key can be `-`.
+- `payment` caps one payment. `daily` caps a rolling day. The native asset limit counts native payments plus the maximum fees for all requests on that network. A token payment uses the token limit for the amount and the native limit for the fee. A nonzero fee requires a native asset rule. A zero fee does not. `second` is the amount above which a second approval is required, or `-` to disable it. A threshold needs an `approver` public key (32 bytes in lowercase hex); otherwise the key can be `-`.
 - Use asset base units (satoshis, wei, lamports or token base units). `fee` caps one payment's fee in native base units. For fiat limits, set `currency` to three uppercase letters and both `fiat-payment` and `fiat-fee` to minor units. Otherwise use `-` for all three. All numbers are unsigned decimal integers up to 2²⁵⁶ − 1. Do not use signs, fractions or leading zeros.
 
 ### Check a payment against the allowlists
@@ -232,7 +232,7 @@ amount 4000
 ./sigmoid policy explain 03d902f35f560e0470c63313c7369168d9d7df2d49bf295fd9fb7cb109ccee0494 < payment.facts
 ```
 
-`policy explain SIGNER` reads up to 1 MiB from standard input. It runs the same checks as review without reserving funds. It prints `allowed` and exits 0 only if the network and signer match, the exact asset ID and action have a rule, and at least one payment exists and every recipient is permitted. Token symbols have no effect. A denial prints one reason per line on stderr. Payment positions start at 1. Denial, malformed facts and missing rules all exit 1.
+`policy explain SIGNER` reads up to 1 MiB from standard input. It runs the same checks as review without reserving funds. It prints `allowed` and exits 0 only if the network and signer match, the exact asset ID and action have a rule, and every recipient is permitted. For a self-spend with no external payment, end the facts after the `fee` line with a final LF. The payment total is zero. The same rules apply and the fee still counts. Token symbols have no effect. A denial prints one reason per line on stderr. Payment positions start at 1. Denial, malformed facts and missing rules all exit 1.
 
 The default is denial. Only `transfer` has a facts representation. Unknown calls, contract creation and unbounded approvals have none. This read-only command checks the supplied facts, not a transaction or its change. It does not request secrets or authorize signing.
 
@@ -242,7 +242,7 @@ The default is denial. Only `transfer` has a facts representation. Unknown calls
 
 Run `./sigmoid policy usage SIGNER` for the amount used and the `daily` limit of each asset in base units. The window includes reservations newer than 86,400 seconds ago, through the current Unix second. There is no midnight reset. `policy explain` checks the same budget without reserving it. Without a code it treats the payment as new.
 
-First enrollment creates `usage/SIGNER.log` under the signer state directory. Replacing rules does not clear it. Each line contains Unix seconds, asset ID, base units and the review code, separated by spaces and terminated by LF. A missing, unreadable or malformed log blocks reservations. The signer trusts its own clock and refuses times earlier than the last entry. Protect the clock and the entire directory against changes and snapshot rollback. A restored copy can erase reservations.
+First enrollment creates `usage/SIGNER.log` under the signer state directory. Replacing rules does not clear it. Each line contains Unix seconds, asset ID, payment amount, native fee and review code, separated by spaces and terminated by LF. A missing, unreadable or malformed log blocks reservations. The signer trusts its own clock and refuses times earlier than the last entry. Protect the clock and the entire directory against changes and snapshot rollback. A restored copy can erase reservations.
 
 The signer reserves before signing. A failed signature, cancellation or abandoned payment never restores credit. An exported signature can still be used. Only time releases the budget. Repeating a code with the same asset and amount adds nothing, even after expiry. A different asset or amount for that code fails. To run `test_policy.py`, build the test drivers with `bend usage-check.bend -o usage-check` and `bend gate-check.bend -o gate-check`. The latter supplies test facts to the signing gate and prints `signed` instead of making a signature.
 
@@ -308,6 +308,10 @@ Each signer command requires `--network`. Choose `mainnet` explicitly for live t
 | `sol` | `mainnet`, `devnet` | Native SOL (legacy or v0) or `spl:` classic checked transfer (legacy) |
 
 ### Ethereum and HyperEVM
+
+For spending rules, use the signer's exact checksummed address and `evm:CHAIN` for the network. The signed chain ID must match the selected network. Write recipients as `0x` and 40 lowercase hex digits. The signer reads the address bytes, so checksum case and lowercase give the same recipient. For `evm:CHAIN:native`, the payment is the destination and value in wei. For `evm:CHAIN:erc20:CONTRACT`, use 40 lowercase contract digits without `0x`. The payment is the recipient and base units in the exact `transfer(address,uint256)` call. The signer refuses nonzero native value on a token transfer, other calls, noncanonical arguments and trailing data.
+
+Set `fee` in wei to cover the gas limit times the maximum fee per gas. Include a native asset rule even for tokens. The signer refuses a product above 256 bits when enrolled. The review code binds the entire request, including the nonce. The policy limits the signed instructions. It cannot guarantee what a contract will do.
 
 `eth` and `hype` use the same EIP-55 address at `m/44'/60'/0'/0/0`. For another key, use the same `--path "m/44'/60'/1'/0/7"` on `address`, `review` and `sign`, before `--approve`.
 
