@@ -134,34 +134,37 @@ def inputs(ins: List<&2, List<&2, P.Entry>>, +account: Account, +root: Bip.Ext, 
         tail : List<Sign.Job> <- inputs(rest, account, root, plan, 1n+i)
         return head <> tail
 
-def output(found: T.Found, account: Account, out: Tx.TxOut, i: Nat) -> IO(Unit):
+def output(found: T.Found, account: Account, out: Tx.TxOut, i: Nat) -> IO(Bool):
   match found:
     case T.Absent{}:
-      IO.pure(Unit, Unit{})
+      IO.pure(Bool, False{})
     case T.Invalid{}:
-      IO.die(Unit, 1, "Ambiguous or foreign key origin on an output")
+      IO.die(Bool, 1, "Ambiguous or foreign key origin on an output")
     case T.Mine{_, T.Position{+branch, index}}:
       Account{k, keys, _, _, _} = account
-      do IO<Unit>:
+      do IO<Bool>:
         key : B.Key <- MK.key(k, keys, branch, index)
         Input.check(Nat.is_eq(branch, 1n) && T.returns(out, B.script(key)), "Output claims the multisig account but pays another script")
         IO.print_err("Output " ++ Nat.show(1n+i) ++ " is change of this multisig account")
+        return True{}
 
-def outputs(outs: List<&2, Tx.TxOut>, maps: List<&2, List<&2, P.Entry>>, +account: Account, +i: Nat) -> IO(Unit):
+def outputs(outs: List<&2, Tx.TxOut>, maps: List<&2, List<&2, P.Entry>>, +account: Account, +i: Nat) -> IO(List<&2, Bool>):
   match outs maps:
-    case Con{out, rest} Con{+m, tail}:
-      do IO<Unit>:
-        output(claimed(account, P.out.bip32_derivations(m)), account, out, i)
-        outputs(rest, tail, account, 1n+i)
+    case Nil{} Nil{}:
+      IO.pure(List<&2, Bool>, [])
+    case Con{out, rest} Con{m, tail}:
+      do IO<List<&2, Bool>>:
+        change : Bool <- output(claimed(account, P.out.bip32_derivations(m)), account, out, i)
+        flags : List<&2, Bool> <- outputs(rest, tail, account, 1n+i)
+        return change <> flags
     case _ _:
-      IO.pure(Unit, Unit{})
+      IO.die(List<&2, Bool>, 1, "Wrong output count")
 
-# Every input must spend the enrolled account. Each output with a key origin must be its change.
-def prepare(+root: Bip.Ext, p: P.Psbt, reviewed: Intent.Reviewed, +account: Account) -> IO(List<Sign.Job>):
+def prepare(root: Bip.Ext, p: P.Psbt, reviewed: Intent.Reviewed, +account: Account) -> IO(Sign.Prepared):
   P.Psbt{_, ins, outs} = p
   Intent.Reviewed{+plan, full} = reviewed
-  do IO<List<Sign.Job>>:
+  do IO<Sign.Prepared>:
     Input.check(Review.fee.verified(full), "Multisig signing requires the full previous transaction of every input")
     jobs : List<Sign.Job> <- inputs(ins, account, root, plan, 0n)
-    outputs(Intent.outputs(plan), outs, account, 0n)
-    return jobs
+    change : List<&2, Bool> <- outputs(Intent.outputs(plan), outs, account, 0n)
+    return Sign.Prepared{jobs, change}
