@@ -22,6 +22,8 @@ from check import PSBT, SIGN, command
 SIGNER = '03d902f35f560e0470c63313c7369168d9d7df2d49bf295fd9fb7cb109ccee0494'
 REVIEW = ['btc', 'review', *SIGN[2:]]
 DATA = base64.b64encode(PSBT)
+FACTS = (f'facts 1\nnetwork btc:signet\nsigner {SIGNER}\naction transfer\nasset btc:signet\n'
+         'fee 5000\nrecipient alice\namount 100000\n')
 RULES = f'''version 1
 network btc:signet
 signer {SIGNER}
@@ -53,6 +55,84 @@ class Policy(unittest.TestCase):
     def enroll(self, text, *args):
         self.source.write_bytes(text.encode())
         return command(['policy', 'enroll', str(self.source), *args])
+
+    def gate(self, code='review', facts=FACTS, text='request', own='ab' * 32):
+        if facts is not None:
+            self.source.write_text(facts)
+        args = ['./gate-check', 'btc:signet', SIGNER, str(self.source) if facts is not None else '-', own, code]
+        return subprocess.run(args, input=text.encode(), capture_output=True, timeout=10)
+
+    def refused(self, reason, *args, **kwargs):
+        result = self.gate(*args, **kwargs)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(reason, result.stderr)
+        self.assertFalse(result.stdout)
+
+    def test_gate(self):
+        frame = f'sigmoid-review-v1\nbtc:signet\n{SIGNER}\n'
+        legacy = hashlib.sha256((frame + 'request').encode()).hexdigest()
+        self.assertEqual(self.gate().stdout.decode().strip(), legacy)
+        self.assertEqual(self.gate(legacy).stdout, b'signed\n')
+        rules = RULES.replace('200000', '100000')
+        digest = self.enroll(rules).stdout.decode().strip()
+        log = self.home / 'usage' / f'{SIGNER}.log'
+        review = self.gate()
+        self.assertIn(b'Spending policy: allowed', review.stderr)
+        code = review.stdout.decode().strip()
+        bound = f'{frame}{digest}\n{len(FACTS)}\n{FACTS}request'
+        self.assertEqual(code, hashlib.sha256(bound.encode()).hexdigest())
+        other = self.gate(text='other').stdout.decode().strip()
+        self.assertNotEqual(code, other)
+        self.refused(b'Approval mismatch', legacy)
+        self.refused(b'Approval mismatch', code, FACTS.replace('alice', 'bob'))
+        absent = self.gate(facts=None)
+        self.refused(b'this route supplies no payment facts', absent.stdout.decode().strip(), facts=None)
+        self.assertEqual(log.read_bytes(), b'')
+        self.assertEqual(self.gate(code).stdout, b'signed\n')
+        first = log.read_text()
+        self.assertRegex(first, rf'^\d+ btc:signet 100000 {code}\n$')
+        self.assertEqual(self.gate(code).stdout, b'signed\n')
+        self.refused(b'daily limit exceeded', other, text='other')
+        self.refused(b'daily limit exceeded', text='other')
+        self.assertEqual(self.enroll(RULES, '--replace').returncode, 0)
+        self.refused(b'Approval mismatch', code)
+        self.assertEqual(log.read_text(), first)
+
+    def test_gate_limits(self):
+        digest = self.enroll(RULES.replace('any', 'alice')).stdout.decode().strip()
+        for facts, reason in [(FACTS.replace('alice', 'bob'), b'recipient not allowed'),
+                              (FACTS.replace('signet', 'mainnet'), b'unknown asset'),
+                              (FACTS.replace('100000', '100001'), b'payment exceeds cap'),
+                              (FACTS.replace('5000', '5001'), b'fee exceeds cap'),
+                              (FACTS + f'recipient alice\namount {2**256 - 1}\n', b'payment total overflow')]:
+            with self.subTest(reason=reason):
+                self.refused(reason, facts=facts)
+                frame = f'sigmoid-review-v1\nbtc:signet\n{SIGNER}\n{digest}\n{len(facts)}\n{facts}request'
+                self.refused(reason, hashlib.sha256(frame.encode()).hexdigest(), facts)
+        self.assertEqual((self.home / 'usage' / f'{SIGNER}.log').read_bytes(), b'')
+
+    def test_gate_state(self):
+        rules = (RULES.replace('currency -', 'currency USD').replace('fiat-payment -', 'fiat-payment 100000')
+                 .replace('fiat-fee -', 'fiat-fee 5000'))
+        self.assertEqual(self.enroll(rules).returncode, 0)
+        quote = ('version 1\nasset btc:signet\ncurrency USD\nnumerator 1\ndenominator 1\n'
+                 'valid-from 0\nvalid-until 4102444800\n')
+        self.assertEqual(self.quote(quote).returncode, 0)
+        code = self.gate().stdout.decode().strip()
+        log = self.home / 'usage' / f'{SIGNER}.log'
+        lock = Path(str(log) + '.lock')
+        lock.touch()
+        self.refused(b'usage lock', code)
+        lock.unlink()
+        self.assertEqual(self.quote(quote.replace('4102444800', '1')).returncode, 0)
+        self.refused(b'payment quote expired\nfee quote expired', code)
+        self.assertEqual(log.read_bytes(), b'')
+        self.assertEqual(self.quote(quote).returncode, 0)
+        log.write_text('corrupt')
+        self.refused(b'invalid usage ledger', code)
+        log.unlink()
+        self.refused(b'missing', code)
+        self.assertFalse(log.exists())
 
     def test_round_trip(self):
         text = (RULES.replace('currency -', 'currency USD').replace('fiat-payment -', 'fiat-payment 2100')
@@ -323,7 +403,6 @@ amount {2**256 - 1}
         self.assertNotEqual(command(['policy', 'approver']).stdout, pub.stdout)
         rules = RULES.replace('approver -', 'approver ' + pub.stdout.decode().strip()).replace('second -', 'second 10')
         self.assertEqual(self.enroll(rules).returncode, 0)
-        code = command(REVIEW, DATA).stdout.decode().strip()
         args = ['policy', 'explain', SIGNER]
         facts = f'''facts 1
 network btc:signet
@@ -338,6 +417,12 @@ amount '''
         for amount in ('3', '4'):
             self.assertEqual(command(args, (facts + amount + '\n').encode()).stdout, b'allowed\n')
         over = (facts + '5\n').encode()
+        review = self.gate(facts=over.decode())
+        self.assertIn(b'second approval required', review.stderr)
+        code = review.stdout.decode().strip()
+        self.refused(b'second approval required', code, over.decode())
+        log = self.home / 'usage' / f'{SIGNER}.log'
+        self.assertEqual(log.read_bytes(), b'')
         self.assertIn(b'second approval required', command(args, over).stderr)
         self.assertIn(b'second approval required', command([*args, code], over).stderr)
         self.assertNotEqual(command([*args, '../bad'], over).returncode, 0)
@@ -351,9 +436,13 @@ amount '''
         path = self.home / 'approvals' / f'{code}.attest'
         path.parent.mkdir()
         path.write_bytes(signed.stdout)
+        self.refused(b'self-approval refused', code, over.decode(), own=pub.stdout.decode().strip())
+        self.assertEqual(log.read_bytes(), b'')
+        self.assertEqual(self.gate(code, over.decode()).stdout, b'signed\n')
         allowed = command([*args, code], over)
         self.assertEqual(allowed.returncode, 0, allowed.stderr)
         self.assertEqual(allowed.stdout, b'allowed\n')
+        self.assertIn(b'Cannot check self-approval', allowed.stderr)
         other = 'ab' * 32
         old = command(['policy', 'attest', other, expiry], phrase=phrase)
         wrong = command(attest)
@@ -377,6 +466,7 @@ amount '''
         ]:
             with self.subTest(reason=reason, text=text):
                 path.write_bytes(text)
+                self.refused(reason, code, over.decode())
                 result = command([*args, code], over)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(reason, result.stderr)

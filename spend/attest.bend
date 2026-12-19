@@ -3,8 +3,7 @@ import ./clock.bend as Clock
 import ./second.bend as D
 import ./rules.bend as R
 import ./state.bend as State
-import ./facts.bend as F
-import ../approval.bend as Approval
+import ./trusted.bend as Trusted
 import ../input.bend as Input
 import ../keys.bend as Keys
 import ../source.bend as Source
@@ -35,7 +34,7 @@ def approver() -> IO(Unit):
     IO.print(pub)
 
 def digest(code: String, expiry: String) -> IO(U32 & Array<U32>):
-  Approval.digest(Bytes.from_string(D.message(code, expiry)))
+  Trusted.digest(Bytes.from_string(D.message(code, expiry)))
 
 def sign(key: Bytes.Bytes, digest: U32 & Array<U32>, aux: U32 & Array<U32>) -> IO(String):
   Bytes.Bytes{k, sk} = key
@@ -107,19 +106,9 @@ def load(+code: String) -> IO(Maybe<&2, D.Attestation>):
     result : Result<&1, &1, U32 & String, Fs.Info> <- Fs.stat(path)
     read(result, path)
 
-def evaluate(+need: Maybe<&2, Bool>, +key: Maybe<&2, String>, +code: String, own: String) -> IO(List<&2, String>):
+def required(need: Maybe<&2, Bool>, +code: String) -> IO(Maybe<&2, D.Attestation>):
   match need:
     case Some{True{}}:
-      do IO<List<&2, String>>:
-        +found : Maybe<&2, D.Attestation> <- Bool.pick(Unit -> IO(Maybe<&2, D.Attestation>), String.is_empty(code), _ => IO.pure(Maybe<&2, D.Attestation>, None{}), _ => load(code))(Unit{})
-        ok : Bool <- verify(key, found)
-        now : Nat <- Clock.now()
-        return D.check(Some{True{}}, key, code, now, own, found, ok)
+      Bool.pick(Unit -> IO(Maybe<&2, D.Attestation>), String.is_empty(code), _ => IO.pure(Maybe<&2, D.Attestation>, None{}), _ => load(code))(Unit{})
     case _:
-      IO.pure(List<&2, String>, D.check(need, key, code, 0n, own, None{}, False{}))
-
-def explain(+rules: R.Rules, facts: F.Facts, code: String) -> IO(List<&2, String>):
-  F.Facts{_, _, _, id, xs, _} = facts
-  do IO<List<&2, String>>:
-    total : Word(256n) <- Input.require(Word(256n), F.total(xs), "Payment total overflow")
-    evaluate(D.required(rules, id, total), R.approver(rules), code, "")
+      IO.pure(Maybe<&2, D.Attestation>, None{})

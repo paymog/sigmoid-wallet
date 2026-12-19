@@ -1,6 +1,7 @@
 /sigmoid
 /sigmoid-wallet
 /usage-check
+/gate-check
 /check
 .env*
 *.psbt

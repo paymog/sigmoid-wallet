@@ -1,27 +1,26 @@
 import Base
 import ./policy.bend as Policy
+import ./spend/ledger.bend as L
+import ./input.bend as Input
 import ./spend/rules.bend as R
 import ./spend/state.bend as State
-import bend-kit-crypto@0.2.3.0/crypto.bend as Crypto
+import ./spend/trusted.bend as Trusted
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 
 def finish(r: U32 & Array<U32>, next: String -> IO(Unit)) -> IO(Unit):
   (n, words) = r
   next(Bytes.to_hex(Bytes.Bytes{n, words}))
 
-def digest(b: Bytes.Bytes) -> IO(U32 & Array<U32>):
-  Bytes.Bytes{n, a} = b
-  IO.try(U32 & Array<U32>, Crypto.sha256.words(n, a))
 
 def review(header: String, b: Bytes.Bytes, next: String -> IO(Unit)) -> IO(Unit):
   do IO<Unit>:
     IO.print_err(header)
-    r : U32 & Array<U32> <- digest(b)
+    r : U32 & Array<U32> <- Trusted.digest(b)
     finish(r, next)
 
 def rules_digest(rules: R.Rules, next: String -> IO(Unit)) -> IO(Unit):
   do IO<Unit>:
-    result : U32 & Array<U32> <- digest(Bytes.from_string(R.show(rules)))
+    result : U32 & Array<U32> <- Trusted.digest(Bytes.from_string(R.show(rules)))
     finish(result, next)
 
 def gate(mode: Policy.Mode, +request: Policy.Request, status: String, send: Unit -> IO(Unit)) -> IO(Unit):
