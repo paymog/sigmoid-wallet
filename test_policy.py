@@ -4,10 +4,12 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 import rlp
+from embit import bip32, bip39, ec
 
 import test_eth
 import test_hype
@@ -138,6 +140,74 @@ amount {2**256 - 1}
         result = command(['policy', 'explain', SIGNER], facts.encode())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, b'allowed\n')
+
+    def test_second_approval(self):
+        phrase = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
+        key = bip32.HDKey.from_seed(bip39.mnemonic_to_seed(phrase)).derive('m/165h/0h').key
+        pub = command(['policy', 'approver'], phrase=phrase)
+        self.assertEqual(pub.returncode, 0, pub.stderr)
+        self.assertEqual(pub.stdout, key.xonly().hex().encode() + b'\n')
+        self.assertNotEqual(command(['policy', 'approver']).stdout, pub.stdout)
+        rules = RULES.replace('approver -', 'approver ' + pub.stdout.decode().strip()).replace('second -', 'second 10')
+        self.assertEqual(self.enroll(rules).returncode, 0)
+        code = command(REVIEW, DATA).stdout.decode().strip()
+        args = ['policy', 'explain', SIGNER]
+        facts = f'''facts 1
+network btc:signet
+signer {SIGNER}
+action transfer
+asset btc:signet
+fee 0
+recipient alice
+amount 6
+recipient bob
+amount '''
+        for amount in ('3', '4'):
+            self.assertEqual(command(args, (facts + amount + '\n').encode()).stdout, b'allowed\n')
+        over = (facts + '5\n').encode()
+        self.assertIn(b'second approval required', command(args, over).stderr)
+        self.assertIn(b'second approval required', command([*args, code], over).stderr)
+        self.assertNotEqual(command([*args, '../bad'], over).returncode, 0)
+        expiry = str(int(time.time()) + 3600)
+        attest = ['policy', 'attest', code, expiry]
+        signed = command(attest, phrase=phrase)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        signature = signed.stdout.splitlines()[3]
+        digest = hashlib.sha256(f'sigmoid-attest-v1\n{code}\n{expiry}'.encode()).digest()
+        self.assertTrue(key.get_public_key().schnorr_verify(ec.SchnorrSig.parse(bytes.fromhex(signature.decode())), digest))
+        path = self.home / 'approvals' / f'{code}.attest'
+        path.parent.mkdir()
+        path.write_bytes(signed.stdout)
+        allowed = command([*args, code], over)
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertEqual(allowed.stdout, b'allowed\n')
+        other = 'ab' * 32
+        old = command(['policy', 'attest', other, expiry], phrase=phrase)
+        wrong = command(attest)
+        self.assertEqual(old.returncode, 0, old.stderr)
+        self.assertEqual(wrong.returncode, 0, wrong.stderr)
+        for end in ('1', str(int(time.time()) + 8 * 86400)):
+            self.assertNotEqual(command(['policy', 'attest', code, end], phrase=phrase).returncode, 0)
+            msg = hashlib.sha256(f'sigmoid-attest-v1\n{code}\n{end}'.encode()).digest()
+            sig = key.schnorr_sign(msg).serialize().hex()
+            path.write_text(f'attestation 1\n{code}\n{end}\n{sig}\n')
+            self.assertIn(b'expired or more than seven days ahead', command([*args, code], over).stderr)
+        for text, reason in [
+            (old.stdout, b'code mismatch'),
+            (old.stdout.replace(other.encode(), code.encode()), b'invalid second approval signature'),
+            (wrong.stdout, b'invalid second approval signature'),
+            (signed.stdout.replace(expiry.encode(), str(int(expiry) + 1).encode()), b'invalid second approval signature'),
+            (signed.stdout.replace(signature, b'00' * 64), b'invalid second approval signature'),
+            (signed.stdout + b'\n', b'second approval required'),
+            (signed.stdout.replace(b'attestation 1', b'attestation 2'), b'second approval required'),
+            (signed.stdout.replace(expiry.encode(), b'0' + expiry.encode()), b'second approval required'),
+        ]:
+            with self.subTest(reason=reason, text=text):
+                path.write_bytes(text)
+                result = command([*args, code], over)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(reason, result.stderr)
+                self.assertFalse(result.stdout)
 
     def test_approval_binding(self):
         original = command(REVIEW, DATA)

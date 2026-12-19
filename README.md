@@ -230,7 +230,17 @@ amount 4000
 
 `policy explain SIGNER` reads up to 1 MiB from standard input. It prints `allowed` and exits 0 only if the network and signer match, the exact asset ID and action have a rule, and at least one payment exists and every recipient is permitted. Token symbols have no effect. A denial prints one reason per line on stderr. Payment positions start at 1. Denial, malformed facts and missing rules all exit 1.
 
-The default is denial. Only `transfer` has a facts representation. Unknown calls, contract creation and unbounded approvals have none. This read-only command checks the supplied facts, not a transaction or its change. It does not check limits, request secrets or authorize signing.
+The default is denial. Only `transfer` has a facts representation. Unknown calls, contract creation and unbounded approvals have none. This read-only command checks the supplied facts, not a transaction or its change. It does not request secrets or authorize signing.
+
+### Require a second approval
+
+On a separate offline machine, the approver runs `./sigmoid policy approver` and enters a different mnemonic at the hidden prompt. Copy only the printed x-only public key into `approver`. Keep the mnemonic and passphrase off the signer and public wallet. The dedicated BIP32 path is `m/165'/0'`. Set `second` to an amount in base units. The sum of payments must exceed it to need approval. Equality needs none.
+
+After enrollment, check the payment details and obtain `CODE` from the trusted signer's review. Never approve a code supplied by the transaction creator. The approver runs `./sigmoid policy attest CODE EXPIRY > approval.attest`. Use Unix seconds in unsigned decimal without leading zeros (at most ten digits). At issue and verification, expiry must be between the current second and seven days ahead, inclusive. Copy the file unchanged to `approvals/CODE.attest` under the signer state directory. Create `approvals` if necessary. Replace `CODE` throughout with the 64 lowercase hex digits.
+
+`./sigmoid policy explain SIGNER CODE < payment.facts` checks the file when required. It cannot connect the supplied code to these facts or check for self-approval. The signing gate still refuses enrolled requests. The decision rejects the signer's own approval key when given that key. It cannot detect one person who controls two seeds.
+
+The BIP340 signature covers SHA-256 of `sigmoid-attest-v1\nCODE\nEXPIRY` with LF separators and no final LF. For enrolled requests the code is SHA-256 of `sigmoid-review-v1\nSCOPE\nSIGNER\nRULES_DIGEST\nTEXT`. The digest covers the exact rules file, including its version and approver. `TEXT` is the review input supplied by the route, not a reconstruction from facts. Changing any of those bytes changes the challenge unless hashes collide. Identical requests reuse the challenge. An attestation can be reused for that exact challenge until expiry.
 
 ## Signing
 

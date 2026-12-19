@@ -2,6 +2,7 @@ import Base
 import ./rules.bend as R
 import ./facts.bend as F
 import ./allow.bend as A
+import ./attest.bend as Attest
 import ./state.bend as State
 import ../input.bend as Input
 
@@ -46,11 +47,12 @@ def finish(pair: File & Result<&1, &1, U32 & String, String>) -> IO(F.Facts):
     Input.check(Nat.is_le(String.length(text), 1048576n), "Input exceeds 1 MiB")
     Input.require(F.Facts, F.parse(text), "Invalid or non-canonical payment facts")
 
-def run(id: String) -> IO(Unit):
+def run(id: String, code: String) -> IO(Unit):
   do IO<Unit>:
     found : Maybe<&2, R.Rules> <- State.load(id)
-    rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
+    +rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
     file : File <- IO.try(File, File.open("/dev/stdin", "r"))
     pair : File & Result<&1, &1, U32 & String, String> <- File.read(file, 1048577)
-    facts : F.Facts <- finish(pair)
-    report(checks(rules, facts))
+    +facts : F.Facts <- finish(pair)
+    second : List<&2, String> <- Attest.explain(rules, facts, code)
+    report(List.append(&2, String, checks(rules, facts), second))
