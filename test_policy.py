@@ -73,7 +73,7 @@ class Policy(unittest.TestCase):
         legacy = hashlib.sha256((frame + 'request').encode()).hexdigest()
         self.assertEqual(self.gate().stdout.decode().strip(), legacy)
         self.assertEqual(self.gate(legacy).stdout, b'signed\n')
-        rules = RULES.replace('200000', '100000')
+        rules = RULES.replace('200000', '105000')
         digest = self.enroll(rules).stdout.decode().strip()
         log = self.home / 'usage' / f'{SIGNER}.log'
         review = self.gate()
@@ -90,13 +90,52 @@ class Policy(unittest.TestCase):
         self.assertEqual(log.read_bytes(), b'')
         self.assertEqual(self.gate(code).stdout, b'signed\n')
         first = log.read_text()
-        self.assertRegex(first, rf'^\d+ btc:signet 100000 {code}\n$')
+        self.assertRegex(first, rf'^\d+ btc:signet 100000 5000 {code}\n$')
         self.assertEqual(self.gate(code).stdout, b'signed\n')
         self.refused(b'daily limit exceeded', other, text='other')
         self.refused(b'daily limit exceeded', text='other')
         self.assertEqual(self.enroll(RULES, '--replace').returncode, 0)
         self.refused(b'Approval mismatch', code)
         self.assertEqual(log.read_text(), first)
+
+    def test_fee_budget(self):
+        token = 'evm:1:erc20:' + '12' * 20
+        header, block = RULES.split('asset ')
+        rules = header.replace('btc:signet', 'evm:1') + 'asset ' + block.replace('btc:signet', token)
+        facts = (FACTS.replace('network btc:signet', 'network evm:1').replace('asset btc:signet', 'asset ' + token)
+                 .replace('100000', '1'))
+        self.assertEqual(self.enroll(rules).returncode, 0)
+        self.refused(b'no native budget for fees', facts=facts)
+        explain = ['policy', 'explain', SIGNER]
+        self.assertIn(b'no native budget for fees', command(explain, facts.encode()).stderr)
+        free = facts.replace('5000', '0')
+        code = self.gate(facts=free).stdout.decode().strip()
+        self.assertEqual(self.gate(code, free).stdout, b'signed\n')
+
+        rules += 'asset ' + block.replace('btc:signet', 'evm:1:native').replace('200000', '15000')
+        self.assertEqual(self.enroll(rules, '--replace').returncode, 0)
+        log = self.home / 'usage' / f'{SIGNER}.log'
+        codes = [self.gate(facts=facts, text=str(i)).stdout.decode().strip() for i in range(4)]
+        for i, code in enumerate(codes[:3]):
+            self.assertEqual(self.gate(code, facts, str(i)).stdout, b'signed\n')
+        full = log.read_bytes()
+        self.assertEqual(self.gate(codes[0], facts, '0').stdout, b'signed\n')
+        self.refused(b'daily limit exceeded', codes[3], facts, '3')
+        self.refused(b'daily limit exceeded', facts=facts, text='3')
+        self.assertIn(b'daily limit exceeded', command(explain, facts.encode()).stderr)
+        self.assertEqual(log.read_bytes(), full)
+        self.assertEqual(command(['policy', 'usage', SIGNER]).stdout,
+                         f'{token} used 4 daily 200000\nevm:1:native used 15000 daily 15000\n'.encode())
+
+    def test_self_spend(self):
+        self.assertEqual(self.enroll(RULES.replace('any', 'alice')).returncode, 0)
+        facts = FACTS.split('recipient')[0]
+        code = self.gate(facts=facts).stdout.decode().strip()
+        self.assertEqual(self.gate(code, facts).stdout, b'signed\n')
+        self.assertEqual(command(['policy', 'usage', SIGNER]).stdout, b'btc:signet used 5000 daily 200000\n')
+        self.assertEqual(self.reserve(1, fee=9).returncode, 0)
+        self.assertIn(b'conflicting', self.reserve(1, fee=8).stderr)
+        self.assertIn(b'conflicting', self.reserve(2, fee=8).stderr)
 
     def test_gate_limits(self):
         digest = self.enroll(RULES.replace('any', 'alice')).stdout.decode().strip()
@@ -167,6 +206,7 @@ class Policy(unittest.TestCase):
         contract = '12' * 20
         rules = (RULES.replace(SIGNER, ETH).replace('btc:signet', 'evm:1')
                  .replace('asset evm:1', 'asset evm:1:erc20:' + contract).replace('any', 'alice,bob'))
+        rules += 'asset evm:1:native\n' + RULES.split('asset btc:signet\n')[1]
         facts = f'''facts 1
 network evm:1
 signer {ETH}
@@ -180,7 +220,7 @@ amount 10
         self.assertEqual(missing.returncode, 1)
         self.assertIn(b'No spending policy enrolled', missing.stderr)
         self.assertEqual(self.enroll(rules).returncode, 0)
-        for text in (facts, facts + 'recipient bob\namount 0\n'):
+        for text in (facts.split('recipient')[0], facts, facts + 'recipient bob\namount 0\n'):
             result = command(args, text.encode())
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, b'allowed\n')
@@ -191,7 +231,6 @@ amount 10
             (facts + 'recipient change\namount 1\n', b'recipient not allowed at payment 2'),
             (facts.replace('evm:1', 'evm:10'), b'wrong network\nunknown asset'),
             (facts.replace(ETH, 'other'), b'wrong signer'),
-            (facts.split('recipient')[0], b'no payment'),
             (facts.replace('10\n', '010\n'), invalid),
             (facts.replace('50\n', str(2**256) + '\n'), invalid),
             (facts.rstrip(), invalid),
@@ -226,8 +265,8 @@ amount {2**256 - 1}
         overflow = facts + 'recipient bob\namount 1\n'
         self.assertIn(b'payment total overflow', command(['policy', 'explain', SIGNER], overflow.encode()).stderr)
 
-    def reserve(self, amount, digit='a', asset='btc:signet'):
-        return subprocess.run(['./usage-check', SIGNER, asset, str(amount), digit * 64],
+    def reserve(self, amount, digit='a', asset='btc:signet', fee=0):
+        return subprocess.run(['./usage-check', SIGNER, asset, str(amount), str(fee), digit * 64],
                               capture_output=True, timeout=10)
 
     def test_usage(self):
@@ -246,13 +285,13 @@ amount {2**256 - 1}
         self.assertEqual(self.reserve(100000, 'b').returncode, 0)
         self.assertEqual(command(args).stdout, b'btc:signet used 200000 daily 200000\n')
         facts = (f'facts 1\nnetwork btc:signet\nsigner {SIGNER}\naction transfer\nasset btc:signet\n'
-                 'fee 1\nrecipient alice\namount 100000\n').encode()
+                 'fee 0\nrecipient alice\namount 100000\n').encode()
         explain = ['policy', 'explain', SIGNER]
         full = log.read_bytes()
         self.assertIn(b'daily limit exceeded', command(explain, facts).stderr)
         self.assertEqual(command([*explain, 'a' * 64], facts).stdout, b'allowed\n')
         self.assertEqual(log.read_bytes(), full)
-        log.write_text(f'{int(time.time()) - 86400} btc:signet 200000 {"a" * 64}\n')
+        log.write_text(f'{int(time.time()) - 86400} btc:signet 200000 0 {"a" * 64}\n')
         self.assertEqual(command(args).stdout, b'btc:signet used 0 daily 200000\n')
         self.assertEqual(self.reserve(200000, 'c').returncode, 0)
 
@@ -277,7 +316,7 @@ amount {2**256 - 1}
         self.assertIn(b'usage lock', self.reserve(1).stderr)
         self.assertTrue(lock.exists())
         lock.unlink()
-        line = f'0 btc:signet 1 {"a" * 64}\n'
+        line = f'0 btc:signet 1 0 {"a" * 64}\n'
         for text in ('corrupt', line.rstrip(), '0' + line, line + line, '1' + line + line.replace('a' * 64, 'b' * 64),
                      line + '\0', line.replace(' 1 ', ' 01 '), line.replace('btc:signet', 'btc:bad')):
             log.write_text(text)
@@ -293,7 +332,7 @@ amount {2**256 - 1}
     def test_usage_race(self):
         self.assertEqual(self.enroll(RULES).returncode, 0)
         self.assertEqual(self.reserve(199999).returncode, 0)
-        processes = [subprocess.Popen(['./usage-check', SIGNER, 'btc:signet', '1', digit * 64],
+        processes = [subprocess.Popen(['./usage-check', SIGNER, 'btc:signet', '1', '0', digit * 64],
                                       stderr=subprocess.PIPE) for digit in 'bc']
         errors = [p.communicate(timeout=10)[1] for p in processes]
         self.assertEqual(sorted(p.returncode for p in processes), [0, 1], errors)
@@ -303,6 +342,7 @@ amount {2**256 - 1}
     def test_usage_overflow(self):
         maximum = 2**256 - 1
         self.assertEqual(self.enroll(RULES.replace('200000', str(maximum))).returncode, 0)
+        self.assertIn(b'daily total overflow', self.reserve(maximum, fee=1).stderr)
         self.assertEqual(self.reserve(maximum).returncode, 0)
         self.assertIn(b'daily total overflow', self.reserve(1, 'b').stderr)
 
@@ -328,6 +368,7 @@ amount {2**256 - 1}
         rules = (RULES.replace('network btc:signet', 'network evm:1').replace('asset btc:signet', 'asset ' + asset)
                  .replace('currency -', 'currency USD').replace('fiat-payment -', 'fiat-payment 2')
                  .replace('fiat-fee -', 'fiat-fee 3'))
+        rules += 'asset evm:1:native\n' + RULES.split('asset btc:signet\n')[1]
         self.assertEqual(self.enroll(rules).returncode, 0)
         facts = (f'facts 1\nnetwork evm:1\nsigner {SIGNER}\naction transfer\nasset {asset}\n'
                  'fee 9\nrecipient alice\namount 4\n')

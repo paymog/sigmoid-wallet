@@ -29,8 +29,7 @@ def specification(+r: R.Rules, f: F.Facts) -> Bool:
   F.Facts{net, id, action, name, +xs, _} = f
   Bool.and(String.eq(net, R.network(r)),
     Bool.and(String.eq(id, R.signer(r)),
-      Bool.and(Bool.not(List.is_empty(&2, F.Payment, xs)),
-        matches(R.find(r, name), action, xs))))
+      matches(R.find(r, name), action, xs)))
 
 def empty(xs: List<&2, A.Reason>) -> Bool:
   List.is_empty(&2, A.Reason, xs)
@@ -70,14 +69,11 @@ def allowed_exactly(r, f):
   match f:
     case F.Facts{+net, +id, +action, +name, +xs, _}:
       +found = R.find(r, name)
-      +full = Bool.not(List.is_empty(&2, F.Payment, xs))
       +who = String.eq(id, R.signer(r))
       +errors = A.asset(found, action, xs)
       +ok = matches(found, action, xs)
-      +p = step(full, A.NoPayment{}, errors, ok, asset(found, action, xs))
-      +rest = A.require(full, A.NoPayment{}, errors)
-      +q = step(who, A.WrongSigner{}, rest, Bool.and(full, ok), p)
-      step(String.eq(net, R.network(r)), A.WrongNetwork{}, A.require(who, A.WrongSigner{}, rest), Bool.and(who, Bool.and(full, ok)), q)
+      +q = step(who, A.WrongSigner{}, errors, ok, asset(found, action, xs))
+      step(String.eq(net, R.network(r)), A.WrongNetwork{}, A.require(who, A.WrongSigner{}, errors), Bool.and(who, ok), q)
 
 law no_reasons_exactly:
   for +r: R.Rules
@@ -129,10 +125,9 @@ def mixed_refused(r, net, signer, action, name, before, id, w, after, fee, asset
   +f : F.Facts = F.Facts{net, signer, action, name, xs, fee}
   +a : R.Asset = R.Asset{asset_id, expected, rs, payment, daily, second}
   +m = matches(R.find(r, name), action, xs)
-  +full = Bool.not(List.is_empty(&2, F.Payment, xs))
   +who = String.eq(signer, R.signer(r))
   +no = Equal.trans(Bool, m, matches(Some{a}, action, xs), False{},
     Equal.cong(Maybe<&2, R.Asset>, Bool, x => matches(x, action, xs), R.find(r, name), Some{a}, found),
     deny(action_eq(action, expected), every(xs, rs), mixed(before, id, w, after, rs, bad)))
   Equal.trans(Bool, A.allowed(r, f), specification(r, f), False{}, allowed_exactly(r, f),
-    deny(String.eq(net, R.network(r)), Bool.and(who, Bool.and(full, m)), deny(who, Bool.and(full, m), deny(full, m, no))))
+    deny(String.eq(net, R.network(r)), Bool.and(who, m), deny(who, m, no)))
