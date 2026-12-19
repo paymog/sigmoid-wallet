@@ -6,7 +6,7 @@ import ./store.bend as Store
 import ./tracking.bend as Tracking
 import ./build.bend as Build
 import ./bump.bend as Bump
-import ./preflight.bend as Preflight
+import ./sigcheck.bend as Sigcheck
 import ./payment.bend as Payment
 import ./psbt.bend as B
 import ./multi.bend as M
@@ -65,7 +65,7 @@ def package(p: P.Psbt, +net: Addr.Network, +fp: E.Octets, +account: List<&2, Nat
     +tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(P.Psbt{global, ins, outs}), "Missing unsigned transaction")
     computed : List<&2, E.Octets> <- ids(ins)
     Input.check(E.ready(tx, ins, outs, computed, fp, account), "Missing input evidence or a key outside the imported account")
-    prev : List<&2, Tx.TxOut> <- Preflight.prevouts(ins)
+    prev : List<&2, Tx.TxOut> <- Sigcheck.prevouts(ins)
     sum : Int.U64 <- Input.require(Int.U64, I.total(prev), "Invalid input sum")
     fee : Tx.Sats <- Bump.fee(Payment.halves(sum), Build.outputs(tx))
     IO.print_err("Plan " ++ id ++ " on Bitcoin " ++ network)
@@ -159,7 +159,7 @@ def package.multi(p: P.Psbt, +net: Addr.Network, +k: Nat, +accounts: List<&2, MK
     computed : List<&2, E.Octets> <- ids(ins)
     cosigned.inputs(Tx.inputs(tx), ins, computed, k, n, accounts)
     cosigned.outputs(Build.outputs(tx), outs, k, n, accounts)
-    prev : List<&2, Tx.TxOut> <- Preflight.prevouts(ins)
+    prev : List<&2, Tx.TxOut> <- Sigcheck.prevouts(ins)
     sum : Int.U64 <- Input.require(Int.U64, I.total(prev), "Invalid input sum")
     fee : Tx.Sats <- Bump.fee(Payment.halves(sum), Build.outputs(tx))
     IO.print_err("Plan " ++ id ++ " on Bitcoin " ++ network)

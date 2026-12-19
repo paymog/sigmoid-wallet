@@ -5,7 +5,7 @@ import ./store.bend as Store
 import ./core.bend as Core
 import ./watch.bend as Watch
 import ./quote.bend as Quote
-import ./preflight.bend as Preflight
+import ./sigcheck.bend as Sigcheck
 import ./profile.bend as Profile
 import ./multifund.bend as MF
 import ./returned.bend as Returned
@@ -64,7 +64,7 @@ def build(saved: P.Psbt, tx: Tx.Tx, intent: String, +next: Tx.Sats, +cap: Tx.Sat
   do IO<String>:
     Input.check(String.eq(Decode.hex_encode(Tx.outs(recipients)), intent), "No wallet change or recipient mismatch")
     change : Tx.TxOut <- last(List.drop(&2, Tx.TxOut, outs, count))
-    prev : List<&2, Tx.TxOut> <- Preflight.prevouts(maps)
+    prev : List<&2, Tx.TxOut> <- Sigcheck.prevouts(maps)
     sum : Int.U64 <- Input.require(Int.U64, Intent.total(prev), "Invalid funding amount")
     +paid : Tx.Sats = Payment.halves(sum)
     +old : Tx.Sats <- fee(paid, outs)
