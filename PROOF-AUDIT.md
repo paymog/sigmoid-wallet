@@ -67,6 +67,7 @@ Baseline: [f76a113](https://github.com/paymog/sigmoid-wallet/tree/f76a113). The 
 | `evm/frame-proof.bend` | Intent layer. Short and long RLP frame bodies. | A framed body may contain unsupported calls. |
 | `evm/parse-proof.bend` | Intent layer. Guarded parsing and split evidence. | Parsing boundaries do not imply semantic admission. |
 | `evm/transfer-proof.bend` | Intent layer. Integer and address extraction and transfer assembly. | No statement about private-key selection or gas affordability. |
+| `evm/policy-proof.bend` | `policy_matches_preimage` combines both decoder agreements with the exact payment fields and checked gas product for any supplied signer. | Assumes the signer identity, byte conversion and arithmetic. Does not prove contract behavior or IO. |
 | `evm/token-proof.bend` | Intent, exact canonical check and conditional review agreement. `canonical_transfer` accepts reconstructed bytes. | This converse starts from a payment record, not arbitrary raw input through the parser. A contract may return true without paying. |
 | `wallet/evm-auth-proof.bend` | Authorization, exact recovered-sender and signed-packet equality. | Recovery itself is a native effect. Equality does not check a nonce is free. |
 | `wallet/evm-domain-proof.bend` | Authorization and recovery. Chain and genesis match both ways. Genesis reachability is conditional. | A trusted starting hash and a complete observation window are separate requirements. |
