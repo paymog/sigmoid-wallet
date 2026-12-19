@@ -172,7 +172,7 @@ Use `btc fees` with the same connection flags and `--blocks 6` to request a six-
 
 ## Offline spending policies
 
-**Enrolled signers cannot sign on any current chain route.** Bitcoin, EVM, Solana and Hyperliquid do not yet supply verified payment facts. Review reports this and still prints the diagnostic code for the route. That code cannot authorize signing. Do not enroll a key you need for payments.
+An enrolled signer refuses a request if the route cannot supply verified payment facts. Review can print a diagnostic code in this case. That code cannot authorize signing.
 
 When a route supplies facts, review prints the rules digest and `Spending policy: allowed` or each reason for refusal. It checks the current budget without reserving funds. If only a second approval is missing, review prints the code for the approver. Other denials with facts exit 1 without a code.
 
@@ -308,6 +308,10 @@ Each signer command requires `--network`. Choose `mainnet` explicitly for live t
 | `sol` | `mainnet`, `devnet` | Native SOL (legacy or v0) or `spl:` classic checked transfer (legacy) |
 
 ### Ethereum and HyperEVM
+
+For spending rules, use the signer's exact checksummed address and `evm:CHAIN` for the network. The signed chain ID must match the selected network. Write recipients as `0x` and 40 lowercase hex digits. The signer reads the address bytes, so checksum case and lowercase give the same recipient. For `evm:CHAIN:native`, the payment is the destination and value in wei. For `evm:CHAIN:erc20:CONTRACT`, use 40 lowercase contract digits without `0x`. The payment is the recipient and base units in the exact `transfer(address,uint256)` call. The signer refuses nonzero native value on a token transfer, other calls, noncanonical arguments and trailing data.
+
+Set `fee` in wei to cover the gas limit times the maximum fee per gas. Include a native asset rule even for tokens. The signer refuses a product above 256 bits when enrolled. The review code binds the entire request, including the nonce. The policy limits the signed instructions. It cannot guarantee what a contract will do.
 
 `eth` and `hype` use the same EIP-55 address at `m/44'/60'/0'/0/0`. For another key, use the same `--path "m/44'/60'/1'/0/7"` on `address`, `review` and `sign`, before `--approve`.
 

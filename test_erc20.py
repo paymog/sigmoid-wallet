@@ -7,9 +7,15 @@ import rlp
 
 from check import invoke, check_substitution
 from test_profiles import ETH
+from test_eth import HYPEREVM, SEPOLIA, check_policy
 
 
 class ERC20(unittest.TestCase):
+    def test_policy(self):
+        for args, chain in [(SEPOLIA, 11155111), (HYPEREVM, 998)]:
+            with self.subTest(chain=chain):
+                check_policy(self, args, chain, bytes.fromhex('cd' * 20))
+
     def test_sign(self):
         contract = b'\x12' * 20
         recipient = b'\x34' * 20

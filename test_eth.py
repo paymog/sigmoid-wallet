@@ -1,5 +1,15 @@
 import hashlib
+import os
+from pathlib import Path
+import tempfile
+import time
 import unittest
+from unittest.mock import patch
+
+import rlp
+from eth_utils import to_checksum_address
+
+from test_profiles import ETH
 
 from check import check_substitution, command, invoke
 
@@ -56,7 +66,96 @@ def text(raw):
     return ('0x' + raw.hex() + '\n').encode()
 
 
+def check_policy(case, args, chain, contract=None):
+    phrase = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
+    recipient = bytes.fromhex('00' + 'ab' * 19)
+    value = 2**200 + 42
+    gas = 80000
+    cap = 10**10
+    fee = gas * cap
+    net = f'evm:{chain}'
+    asset = net + (':erc20:' + contract.hex() if contract else ':native')
+    scope = f'{args[0].upper()}:{chain}' + (':erc20' if contract else '')
+
+    def packet(to=recipient, units=value, nonce=1, limit=gas, price=cap, network=chain,
+               target=contract, native=0, checksum=False):
+        data = bytes.fromhex('a9059cbb') + bytes(12) + to + units.to_bytes(32) if contract else b''
+        fields = [network, nonce, 2, price, limit, target if contract else to, native if contract else units, data, []]
+        raw = '02' + rlp.encode(fields).hex()
+        if checksum:
+            raw = raw.replace(to.hex(), to_checksum_address(to)[2:])
+        return (('erc20:0x' if contract else '0x') + raw).encode()
+
+    def ok(result):
+        case.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip().decode()
+
+    def denied(result, reason):
+        case.assertNotEqual(result.returncode, 0, result.stderr)
+        case.assertFalse(result.stdout)
+        case.assertIn(reason, result.stderr)
+
+    review = [args[0], 'review', *args[2:]]
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SIGMOID_HOME=tmp):
+        unsigned = packet()
+        signed = ok(invoke(args, unsigned))
+        approver = ok(command(['policy', 'approver'], phrase=phrase))
+        rules = (f'version 1\nnetwork {net}\nsigner {ETH}\nfee {fee}\ncurrency -\nfiat-payment -\n'
+                 f'fiat-fee -\napprover {approver}\nasset {asset}\naction transfer\n'
+                 f'recipients 0x{recipient.hex()}\npayment {value}\ndaily {value + fee}\nsecond {value - 1}\n')
+        if contract:
+            rules += (f'asset {net}:native\naction transfer\nrecipients any\npayment 0\n'
+                      f'daily {10 * fee}\nsecond -\n')
+        path = Path(tmp) / 'input'
+        enroll = ['policy', 'enroll', str(path)]
+        path.write_text(rules.replace(f'fee {fee}', f'fee {fee + 1}'))
+        ok(command(enroll))
+        old = ok(command(review, unsigned))
+        path.write_text(rules)
+        digest = ok(command([*enroll, '--replace']))
+        denied(command([*args, '--approve', old], unsigned), b'Approval mismatch')
+        for data, reason in [
+            (packet(to=TO), b'recipient not allowed'),
+            (packet(units=value + 1), b'payment exceeds cap'),
+            (packet(limit=gas + 1), b'fee exceeds cap'),
+            (packet(price=cap + 1), b'fee exceeds cap'),
+            (packet(network=1), b'chain ID'),
+        ]:
+            denied(invoke(args, data), reason)
+        if contract:
+            denied(invoke(args, packet(target=TO)), b'unknown asset')
+            denied(invoke(args, packet(target=b'')), b'destination')
+            denied(invoke(args, packet(native=1)), b'canonical ERC-20')
+        overflow = packet(price=2**255)
+        denied(invoke(args, overflow), b'cannot enforce')
+        facts = (f'facts 1\nnetwork {net}\nsigner {ETH}\naction transfer\nasset {asset}\n'
+                 f'fee {fee}\nrecipient 0x{recipient.hex()}\namount {value}\n')
+        frame = f'sigmoid-review-v1\n{scope}\n{ETH}\n{digest}\n{len(facts)}\n{facts}'.encode()
+        mixed = packet(checksum=True)
+        case.assertNotEqual(mixed, unsigned)
+        for data in (mixed, unsigned):
+            code = ok(command(review, data))
+            case.assertEqual(code, hashlib.sha256(frame + data).hexdigest())
+        approve = [*args, '--approve', code]
+        denied(command(approve, unsigned), b'second approval required')
+        denied(command(approve, packet(nonce=2)), b'Approval mismatch')
+        proof = ok(command(['policy', 'attest', code, str(int(time.time()) + 3600)], phrase=phrase))
+        approvals = Path(tmp) / 'approvals'
+        approvals.mkdir(exist_ok=True)
+        (approvals / f'{code}.attest').write_text(proof + '\n')
+        case.assertEqual(ok(command(approve, unsigned)), signed)
+        usage = ok(command(['policy', 'usage', ETH]))
+        used = next(line.split()[2] for line in usage.splitlines() if line.startswith(asset + ' '))
+        case.assertGreaterEqual(int(used), value)
+        denied(invoke(args, packet(nonce=2)), b'daily limit exceeded')
+
+
 class EvmSigner(unittest.TestCase):
+    def test_policy(self):
+        for args, chain in [(SEPOLIA, 11155111), (HYPEREVM, 998)]:
+            with self.subTest(chain=chain):
+                check_policy(self, args, chain)
+
     def test_approval_binds_key_and_request(self):
         unsigned = text(envelope(FIELDS))
         reviewed = command(['eth', 'review', *SEPOLIA[2:]], unsigned)
