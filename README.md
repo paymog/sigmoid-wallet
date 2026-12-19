@@ -459,6 +459,12 @@ Sigmoid signs matching BIP84 P2WPKH and BIP86 Taproot key-path inputs. It requir
 
 BIP143 does not commit to the amounts of other inputs. When Sigmoid signs a P2WPKH input, it requires the full previous transaction for each input it skips. Taproot default and ALL commit to all supplied input amounts and scripts. Neither signature type proves that a previous output exists on the network.
 
+With a spending policy, set both `network` and `asset` to `btc:mainnet`, `btc:signet` or `btc:regtest`. Use the hex master public key from review as `signer`. Use satoshis for all limits. Every input needs its full previous transaction, even for Taproot. A commitment to a supplied amount does not verify its source. The fee is the sum of the verified inputs minus all outputs.
+
+Use each address exactly as review prints it: lowercase Bech32 or Bech32m, or case-sensitive Base58Check for P2PKH. The signer checks every recipient and adds the payments before signing, including when another cosigner has already signed. Only verified change is excluded. For BIP84 and BIP86, the signer derives the key on branch 1 and checks both the key and the output script. A missing or false origin does not exempt a payment. For multisig, a claimed local output must match the account's branch 1 script or signing stops. Review still shows every output.
+
+An RBF replacement needs a new review code. It reserves its payments again because the offline signer cannot know which transaction will confirm. The original reservation does not release credit. A CPFP child is a separate request. If all its outputs are verified change, it has no payments and only its own fee.
+
 ### Bitcoin recovery
 
 Repeat `btc xpub` offline with the original mnemonic, passphrase, network and account path. Import the two descriptors with `import-btc` in a new database. Before issuing addresses, run the following command with a fresh Core watch-only wallet:

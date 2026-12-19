@@ -9,6 +9,9 @@ import ./review.bend as Review
 import ./sign.bend as Sign
 import ./cosign.bend as Cosign
 import ./intent.bend as Intent
+import ./policy.bend as Spend
+import ../spend/attest.bend as Attest
+import ../spend/decision.bend as G
 import ../bitcoin/bitcoin.bend as Btc
 import ../bitcoin/address.bend as Addr
 import ../bitcoin/bip32.bend as Bip
@@ -21,15 +24,6 @@ def fingerprint(pub: List<&2, Nat>) -> IO(List<&2, Nat>):
   do IO<List<&2, Nat>>:
     hash : List<&2, Nat> <- IO.try(List<&2, Nat>, Btc.hash160.b(Tx.to_bytes(pub)))
     return List.take(&2, Nat, hash, 4n)
-
-def script(tap: Bool, bound: Derive.Signer) -> IO(Addr.Script):
-  match tap:
-    case True{}:
-      do IO<Addr.Script>:
-        tweaked : Derive.Signer <- IO.try(Derive.Signer, Btc.taproot.signer(bound))
-        return Addr.P2TR{Derive.public(tweaked)}
-    case False{}:
-      IO.try(Addr.Script, Btc.p2wpkh.script(Derive.public(bound)))
 
 def show(account: Bool, tap: Bool, net: Addr.Network, path: String, root: Bip.Ext, key: Bip.Ext) -> IO(Unit):
   match account:
@@ -47,7 +41,7 @@ def show(account: Bool, tap: Bool, net: Addr.Network, path: String, root: Bip.Ex
     case False{}:
       do IO<Unit>:
         bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(key))
-        s : Addr.Script <- script(tap, bound)
+        s : Addr.Script <- Sign.script(tap, bound)
         a : String <- IO.try(String, Btc.address(net, s))
         IO.print(a)
 
@@ -64,21 +58,30 @@ def derive(+cmd: String, +net: Addr.Network, +path: String) -> IO(Unit):
     child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
     show(account, tap, net, path, root, child)
 
-def request(+mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
+def authorize(+mode: Policy.Mode, scope: String, network: String, pub: List<&2, Nat>, text: String, p: P.Psbt, details: Review.Details, prepared: Sign.Prepared, seed: List<&2, Nat>, root: Bip.Ext) -> IO(Unit):
+  Review.Details{Intent.Reviewed{plan, flags}, addresses, fee} = details
+  Sign.Prepared{jobs, change} = prepared
+  +signer = Bytes.to_hex(Tx.to_bytes(pub))
+  do IO<Unit>:
+    own : String <- Attest.own(seed)
+    evidence : Maybe<&2, G.Evidence> = Spend.evidence(Review.fee.verified(flags), plan, addresses, change, fee, network, signer, own)
+    signing : Maybe<&2, Bip.Ext> = Keys.for_sign(Bip.Ext, mode, root)
+    Approval.authorize(mode, scope, signer, text, evidence, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
+
+def request(mode: Policy.Mode, +scope: String, +net: Addr.Network) -> IO(Unit):
   do IO<Unit>:
     +text : String <- Input.stdin()
     raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(text), "Invalid base64 PSBT v0")
     +p : P.Psbt <- Input.require(P.Psbt, P.parse(raw), "Invalid base64 PSBT v0")
     tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(p), "Missing unsigned transaction")
-    reviewed : Intent.Reviewed <- Review.review(p, tx, net, False{})
-    seed : List<&2, Nat> <- Keys.seed()
+    +details : Review.Details <- Review.review(p, tx, net, False{})
+    +seed : List<&2, Nat> <- Keys.seed()
     +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
     bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(root))
     +pub : List<&2, Nat> = Derive.public(bound)
     fp : List<&2, Nat> <- fingerprint(pub)
-    jobs : List<Sign.Job> <- Sign.prepare(root, fp, p, reviewed, net)
-    signing : Maybe<&2, Bip.Ext> = Keys.for_sign(Bip.Ext, mode, root)
-    Approval.authorize(mode, scope, Bytes.to_hex(Tx.to_bytes(pub)), text, None{}, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
+    prepared : Sign.Prepared <- Sign.prepare(root, fp, p, Review.reviewed(details), net)
+    authorize(mode, scope, scope, pub, text, p, details, prepared, seed, root)
 
 def enrolled(+net: Addr.Network, desc: String, +pub: List<&2, Nat>, root: Bip.Ext) -> IO(Cosign.Account):
   do IO<Cosign.Account>:
@@ -107,15 +110,14 @@ def cosign(+mode: Policy.Mode, +name: String, +net: Addr.Network, file: String) 
     raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(text), "Invalid base64 PSBT v0")
     +p : P.Psbt <- Input.require(P.Psbt, P.parse(raw), "Invalid base64 PSBT v0")
     tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(p), "Missing unsigned transaction")
-    reviewed : Intent.Reviewed <- Review.review(p, tx, net, True{})
-    seed : List<&2, Nat> <- Keys.seed()
+    +details : Review.Details <- Review.review(p, tx, net, True{})
+    +seed : List<&2, Nat> <- Keys.seed()
     +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
     bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(root))
     +pub : List<&2, Nat> = Derive.public(bound)
     account : Cosign.Account <- enrolled(net, desc, pub, root)
-    jobs : List<Sign.Job> <- Cosign.prepare(root, p, reviewed, account)
-    signing : Maybe<&2, Bip.Ext> = Keys.for_sign(Bip.Ext, mode, root)
-    Approval.authorize(mode, "btc:" ++ name ++ ":" ++ desc, Bytes.to_hex(Tx.to_bytes(pub)), text, None{}, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
+    prepared : Sign.Prepared <- Cosign.prepare(root, p, Review.reviewed(details), account)
+    authorize(mode, "btc:" ++ name ++ ":" ++ desc, "btc:" ++ name, pub, text, p, details, prepared, seed, root)
 
 def account(review: Bool, +cmd: String, net: Addr.Network, name: String, file: String) -> IO(Unit):
   match review:

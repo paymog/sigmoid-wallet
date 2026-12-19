@@ -85,12 +85,13 @@ def address(+net: Addr.Network, dst: Addr.Script) -> IO(Maybe<&2, String>):
     case Addr.P2TR{+key}:
       IO.pure(Maybe<&2, String>, Address.witness(net, 1n, key, Addr.P2TR{key}))
 
-def display.row(r: Intent.Row, net: Addr.Network) -> IO(Unit):
+def display.row(r: Intent.Row, net: Addr.Network) -> IO(String):
   Intent.Row{dst, value} = r
-  do IO<Unit>:
+  do IO<String>:
     checked : Maybe<&2, String> <- address(net, dst)
-    a : String <- Input.require(String, checked, "Bitcoin recipient address did not round trip")
+    +a : String <- Input.require(String, checked, "Bitcoin recipient address did not round trip")
     IO.print_err(Intent.output.line(a, value))
+    return a
 
 def round_trip(decoded: Maybe<&2, Addr.Witness>, program: List<&2, Nat>) -> Bool:
   match decoded:
@@ -100,33 +101,35 @@ def round_trip(decoded: Maybe<&2, Addr.Witness>, program: List<&2, Nat>) -> Bool
       False{}
 
 # A P2WSH output is shown only when the signer reviews an enrolled multisig account.
-def display.wsh(raw: List<&2, Nat>, value: Tx.Sats, +net: Addr.Network) -> IO(Unit):
+def display.wsh(raw: List<&2, Nat>, value: Tx.Sats, +net: Addr.Network) -> IO(String):
   match raw:
     case Con{0n, Con{32n, +program}}:
       +text = Addr.segwit.encode(net, 0n, program)
-      do IO<Unit>:
+      do IO<String>:
         Input.check(Nat.is_eq(Tx.len(program), 32n) && round_trip(Addr.segwit.decode(net, text), program), "Unsupported output script")
         IO.print_err(Intent.output.line(text, value))
+        return text
     case _:
-      IO.die(Unit, 1, "Unsupported output script")
+      IO.die(String, 1, "Unsupported output script")
 
-def display.any(row: Maybe<&2, Intent.Row>, wsh: Bool, raw: List<&2, Nat>, value: Tx.Sats, net: Addr.Network) -> IO(Unit):
+def display.any(row: Maybe<&2, Intent.Row>, wsh: Bool, raw: List<&2, Nat>, value: Tx.Sats, net: Addr.Network) -> IO(String):
   match row wsh:
     case Some{r} _:
       display.row(r, net)
     case None{} True{}:
       display.wsh(raw, value, net)
     case None{} False{}:
-      IO.die(Unit, 1, "Unsupported output script")
+      IO.die(String, 1, "Unsupported output script")
 
-def display(outputs: List<&2, Tx.TxOut>, +net: Addr.Network, +wsh: Bool) -> IO(Unit):
+def display(outputs: List<&2, Tx.TxOut>, +net: Addr.Network, +wsh: Bool) -> IO(List<&2, String>):
   match outputs:
     case Nil{}:
-      IO.pure(Unit, Unit{})
+      IO.pure(List<&2, String>, [])
     case Con{Tx.TxOut{+value, +raw}, rest}:
-      do IO<Unit>:
-        display.any(Intent.row(Tx.TxOut{value, raw}), wsh, raw, value, net)
-        display(rest, net, wsh)
+      do IO<List<&2, String>>:
+        address : String <- display.any(Intent.row(Tx.TxOut{value, raw}), wsh, raw, value, net)
+        tail : List<&2, String> <- display(rest, net, wsh)
+        return address <> tail
 
 def fee.label(net: Addr.Network, flags: List<&2, Bool>) -> String:
   match net:
@@ -142,17 +145,24 @@ def review.notice(net: Addr.Network) -> IO(Unit):
     case _:
       IO.pure(Unit, Unit{})
 
-def finish(tx: Tx.Tx, +net: Addr.Network, checked: List<&2, Tx.TxOut> & List<&2, Bool>, wsh: Bool) -> IO(Intent.Reviewed):
+type Details is Data:
+  Details{reviewed: Intent.Reviewed, addresses: List<&2, String>, fee: Int.U64}
+
+def reviewed(details: Details) -> Intent.Reviewed:
+  Details{r, _, _} = details
+  r
+
+def finish(tx: Tx.Tx, +net: Addr.Network, checked: List<&2, Tx.TxOut> & List<&2, Bool>, wsh: Bool) -> IO(Details):
   (prevs, +flags) = checked
-  do IO<Intent.Reviewed>:
+  do IO<Details>:
     +plan : Intent.Plan = Intent.Plan{tx, prevs}
     paid : Int.U64 <- Input.require(Int.U64, Intent.total(Intent.spent(plan)), "Amount out of range")
     sent : Int.U64 <- Input.require(Int.U64, Intent.total(Intent.outputs(plan)), "Amount out of range")
-    fee : Int.U64 <- Input.require(Int.U64, Intent.fee(paid, sent), "Outputs exceed inputs")
+    +fee : Int.U64 <- Input.require(Int.U64, Intent.fee(paid, sent), "Outputs exceed inputs")
     review.notice(net)
-    display(Intent.outputs(plan), net, wsh)
+    addresses : List<&2, String> <- display(Intent.outputs(plan), net, wsh)
     IO.print_err(fee.label(net, flags) ++ Amount.show(fee) ++ " sat")
-    return Intent.Reviewed{plan, flags}
+    return Details{Intent.Reviewed{plan, flags}, addresses, fee}
 
 def mainnet(net: Addr.Network) -> Bool:
   match net:
@@ -161,10 +171,10 @@ def mainnet(net: Addr.Network) -> Bool:
     case _:
       False{}
 
-def review(+p: P.Psbt, +tx: Tx.Tx, +net: Addr.Network, wsh: Bool) -> IO(Intent.Reviewed):
+def review(+p: P.Psbt, +tx: Tx.Tx, +net: Addr.Network, wsh: Bool) -> IO(Details):
   P.Psbt{_, maps, _} = p
   Tx.Tx{_, ins, +outs, _} = tx
-  do IO<Intent.Reviewed>:
+  do IO<Details>:
     Input.check(Bool.not(mainnet(net)) || P.v0.only(p), "Mainnet PSBT v0 must not contain PSBT v2 transaction fields")
     Input.check(Nat.is_lt(0n, Tx.count(Tx.TxOut, outs)), "Transaction has no outputs")
     checked : List<&2, Tx.TxOut> & List<&2, Bool> <- collect(ins, maps, Set.new(), mainnet(net))

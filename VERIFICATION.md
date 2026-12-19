@@ -45,6 +45,8 @@
 
 **T** [Signer checks](check.py) exercise approval failures, successful signing and output isolation. Bitcoin jobs retain paths and digests, not private keys. Review drops signing material after identifying the signer. **A** Derivation is deterministic. **?** The runtime can retain discarded values.
 
+**P** [Bitcoin spending](btc/policy-proof.bend): with one address and change flag per output, the facts preserve non-change outputs in order. Payments plus change and the checked fee conserve satoshis when both totals and the fee check succeed and output total ≤ input total < 2⁶⁴. The single-key and multisig messages use these same transaction outputs for a selected input with a corresponding previous output and equal input counts. **T** [Signer tests](test_btc.py) cover mixed scripts, partial signatures, false change, extra outputs, witness-only funding, caps, replacements, rules changes and second approval. **A** Trust the signer state, clock and cryptographic operations. **?** The proof does not cover the IO that checks previous transactions, classifies change or calls the gate.
+
 **T** [Instrumented native cleanup](cleanup_check.py) checks owned buffers after use. **?** No guarantee covers runtime copies, foreign libraries or forced exits.
 
 **T** [Offline confirmation](check.py) checks terminal-only display, hidden input, interruption, refusal without a terminal and the first Ethereum address. **A** The terminal and its scrollback are private.
