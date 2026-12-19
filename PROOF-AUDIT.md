@@ -39,6 +39,7 @@ Baseline: [f76a113](https://github.com/paymog/sigmoid-wallet/tree/f76a113). The 
 | `wallet/replacement-proof.bend` | Conservation, exact replacement formula and conditional output accounting. | The original recipient/change split and input sum must themselves be correct. |
 | `wallet/package-proof.bend` | Conservation, exact parent and child fee decision. | A claimed parent fee is not evidence of ancestry. |
 | `wallet/preflight-proof.bend` | Intent, exact agreement on non-witness bytes in both directions. | Two transactions can have different witnesses and identical non-witness bytes. |
+| `wallet/merge-proof.bend` | Authorization trace. A successful merge requires transaction agreement and one output per aligned input. It keeps all entries and appends only listed SIGHASH_ALL signatures for new keys. A conflicting signature fails. | Lookup checks the first entry for a key. The merge does not validate prior entries, verify signatures or require a quorum. |
 | `wallet/submission-proof.bend` | Authorization, exact network and checked-byte equality. | Supplying the wrong saved row defeats the intended binding without breaking equality. |
 | `wallet/cursor-proof.bend` | Recovery trace. Exact exhaustion, freshness and restored cursor floors. | The lower bound needs the saved high-water mark. An unused address leaves no chain record. |
 | `wallet/gap-proof.bend` | Recovery, exact stopping predicate over observed activity. | A payment after a gap longer than the scan limit need not be observed. |
