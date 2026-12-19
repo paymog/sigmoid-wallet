@@ -2,9 +2,12 @@ import hashlib
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from embit import bip32, bip39, descriptor, ec, networks, psbt, script
+from embit import bech32, bip32, bip39, descriptor, ec, networks, psbt, script
 from embit.descriptor.checksum import add_checksum
 from embit import transaction as tx
 
@@ -87,6 +90,194 @@ def multisig_plan(tmp, roots):
     def build(cap, *records):
         return wallet('build', db, 'multi', 'regtest', '2', cap, dest.address(net), '0.0005', '--inputs', *records)
     return keys, parent, dest, record, build
+
+
+class BitcoinPolicy(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        env = patch.dict(os.environ, SIGMOID_HOME=str(self.home))
+        env.start()
+        self.addCleanup(env.stop)
+        self.request, _ = fixture()
+        self.request.inputs[0].sequence = 0xfffffffd
+        self.dest = self.request.outputs[0].script_pubkey.address(NETWORK)
+
+    def enroll(self, recipient=None, network='mainnet', payment=99700, fee=500, daily=150000,
+               approver='-', second='-'):
+        rules = self.home / 'input'
+        rules.write_text(f'''version 1
+network btc:{network}
+signer {ROOT.sec().hex()}
+fee {fee}
+currency -
+fiat-payment -
+fiat-fee -
+approver {approver}
+asset btc:{network}
+action transfer
+recipients {recipient or self.dest}
+payment {payment}
+daily {daily}
+second {second}
+''')
+        result = command(['policy', 'enroll', str(rules), '--replace'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.decode().strip()
+
+    def refused(self, result, reason):
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(reason, result.stderr)
+        self.assertFalse(result.stdout)
+
+    def review(self, data, args=SIGN):
+        result = command(['btc', 'review', *args[2:]], data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, rb'^[0-9a-f]{64}\n$')
+        return result.stdout.decode().strip()
+
+    def assert_usage(self, amount):
+        result = command(['policy', 'usage', ROOT.sec().hex()])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'btc:mainnet used {amount} daily '.encode(), result.stdout)
+
+    def test_change_only_fee(self):
+        self.enroll(payment=0, fee=301, daily=600)
+        self.request.outputs.pop(0)
+        change = self.request.outputs[0]
+        change.value = 299_698
+        self.refused(command(REVIEW, self.request.to_base64().encode()), b'fee exceeds cap')
+        change.value = 299_699
+        later = self.request.to_base64().encode()
+        later_code = self.review(later)
+        change.value = 299_700
+        data = self.request.to_base64().encode()
+        code = self.review(data)
+        self.assert_usage(0)
+        result = command([*SIGN, '--approve', code], data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reply = psbt.PSBT.from_base64(result.stdout.decode().strip())
+        self.assertTrue(reply.inputs[0].partial_sigs)
+        self.assertIn(b'\x13', reply.inputs[1].unknown)
+        self.assert_usage(300)
+        self.refused(command([*SIGN, '--approve', later_code], later), b'daily limit exceeded')
+        self.assert_usage(300)
+
+    def test_mixed_and_replacement(self):
+        data = self.request.to_base64().encode()
+        original = invoke(SIGN, data)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        self.enroll()
+        previous = self.review(data)
+        self.enroll(fee=400, daily=200099)
+        self.refused(command([*SIGN, '--approve', previous], data), b'Approval mismatch')
+        code = self.review(data)
+        self.request.outputs[1].value -= 100
+        replacement = self.request.to_base64().encode()
+        next_code = self.review(replacement)
+        self.assertNotEqual(code, next_code)
+        signed = command([*SIGN, '--approve', code], data)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.assertEqual(signed.stdout, original.stdout)
+        self.assert_usage(100000)
+        self.refused(command([*SIGN, '--approve', next_code], replacement), b'daily limit exceeded')
+        self.enroll(fee=400, daily=200100)
+        approved = command([*SIGN, '--approve', self.review(replacement)], replacement)
+        self.assertEqual(approved.returncode, 0, approved.stderr)
+        self.assert_usage(200100)
+
+    def test_limits_and_false_change(self):
+        data = self.request.to_base64().encode()
+        for rules, reason in [
+            (dict(payment=99699), b'payment exceeds cap'),
+            (dict(fee=299), b'fee exceeds cap'),
+            (dict(recipient=self.request.outputs[1].script_pubkey.address(NETWORK)), b'recipient not allowed'),
+        ]:
+            self.enroll(**rules)
+            self.refused(command(REVIEW, data), reason)
+        self.enroll()
+        self.request.outputs[1].value -= 1000
+        stranger = script.p2tr(ROOT.derive('m/86h/0h/0h/0/5').get_public_key())
+        self.request.outputs.append(psbt.OutputScope(vout=tx.TransactionOutput(1000, stranger)))
+        extra = self.request.to_base64().encode()
+        self.refused(command(REVIEW, extra), b'recipient not allowed at payment 2')
+        self.enroll(recipient='any')
+        self.refused(command(REVIEW, extra), b'payment exceeds cap')
+
+    def test_taproot_change_and_canonical_recipient(self):
+        self.enroll()
+        change = self.request.outputs[1]
+        path = bip32.parse_path('m/86h/0h/0h/1/5')
+        key = ROOT.derive(path).get_public_key()
+        change.bip32_derivations.clear()
+        change.script_pubkey = script.p2tr(key)
+        change.taproot_bip32_derivations[key] = ([], psbt.DerivationPath(ROOT.my_fingerprint, path))
+        for address in (self.dest, self.dest.upper()):
+            version, program = bech32.decode('bc', address)
+            self.request.outputs[0].script_pubkey = script.Script(bytes([version, len(program), *program]))
+            result = command(REVIEW, self.request.to_base64().encode())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f'{self.dest}  99700 sat'.encode(), result.stderr)
+            self.assertIn(b'Spending policy: allowed', result.stderr)
+        change.script_pubkey = script.p2tr(ROOT.derive('m/86h/0h/0h/0/5').get_public_key())
+        self.refused(command(REVIEW, self.request.to_base64().encode()), b'recipient not allowed at payment 2')
+
+    def test_unverified_taproot_amount(self):
+        request, _ = fixture(1)
+        request.inputs[1].non_witness_utxo = None
+        data = request.to_base64().encode()
+        args = ['btc', 'sign', '--network', 'signet']
+        self.assertEqual(invoke(args, data).returncode, 0)
+        self.enroll(recipient='any', network='signet')
+        code = self.review(data, args)
+        self.refused(command([*args, '--approve', code], data), b'cannot enforce')
+
+    def test_second_approval(self):
+        phrase = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
+        approver = command(['policy', 'approver'], phrase=phrase)
+        self.assertEqual(approver.returncode, 0, approver.stderr)
+        self.enroll(approver=approver.stdout.decode().strip(), second=99699)
+        data = self.request.to_base64().encode()
+        code = self.review(data)
+        args = [*SIGN, '--approve', code]
+        self.refused(command(args, data), b'second approval required')
+        proof = command(['policy', 'attest', code, str(int(time.time()) + 3600)], phrase=phrase)
+        self.assertEqual(proof.returncode, 0, proof.stderr)
+        path = self.home / 'approvals' / f'{code}.attest'
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(proof.stdout)
+        result = command(args, data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(psbt.PSBT.from_base64(result.stdout.decode().strip()).inputs[0].partial_sigs)
+
+    def test_multisig_partial(self):
+        from multisig_check import pair
+        roots = [ROOT, bip32.HDKey.from_seed(b'\x02' * 32), bip32.HDKey.from_seed(b'\x03' * 32)]
+        keys, _, dest, record, build = multisig_plan(self.home, roots)
+        desc = pair(keys)[0]
+        args = ['btc', 'sign', '--network', 'regtest', '--account', account(desc)]
+        request = psbt.PSBT.from_base64(build('380', record).stdout.decode().strip())
+        self.assertEqual(request.sign_with(roots[1]), 1)
+        data = request.to_base64().encode()
+        original = invoke(args, data)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        address = dest.address(networks.NETWORKS['regtest'])
+        digest = self.enroll(address, 'regtest', payment=49999)
+        self.refused(command(['btc', 'review', *args[2:]], data), b'payment exceeds cap')
+        # Even a matching code computed outside review must not release a partial signature.
+        signer = ROOT.sec().hex()
+        facts = (f'facts 1\nnetwork btc:regtest\nsigner {signer}\naction transfer\nasset btc:regtest\n'
+                 f'fee 380\nrecipient {address}\namount 50000\n')
+        frame = f'sigmoid-review-v1\nbtc:regtest:{desc}\n{signer}\n{digest}\n{len(facts)}\n{facts}'
+        denied = hashlib.sha256(frame.encode() + data).hexdigest()
+        self.refused(command([*args, '--approve', denied], data), b'payment exceeds cap')
+        self.enroll(address, 'regtest', payment=50000)
+        result = command([*args, '--approve', self.review(data, args)], data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, original.stdout)
+        reply = psbt.PSBT.from_base64(result.stdout.decode().strip())
+        self.assertEqual(len(reply.inputs[0].partial_sigs), 2)
 
 
 class BitcoinMainnet(unittest.TestCase):

@@ -153,10 +153,52 @@ def prepare.inputs(ins: List<&2, List<&2, P.Entry>>, full: List<&2, Bool>, +root
     case _ _:
       IO.die(List<Job>, 1, "Wrong input count")
 
-def prepare(root: Bip.Ext, fp: List<&2, Nat>, p: P.Psbt, reviewed: Intent.Reviewed, net: Addr.Network) -> IO(List<Job>):
-  P.Psbt{_, ins, _} = p
-  Intent.Reviewed{plan, full} = reviewed
-  prepare.inputs(ins, full, root, fp, plan, 0n, False{}, Intent.Coverage{False{}, False{}}, Path.coin_type(net))
+def script(tap: Bool, bound: Derive.Signer) -> IO(Addr.Script):
+  match tap:
+    case True{}:
+      do IO<Addr.Script>:
+        tweaked : Derive.Signer <- IO.try(Derive.Signer, Btc.taproot.signer(bound))
+        return Addr.P2TR{Derive.public(tweaked)}
+    case False{}:
+      IO.try(Addr.Script, Btc.p2wpkh.script(Derive.public(bound)))
+
+def change(choice: Intent.Choice, root: Bip.Ext, out: Tx.TxOut) -> IO(Bool):
+  match choice:
+    case Intent.Owned{+tap, pub, [+a, +b, +c, Bip.Step{1n, False{}}, +index]}:
+      Tx.TxOut{_, raw} = out
+      do IO<Bool>:
+        child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive([a, b, c, Bip.Step{1n, False{}}, index], root))
+        +bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(child))
+        expected : Addr.Script <- script(tap, bound)
+        key : List<&2, Nat> = List.drop(&2, Nat, Derive.public(bound), Bool.pick(Nat, tap, 1n, 0n))
+        return P.same(pub, key) && P.same(raw, Addr.script(expected))
+    case _:
+      IO.pure(Bool, False{})
+
+def outputs(outs: List<&2, Tx.TxOut>, maps: List<&2, List<&2, P.Entry>>, +root: Bip.Ext, +fp: List<&2, Nat>, +coin: Nat) -> IO(List<&2, Bool>):
+  match outs maps:
+    case Nil{} Nil{}:
+      IO.pure(List<&2, Bool>, [])
+    case Con{out, rest} Con{+m, tail}:
+      choice = tap.keys(P.out.tap_bip32_derivations(m), fp, segwit.keys(P.out.bip32_derivations(m), fp, Intent.Skip{}, coin), coin)
+      do IO<List<&2, Bool>>:
+        flag : Bool <- change(choice, root, out)
+        flags : List<&2, Bool> <- outputs(rest, tail, root, fp, coin)
+        return flag <> flags
+    case _ _:
+      IO.die(List<&2, Bool>, 1, "Wrong output count")
+
+type Prepared is Type:
+  Prepared{jobs: List<Job>, change: List<&2, Bool>}
+
+def prepare(+root: Bip.Ext, +fp: List<&2, Nat>, p: P.Psbt, reviewed: Intent.Reviewed, net: Addr.Network) -> IO(Prepared):
+  P.Psbt{_, ins, outs} = p
+  Intent.Reviewed{+plan, full} = reviewed
+  +coin = Path.coin_type(net)
+  do IO<Prepared>:
+    jobs : List<Job> <- prepare.inputs(ins, full, root, fp, plan, 0n, False{}, Intent.Coverage{False{}, False{}}, coin)
+    flags : List<&2, Bool> <- outputs(Intent.outputs(plan), outs, root, fp, coin)
+    return Prepared{jobs, flags}
 
 def tap.signature(t: Nat, sig: List<&2, Nat>) -> List<&2, Nat>:
   match t:
