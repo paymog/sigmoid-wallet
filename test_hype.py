@@ -1,8 +1,17 @@
 import hashlib
 import json
+import os
+from pathlib import Path
+import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
-from check import check_substitution, command, invoke
+from eth_account import Account
+from hyperliquid.utils.signing import sign_spot_transfer_action
+
+from check import PHRASE, check_substitution, command, invoke
+from test_profiles import ETH
 
 
 SIGN = ['hype', 'sign', '--network', 'testnet']
@@ -141,6 +150,116 @@ class HyperCore(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(b'Approval mismatch', result.stderr)
                 self.assertFalse(result.stdout)
+
+
+class SpotPolicy(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.source = Path(temp.name) / 'rules'
+        env = patch.dict(os.environ, SIGMOID_HOME=str(Path(temp.name) / 'state'))
+        env.start()
+        self.addCleanup(env.stop)
+        Account.enable_unaudited_hdwallet_features()
+        self.account = Account.from_mnemonic(PHRASE)
+
+    def enroll(self, payment=123456789, daily=246913578, approver='-', second='-'):
+        self.source.write_text(f'''version 1
+network hype:testnet
+signer {ETH}
+fee 0
+currency -
+fiat-payment -
+fiat-fee -
+approver {approver}
+asset hype:testnet:spot:7317beb7cceed72ef0b346074cc8e7ab
+action transfer
+recipients {ACTION["destination"]}
+payment {payment}
+daily {daily}
+second {second}
+''')
+        result = command(['policy', 'enroll', str(self.source), '--replace'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def review(self, data):
+        result = command(['hype', 'review', *SIGN[2:]], data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, rb'^[0-9a-f]{64}\n$')
+        return result.stdout.strip().decode()
+
+    def sign(self, data, code):
+        result = command([*SIGN, '--approve', code], data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        action = json.loads(data)
+        signature = sign_spot_transfer_action(self.account, action.copy(), False)
+        self.assertEqual(json.loads(result.stdout), dict(action=action, nonce=action['time'], signature=signature))
+        return result.stdout
+
+    def refused(self, result, error):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(error, result.stderr)
+        self.assertFalse(result.stdout)
+
+    def test_cap_replay_and_nonce(self):
+        data = json.dumps(ACTION).encode()
+        original = self.sign(data, self.review(data))
+        self.enroll()
+        code = self.review(data)
+        self.assertEqual(self.sign(data, code), original)
+        self.assertEqual(self.review(data), code)
+        self.assertEqual(self.sign(data, code), original)
+        later = json.dumps(dict(ACTION, time=ACTION['time'] + 1)).encode()
+        new_code = self.review(later)
+        self.assertNotEqual(new_code, code)
+        self.refused(command([*SIGN, '--approve', code], later), b'Approval mismatch')
+        self.sign(later, new_code)
+        third = json.dumps(dict(ACTION, time=ACTION['time'] + 2, amount='0.00000001')).encode()
+        self.refused(invoke(SIGN, third), b'daily limit exceeded')
+
+    def test_precision_and_destination(self):
+        self.enroll()
+        data = json.dumps(dict(ACTION, amount='0.00000001')).encode()
+        escaped = data.replace(b'0x1234', b'0x\\u0031234')
+        self.assertEqual(self.sign(data, self.review(data)), self.sign(escaped, self.review(escaped)))
+        self.enroll(payment=2**64 - 1, daily=2**256 - 1)
+        largest = json.dumps(dict(ACTION, amount='184467440737.09551615')).encode()
+        self.sign(largest, self.review(largest))
+        usage = command(['policy', 'usage', ETH])
+        self.assertEqual(usage.returncode, 0, usage.stderr)
+        self.assertGreaterEqual(int(usage.stdout.split()[2]), 2**64 - 1)
+
+    def test_refuse_substitutions(self):
+        self.enroll()
+        for change, error in (
+            (dict(destination='0x' + 'ab' * 20), b'recipient not allowed'),
+            (dict(destination=ACTION['destination'].replace('a', 'A')), b'lowercase'),
+            (dict(amount='1.23456790'), b'payment exceeds cap'),
+            (dict(amount='0.000000001'), b'eight decimal places'),
+            (dict(token=MAINNET_ACTION['token']), b'HYPE token'),
+            (dict(signatureChainId='0xa4b1'), b'signatureChainId'),
+            (dict(fee=1), b'Invalid spotSend'),
+        ):
+            with self.subTest(change=change):
+                self.refused(invoke(SIGN, json.dumps(dict(ACTION, **change)).encode()), error)
+        self.refused(invoke(MAINNET, json.dumps(MAINNET_ACTION).encode()), b'wrong network')
+
+    def test_approval_and_rules_change(self):
+        phrase = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
+        pub = command(['policy', 'approver'], phrase=phrase)
+        self.assertEqual(pub.returncode, 0, pub.stderr)
+        self.enroll(approver=pub.stdout.decode().strip(), second=123456788)
+        data = json.dumps(ACTION).encode()
+        code = self.review(data)
+        self.refused(command([*SIGN, '--approve', code], data), b'second approval required')
+        attested = command(['policy', 'attest', code, str(int(time.time()) + 3600)], phrase=phrase)
+        self.assertEqual(attested.returncode, 0, attested.stderr)
+        path = Path(os.environ['SIGMOID_HOME']) / 'approvals' / f'{code}.attest'
+        path.parent.mkdir()
+        path.write_bytes(attested.stdout)
+        self.sign(data, code)
+        self.enroll()
+        self.refused(command([*SIGN, '--approve', code], data), b'Approval mismatch')
 
 
 if __name__ == '__main__':

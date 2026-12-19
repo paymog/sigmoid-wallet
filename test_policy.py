@@ -1,6 +1,5 @@
 import base64
 import hashlib
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -11,7 +10,6 @@ from unittest.mock import patch
 
 from embit import bip32, bip39, ec
 
-import test_hype
 from test_profiles import ETH
 from check import PSBT, SIGN, command
 
@@ -530,27 +528,6 @@ amount '''
                 self.assertIn(reason, refused.stderr)
                 self.assertFalse(refused.stdout)
             previous = current
-
-    def test_account_routes_fail_closed(self):
-        cases = [
-            (ETH, 'hype:testnet', ['spot:7317beb7cceed72ef0b346074cc8e7ab'],
-             [(test_hype.SIGN, json.dumps(test_hype.ACTION).encode())]),
-        ]
-        header, block = RULES.split('asset ')
-        for signer, network, ids, routes in cases:
-            text = header.replace(SIGNER, signer).replace('btc:signet', network)
-            text += ''.join('asset ' + block.replace('btc:signet', network + ':' + suffix) for suffix in ids)
-            result = self.enroll(text, '--replace')
-            self.assertEqual(result.returncode, 0, result.stderr)
-            for args, data in routes:
-                with self.subTest(network=network, prefix=data[:6]):
-                    review = command([args[0], 'review', *args[2:]], data)
-                    self.assertEqual(review.returncode, 0, review.stderr)
-                    self.assertIn(result.stdout.strip(), review.stderr)
-                    denied = command([*args, '--approve', review.stdout.strip().decode()], data)
-                    self.assertNotEqual(denied.returncode, 0)
-                    self.assertIn(b'cannot enforce', denied.stderr)
-                    self.assertFalse(denied.stdout)
 
     def test_corrupt_state_never_means_unenrolled(self):
         self.path.parent.mkdir(parents=True)

@@ -25,7 +25,7 @@ def transfer(token: Bool, hype: Bool, json: Bool, mainnet: Bool, mode: Policy.Mo
     case True{} _ _:
       Transaction.token(mode, signer, key, network(hype, mainnet), text, own)
     case False{} True{} True{}:
-      Spot.sign(mainnet, mode, signer, key, text)
+      Spot.sign(mainnet, mode, signer, key, text, own)
     case _ _ _:
       Transaction.sign(mode, signer, key, network(hype, mainnet), text, own)
 
