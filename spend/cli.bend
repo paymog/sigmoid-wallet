@@ -1,5 +1,6 @@
 import Base
 import ./state.bend as State
+import ./explain.bend as Explain
 import ./rules.bend as R
 import ../approval.bend as Approval
 import ../input.bend as Input
@@ -17,7 +18,7 @@ def show(id: String) -> IO(Unit):
     Approval.rules_digest(rules, digest => IO.print(R.show(rules) ++ digest))
 
 def usage() -> IO(Unit):
-  IO.die(Unit, 2, "Usage: sigmoid policy enroll FILE [--replace] | sigmoid policy show SIGNER")
+  IO.die(Unit, 2, "Usage: sigmoid policy enroll FILE [--replace] | sigmoid policy show SIGNER | sigmoid policy explain SIGNER")
 
 def command(kind: String, args: List<String>) -> IO(Unit):
   match kind:
@@ -29,6 +30,12 @@ def command(kind: String, args: List<String>) -> IO(Unit):
           do IO<Unit>:
             Input.check(String.eq(flag, "--replace"), "Expected --replace")
             enroll(path, True{})
+        case _:
+          usage()
+    case "explain":
+      match args:
+        case [id]:
+          Explain.run(id)
         case _:
           usage()
     case "show":

@@ -209,6 +209,29 @@ Use exactly the fields above, in order. The first eight lines apply to one signe
 - `payment` caps one payment. `daily` caps a rolling day. `second` is the amount above which a second approval is required, or `-` to disable it. A threshold needs an `approver` public key (32 bytes in lowercase hex); otherwise the key can be `-`.
 - Use asset base units (satoshis, wei, lamports or token base units). `fee` caps one payment's fee in native base units. For fiat limits, set `currency` to three uppercase letters and both `fiat-payment` and `fiat-fee` to minor units. Otherwise use `-` for all three. All numbers are unsigned decimal integers up to 2²⁵⁶ − 1. Do not use signs, fractions or leading zeros.
 
+### Check a payment against the allowlists
+
+Save this example as `payment.facts`. Use the same ASCII, spacing, final LF, IDs and unsigned decimal units as the rules. Keep the six header lines in this order. `fee` is the maximum network fee in native units. Repeat the `recipient` and `amount` pair in output order for every payment of this asset. Omit only verified change. A change label alone is not proof.
+
+```text
+facts 1
+network btc:signet
+signer 03d902f35f560e0470c63313c7369168d9d7df2d49bf295fd9fb7cb109ccee0494
+action transfer
+asset btc:signet
+fee 500
+recipient tb1qexample
+amount 4000
+```
+
+```sh
+./sigmoid policy explain 03d902f35f560e0470c63313c7369168d9d7df2d49bf295fd9fb7cb109ccee0494 < payment.facts
+```
+
+`policy explain SIGNER` reads up to 1 MiB from standard input. It prints `allowed` and exits 0 only if the network and signer match, the exact asset ID and action have a rule, and at least one payment exists and every recipient is permitted. Token symbols have no effect. A denial prints one reason per line on stderr. Payment positions start at 1. Denial, malformed facts and missing rules all exit 1.
+
+The default is denial. Only `transfer` has a facts representation. Unknown calls, contract creation and unbounded approvals have none. This read-only command checks the supplied facts, not a transaction or its change. It does not check limits, request secrets or authorize signing.
+
 ## Signing
 
 On a private offline terminal, run `./sigmoid create 12` or `./sigmoid create 24`.
