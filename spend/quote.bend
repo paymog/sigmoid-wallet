@@ -27,7 +27,10 @@ def ordered(start: Maybe<&2, Nat>, end: Maybe<&2, Nat>) -> Bool:
       False{}
 
 def checks(q: Quote) -> Bool:
+  Quote{+id, +currency, +num, +den, +start, +end} = q
   (identified(String.split(id, ':')) || String.eq(id, "hype:mainnet:native") || String.eq(id, "hype:testnet:native")) &&
+    Nat.is_eq(String.length(currency), 3n) && R.all(Char.is_upper, currency) &&
+    R.uint(num) && R.uint(den) && Bool.not(String.eq(num, "0")) && Bool.not(String.eq(den, "0")) &&
     R.uint(start) && R.uint(end) && ordered(Nat.read(start), Nat.read(end))
 
 def lines(q: Quote) -> List<&2, String>:
@@ -64,10 +67,13 @@ def verify(m: Maybe<&2, Quote>, text: String) -> Maybe<&2, Quote>:
 def parse(+text: String) -> Maybe<&2, Quote>:
   verify(decode(String.lines(text)), text)
 
+type Validity is Data:
   Current{}
   Early{}
   Expired{}
 
+def window(+start: Nat, end: Nat, +now: Nat) -> Validity:
+  Bool.pick(Validity, Nat.is_le(start, now), Bool.pick(Validity, Nat.is_le(now, end), Current{}, Expired{}), Early{})
 
 def round(+n: Nat, qr: Word(n) & Word(n)) -> Word(n):
   (+q, r) = qr

@@ -3,6 +3,7 @@ import ./ceiling.bend as C
 import ./quote.bend as Q
 import ./rules.bend as R
 import ./state.bend as State
+import bend-kit-crypto@0.2.3.0/crypto.bend as Crypto
 import ../input.bend as Input
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 import bend-kit-files@0.5.0.0/files.bend as Fs
@@ -11,8 +12,14 @@ def name(digest: U32 & Array<U32>) -> String:
   (n, words) = digest
   Bytes.to_hex(Bytes.Bytes{n, words})
 
+def hashed(base: String, bytes: Bytes.Bytes) -> IO(String):
+  Bytes.Bytes{n, words} = bytes
   do IO<String>:
+    digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Crypto.sha256.words(n, words))
     return base ++ "/quotes/" ++ name(digest) ++ ".quote"
+
+def path(base: String, id: String) -> IO(String):
+  hashed(base, Bytes.from_string(id))
 
 def finish(pair: File & Result<&1, &1, U32 & String, String>, size: U32) -> IO(Q.Quote):
   (file, result) = pair
