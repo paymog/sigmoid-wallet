@@ -221,6 +221,7 @@ class BitcoinMainnet(unittest.TestCase):
         cheaper = fresh()
         cheaper.outputs[0].value -= 1
         for reused in [command([*args, '--approve', code], cheaper.to_base64().encode()),
+                       command([*args[:-1], account(pair(keys[::-1])[0]), '--approve', code], unsigned),
                        command(['btc', 'sign', '--network', 'regtest', '--approve', code], unsigned)]:
             self.assertNotEqual(reused.returncode, 0)
             self.assertFalse(reused.stdout)

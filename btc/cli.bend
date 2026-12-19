@@ -80,9 +80,29 @@ def request(+mode: Policy.Mode, scope: String, +net: Addr.Network) -> IO(Unit):
     signing : Maybe<&2, Bip.Ext> = Keys.for_sign(Bip.Ext, mode, root)
     Approval.authorize(mode, scope, Bytes.to_hex(Tx.to_bytes(pub)), text, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
 
-# The approval scope carries the descriptor, so a code does not transfer to another signer set.
-def cosign(+mode: Policy.Mode, +name: String, +net: Addr.Network, +desc: String) -> IO(Unit):
+def enrolled(+net: Addr.Network, desc: String, +pub: List<&2, Nat>, root: Bip.Ext) -> IO(Cosign.Account):
+  do IO<Cosign.Account>:
+    fp : List<&2, Nat> <- fingerprint(pub)
+    +account : Cosign.Account <- Cosign.enroll(desc, net, fp, root)
+    mark : String <- Cosign.fingerprint(account, net)
+    IO.print_err("Account fingerprint (first receive address): " ++ mark)
+    return account
+
+# Checks the account file with this signer's key and prints the fingerprint to compare with the other cosigners.
+def enroll(+net: Addr.Network, file: String) -> IO(Unit):
   do IO<Unit>:
+    desc : String <- Input.file(file)
+    seed : List<&2, Nat> <- Keys.seed()
+    +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
+    bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(root))
+    account : Cosign.Account <- enrolled(net, desc, Derive.public(bound), root)
+    mark : String <- Cosign.fingerprint(account, net)
+    IO.print(mark)
+
+# The approval scope carries the descriptor, so a code does not transfer to another signer set.
+def cosign(+mode: Policy.Mode, +name: String, +net: Addr.Network, file: String) -> IO(Unit):
+  do IO<Unit>:
+    +desc : String <- Input.file(file)
     +text : String <- Input.stdin()
     raw : List<&2, Nat> <- Input.require(List<&2, Nat>, Input.base64(text), "Invalid base64 PSBT v0")
     +p : P.Psbt <- Input.require(P.Psbt, P.parse(raw), "Invalid base64 PSBT v0")
@@ -92,18 +112,24 @@ def cosign(+mode: Policy.Mode, +name: String, +net: Addr.Network, +desc: String)
     +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
     bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(root))
     +pub : List<&2, Nat> = Derive.public(bound)
-    fp : List<&2, Nat> <- fingerprint(pub)
-    account : Cosign.Account <- Cosign.enroll(desc, net, fp, root)
+    account : Cosign.Account <- enrolled(net, desc, pub, root)
     jobs : List<Sign.Job> <- Cosign.prepare(root, p, reviewed, account)
     signing : Maybe<&2, Bip.Ext> = Keys.for_sign(Bip.Ext, mode, root)
     Approval.authorize(mode, "btc:" ++ name ++ ":" ++ desc, Bytes.to_hex(Tx.to_bytes(pub)), text, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
 
+def account(review: Bool, +cmd: String, net: Addr.Network, name: String, file: String) -> IO(Unit):
+  match review:
+    case True{}:
+      cosign(Policy.Review{}, name, net, file)
+    case False{}:
+      do IO<Unit>:
+        Input.check(String.eq(cmd, "enroll"), "Expected enroll or review with --account FILE")
+        enroll(net, file)
+
 def option(multisig: Bool, +cmd: String, +net: Addr.Network, name: String, value: String) -> IO(Unit):
   match multisig:
     case True{}:
-      do IO<Unit>:
-        Input.check(String.eq(cmd, "review"), "Expected review --multisig DESCRIPTOR")
-        cosign(Policy.Review{}, name, net, value)
+      account(String.eq(cmd, "review"), cmd, net, name, value)
     case False{}:
       derive(cmd, net, value)
 
@@ -128,7 +154,7 @@ def run(args: List<String>) -> IO(Unit):
     case Con{cmd, Nil{}}:
       do IO<Unit>:
         Input.check(String.eq(cmd, "--help"), "Run sigmoid btc --help for usage")
-        IO.print("Usage: sigmoid btc <xpub|address> --network <mainnet|signet|regtest> --path PATH\n       sigmoid btc review --network <mainnet|signet|regtest> < request.psbt\n       sigmoid btc sign --network <mainnet|signet|regtest> --approve CODE < request.psbt\n       sigmoid btc review --network NETWORK --multisig RECEIVE_DESCRIPTOR < request.psbt\n       sigmoid btc sign --network NETWORK --multisig RECEIVE_DESCRIPTOR --approve CODE < request.psbt\nEnter the mnemonic and optional passphrase at hidden terminal prompts.\nMainnet requires full previous transactions for every input. Check all outputs and the fee.\nA PSBT does not identify its network. Use separate keys for mainnet and test networks.")
+        IO.print("Usage: sigmoid btc <xpub|address> --network <mainnet|signet|regtest> --path PATH\n       sigmoid btc review --network <mainnet|signet|regtest> < request.psbt\n       sigmoid btc sign --network <mainnet|signet|regtest> --approve CODE < request.psbt\n       sigmoid btc enroll --network NETWORK --account FILE\n       sigmoid btc review --network NETWORK --account FILE < request.psbt\n       sigmoid btc sign --network NETWORK --account FILE --approve CODE < request.psbt\nFILE holds the checksummed receive descriptor of a multisig account. Compare the printed account fingerprint with the other cosigners.\nEnter the mnemonic and optional passphrase at hidden terminal prompts.\nMainnet requires full previous transactions for every input. Check all outputs and the fee.\nA PSBT does not identify its network. Use separate keys for mainnet and test networks.")
     case Con{cmd, Con{flag, Con{+name, Nil{}}}}:
       do IO<Unit>:
         Input.check(String.eq(cmd, "review"), "Expected review, sign with --approve CODE, or a --path argument")
@@ -141,13 +167,13 @@ def run(args: List<String>) -> IO(Unit):
         request(Policy.Sign{code}, "btc:" ++ name, net)
     case Con{cmd, Con{flag, Con{+name, Con{+opt, Con{value, Nil{}}}}}}:
       do IO<Unit>:
-        Input.check(String.eq(opt, "--path") || String.eq(opt, "--multisig"), "Expected --path or --multisig")
+        Input.check(String.eq(opt, "--path") || String.eq(opt, "--account"), "Expected --path or --account")
         net : Addr.Network <- network(flag, name)
-        option(String.eq(opt, "--multisig"), cmd, net, name, value)
-    case Con{cmd, Con{flag, Con{+name, Con{multi, Con{desc, Con{opt, Con{code, Nil{}}}}}}}}:
+        option(String.eq(opt, "--account"), cmd, net, name, value)
+    case Con{cmd, Con{flag, Con{+name, Con{multi, Con{file, Con{opt, Con{code, Nil{}}}}}}}}:
       do IO<Unit>:
-        Input.check(String.eq(cmd, "sign") && String.eq(multi, "--multisig") && String.eq(opt, "--approve"), "Expected sign --multisig DESCRIPTOR --approve CODE")
+        Input.check(String.eq(cmd, "sign") && String.eq(multi, "--account") && String.eq(opt, "--approve"), "Expected sign --account FILE --approve CODE")
         net : Addr.Network <- network(flag, name)
-        cosign(Policy.Sign{code}, name, net, desc)
+        cosign(Policy.Sign{code}, name, net, file)
     case _:
       IO.die(Unit, 2, "Run sigmoid --help for usage")

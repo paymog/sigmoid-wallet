@@ -45,11 +45,14 @@ def finish(r: File & Result<&1, &1, U32 & String, String>) -> IO(String):
     check(valid_whitespace(s), "Invalid transaction whitespace")
     return String.trim(s)
 
-def stdin() -> IO(String):
+def file(path: String) -> IO(String):
   do IO<String>:
-    f : File <- IO.try(File, File.open("/dev/stdin", "r"))
+    f : File <- IO.try(File, File.open(path, "r"))
     r : File & Result<&1, &1, U32 & String, String> <- File.read(f, 1048577)
     finish(r)
+
+def stdin() -> IO(String):
+  file("/dev/stdin")
 
 def accepted(-A: Data, result: Result<&2, &2, String, A>) -> IO(A):
   match result:
