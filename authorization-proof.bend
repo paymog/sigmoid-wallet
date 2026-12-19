@@ -221,7 +221,7 @@ def enrolled_exactly(digest, r, mode, errors, out):
   enrolled(digest, P.valid_input(r), r, mode, errors, out)
 
 def checked(e: Maybe<&2, G.Evidence>, r: R.Rules, ctx: G.Context) -> G.Reasons:
-  G.check(G.Reasons, e, r, errors => errors, _ => _ => f => f(ctx))
+  G.check(G.Reasons, e, r, errors => errors, _ => _ => _ => f => f(ctx))
 
 law spending_exactly:
   for ~digest: Bytes.Bytes -> String
@@ -265,12 +265,13 @@ law signed_step:
   for +errors: G.Reasons
   for +xs: Ledger.Entries
   for +cap: Word(256n)
+  for +budget: Word(256n)
   for +entry: Ledger.Entry
-  for +sent: {G.authorize(Bool, request, mode, b => next => next(digest(b)), _ => False{}, _ => False{}, next => next(errors)(Ledger.reserve(xs, cap, entry)), _ => False{}, _ => True{}) == True{} : Bool}
-  delta(Ledger.reserve(xs, cap, entry), xs, entry)
+  for +sent: {G.authorize(Bool, request, mode, b => next => next(digest(b)), _ => False{}, _ => False{}, next => next(errors)(Ledger.reserve(xs, cap, budget, entry)), _ => False{}, _ => True{}) == True{} : Bool}
+  delta(Ledger.reserve(xs, cap, budget, entry), xs, entry)
 
-def signed_step(digest, request, mode, errors, xs, cap, entry, sent):
-  +out = Ledger.reserve(xs, cap, entry)
+def signed_step(digest, request, mode, errors, xs, cap, budget, entry, sent):
+  +out = Ledger.reserve(xs, cap, budget, entry)
   +input = P.valid_input(request)
   +match_code = P.permits(mode, digest(P.packed(request)))
   +ok = permitted(errors, out)

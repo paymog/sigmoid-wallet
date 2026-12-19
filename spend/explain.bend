@@ -13,8 +13,8 @@ import ./state.bend as State
 import ../input.bend as Input
 
 def evaluate(-T: Type, e: Maybe<&2, G.Evidence>, +r: R.Rules, +code: String, denied: G.Reasons -> IO(T),
-    reserve: String -> Word(256n) -> Nat -> IO(L.Outcome), next: G.Reasons -> L.Outcome -> IO(T)) -> IO(T):
-  G.check(IO(T), e, r, denied, +id => +w => decide =>
+    reserve: String -> Word(256n) -> Word(256n) -> Nat -> IO(L.Outcome), next: G.Reasons -> L.Outcome -> IO(T)) -> IO(T):
+  G.check(IO(T), e, r, denied, +id => +w => +fee => decide =>
     do IO<T>:
       quotes : C.Quotes <- Trusted.quotes(r, id)
       +found : Maybe<&2, D.Attestation> <- Attest.required(D.required(r, id, w), code)
@@ -22,13 +22,13 @@ def evaluate(-T: Type, e: Maybe<&2, G.Evidence>, +r: R.Rules, +code: String, den
       +now : Nat <- Clock.now()
       +errors : G.Reasons = decide(G.Context{now, quotes, code, found, verified})
       out : L.Outcome <- Bool.pick(Unit -> IO(L.Outcome), List.is_empty(&2, String, errors),
-        _ => reserve(id)(w)(now), _ => Usage.preview(r, id, w, code, now))(Unit{})
+        _ => reserve(id)(w)(fee)(now), _ => Usage.preview(r, id, w, fee, code, now))(Unit{})
       next(errors, out))
 
 def preview(e: Maybe<&2, G.Evidence>, +r: R.Rules, +code: String, next: G.Reasons -> IO(Unit)) -> IO(Unit):
   do IO<Unit>:
     xs : G.Reasons <- evaluate(G.Reasons, e, r, code, errors => IO.pure(G.Reasons, errors),
-      id => w => now => Usage.preview(r, id, w, code, now), errors => out => IO.pure(G.Reasons, G.finish(out, errors)))
+      id => w => fee => now => Usage.preview(r, id, w, fee, code, now), errors => out => IO.pure(G.Reasons, G.finish(out, errors)))
     next(xs)
 
 def report(xs: List<&2, String>) -> IO(Unit):

@@ -58,22 +58,31 @@ def limit(rule: Maybe<&2, R.Asset>) -> Maybe<&2, Word(256n)>:
     case Some{R.Asset{_, _, _, _, daily, _}}:
       R.amount(daily)
 
-def decide(xs: Maybe<&2, L.Entries>, daily: Maybe<&2, Word(256n)>, e: L.Entry) -> L.Outcome:
+def funded(cap: Maybe<&2, Word(256n)>, budget: Maybe<&2, Word(256n)>, xs: L.Entries, e: L.Entry) -> L.Outcome:
+  match cap budget:
+    case None{} _:
+      L.Refuse{"missing daily limit"}
+    case Some{_} None{}:
+      L.Refuse{"no native budget for fees"}
+    case Some{daily} Some{native}:
+      L.reserve(xs, daily, native, e)
+
+def decide(xs: Maybe<&2, L.Entries>, +rules: R.Rules, e: L.Entry) -> L.Outcome:
   match xs:
     case None{}:
       L.Refuse{"missing or invalid usage ledger"}
     case Some{entries}:
-      match daily:
-        case None{}:
-          L.Refuse{"missing daily limit"}
-        case Some{cap}:
-          L.reserve(entries, cap, e)
+      L.Entry{t, +id, w, +fee, code} = e
+      +dest = L.target(id, fee)
+      +cap = limit(R.find(rules, id))
+      budget = Bool.pick(Unit -> Maybe<&2, Word(256n)>, String.eq(id, dest), _ => cap, _ => limit(R.find(rules, dest)))(Unit{})
+      funded(cap, budget, entries, L.Entry{t, id, w, fee, code})
 
-def preview(+rules: R.Rules, +id: String, w: Word(256n), code: String, t: Nat) -> IO(L.Outcome):
+def preview(+rules: R.Rules, id: String, w: Word(256n), fee: Word(256n), code: String, t: Nat) -> IO(L.Outcome):
   do IO<L.Outcome>:
     file : String <- path(rules)
     xs : Maybe<&2, L.Entries> <- load(file)
-    return decide(xs, limit(R.find(rules, id)), L.Entry{t, id, w, code})
+    return decide(xs, rules, L.Entry{t, id, w, fee, code})
 
 def acquire(result: Result<&1, &1, U32 & String, File>, lock: String) -> IO(Unit):
   match result:
@@ -99,7 +108,7 @@ def require(result: L.Outcome) -> IO(Unit):
     case _:
       IO.pure(Unit, Unit{})
 
-def reserve(+rules: R.Rules, +id: String, w: Word(256n), +code: String) -> IO(L.Outcome):
+def reserve(+rules: R.Rules, id: String, w: Word(256n), fee: Word(256n), +code: String) -> IO(L.Outcome):
   do IO<L.Outcome>:
     Input.check(R.hex(code, 64n), "Invalid review code")
     +file : String <- path(rules)
@@ -107,8 +116,8 @@ def reserve(+rules: R.Rules, +id: String, w: Word(256n), +code: String) -> IO(L.
     acquire(result, file ++ ".lock")
     xs : Maybe<&2, L.Entries> <- load(file)
     t : Nat <- Clock.now()
-    +e : L.Entry = L.Entry{t, id, w, code}
-    +answer : L.Outcome = decide(xs, limit(R.find(rules, id)), e)
+    +e : L.Entry = L.Entry{t, id, w, fee, code}
+    +answer : L.Outcome = decide(xs, rules, e)
     commit(answer, file, e)
     IO.try(Unit, Fs.remove(file ++ ".lock"))
     return answer
