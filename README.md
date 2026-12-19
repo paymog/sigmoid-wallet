@@ -252,6 +252,16 @@ valid-until 1798847999
 
 This example prices 100 satoshis at 3 US cents. Use positive unsigned 256-bit integers without leading zeros. The currency must match the rules. Both Unix times are inclusive whole seconds from 0 through 2⁴⁸ − 1. The signer multiplies each amount by its numerator and divides by its denominator, rounding up to a whole minor unit. The results must not exceed `fiat-payment` and `fiat-fee`, respectively. A product above 2²⁵⁶ − 1 fails even if the quotient would fit. Missing, malformed, mismatched or out-of-date quotes fail.
 
+### Require a second approval
+
+On a separate offline machine, the approver runs `./sigmoid policy approver` and enters a different mnemonic at the hidden prompt. Copy only the printed x-only public key into `approver`. Keep the mnemonic and passphrase off the signer and public wallet. The dedicated BIP32 path is `m/165'/0'`. Set `second` to an amount in base units. The sum of payments must exceed it to need approval. Equality needs none.
+
+After enrollment, check the payment details and obtain `CODE` from the trusted signer's review. Never approve a code supplied by the transaction creator. The approver runs `./sigmoid policy attest CODE EXPIRY > approval.attest`. Use Unix seconds in unsigned decimal without leading zeros (at most ten digits). At issue and verification, expiry must be between the current second and seven days ahead, inclusive. Copy the file unchanged to `approvals/CODE.attest` under the signer state directory. Create `approvals` if necessary. Replace `CODE` throughout with the 64 lowercase hex digits.
+
+`./sigmoid policy explain SIGNER CODE < payment.facts` checks the file when required. It cannot connect the supplied code to these facts or check for self-approval. The signing gate still refuses enrolled requests. The decision rejects the signer's own approval key when given that key. It cannot detect one person who controls two seeds.
+
+The BIP340 signature covers SHA-256 of `sigmoid-attest-v1\nCODE\nEXPIRY` with LF separators and no final LF. For enrolled requests the code is SHA-256 of `sigmoid-review-v1\nSCOPE\nSIGNER\nRULES_DIGEST\nTEXT`. The digest covers the exact rules file, including its version and approver. `TEXT` is the review input supplied by the route, not a reconstruction from facts. Changing any of those bytes changes the challenge unless hashes collide. Identical requests reuse the challenge. An attestation can be reused for that exact challenge until expiry.
+
 ## Signing
 
 On a private offline terminal, run `./sigmoid create 12` or `./sigmoid create 24`.

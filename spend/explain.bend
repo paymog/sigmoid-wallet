@@ -5,6 +5,7 @@ import ./allow.bend as A
 import ./ceiling.bend as C
 import ./clock.bend as Clock
 import ./trusted.bend as Trusted
+import ./attest.bend as Attest
 import ./state.bend as State
 import ../input.bend as Input
 
@@ -93,7 +94,7 @@ def finish(pair: File & Result<&1, &1, U32 & String, String>) -> IO(F.Facts):
     Input.check(Nat.is_le(String.length(text), 1048576n), "Input exceeds 1 MiB")
     Input.require(F.Facts, F.parse(text), "Invalid or non-canonical payment facts")
 
-def run(id: String) -> IO(Unit):
+def run(id: String, code: String) -> IO(Unit):
   do IO<Unit>:
     found : Maybe<&2, R.Rules> <- State.load(id)
     +rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
@@ -101,4 +102,5 @@ def run(id: String) -> IO(Unit):
     pair : File & Result<&1, &1, U32 & String, String> <- File.read(file, 1048577)
     +facts : F.Facts <- finish(pair)
     limits : List<&2, String> <- ceilings(rules, facts)
-    report(List.append(&2, String, messages(A.check(rules, facts)), limits))
+    second : List<&2, String> <- Attest.explain(rules, facts, code)
+    report(List.append(&2, String, messages(A.check(rules, facts)), List.append(&2, String, limits, second)))
