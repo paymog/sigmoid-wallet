@@ -125,7 +125,7 @@ amount 10
                 self.assertFalse(denied.stdout)
 
     def test_explain_full_width(self):
-        self.assertEqual(self.enroll(RULES).returncode, 0)
+        self.assertEqual(self.enroll(RULES.replace('100000', str(2**256 - 1))).returncode, 0)
         facts = f'''facts 1
 network btc:signet
 signer {SIGNER}
@@ -138,6 +138,96 @@ amount {2**256 - 1}
         result = command(['policy', 'explain', SIGNER], facts.encode())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, b'allowed\n')
+
+        overflow = facts + 'recipient bob\namount 1\n'
+        self.assertIn(b'payment total overflow', command(['policy', 'explain', SIGNER], overflow.encode()).stderr)
+
+    def test_native_caps(self):
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        facts = (f'facts 1\nnetwork btc:signet\nsigner {SIGNER}\naction transfer\nasset btc:signet\n'
+                 'fee 5000\nrecipient alice\namount 80000\nrecipient bob\namount 20000\n')
+        args = ['policy', 'explain', SIGNER]
+        self.assertEqual(command(args, facts.encode()).stdout, b'allowed\n')
+        for old, new, reason in [('20000', '20001', b'payment exceeds cap'),
+                                 ('5000', '5001', b'fee exceeds cap'),
+                                 ('fee 5000', 'estimate 1', b'Invalid or non-canonical payment facts')]:
+            result = command(args, facts.replace(old, new).encode())
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(reason, result.stderr)
+
+    def quote(self, text):
+        self.source.write_bytes(text.encode())
+        return command(['policy', 'quote', str(self.source)])
+
+    def test_fiat_caps(self):
+        asset = 'evm:1:erc20:' + '12' * 20
+        rules = (RULES.replace('network btc:signet', 'network evm:1').replace('asset btc:signet', 'asset ' + asset)
+                 .replace('currency -', 'currency USD').replace('fiat-payment -', 'fiat-payment 2')
+                 .replace('fiat-fee -', 'fiat-fee 3'))
+        self.assertEqual(self.enroll(rules).returncode, 0)
+        facts = (f'facts 1\nnetwork evm:1\nsigner {SIGNER}\naction transfer\nasset {asset}\n'
+                 'fee 9\nrecipient alice\namount 4\n')
+        args = ['policy', 'explain', SIGNER]
+        quote = (f'version 1\nasset {asset}\ncurrency USD\nnumerator 1\ndenominator 2\n'
+                 'valid-from 0\nvalid-until 4102444800\n')
+        native = quote.replace(asset, 'evm:1:native').replace('denominator 2', 'denominator 3')
+        self.assertIn(b'missing payment quote', command(args, facts.encode()).stderr)
+        self.assertEqual(self.quote(quote).returncode, 0)
+        self.assertIn(b'missing fee quote', command(args, facts.encode()).stderr)
+        self.assertEqual(self.quote(native).returncode, 0)
+        self.assertEqual(command(args, facts.encode()).stdout, b'allowed\n')
+        for old, new, reason in [('amount 4', 'amount 5', b'payment exceeds fiat cap'),
+                                 ('fee 9', 'fee 10', b'fee exceeds fiat cap')]:
+            result = command(args, facts.replace(old, new).encode())
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(reason, result.stderr)
+        for old, new, reason in [('4102444800', '1', b'payment quote expired'),
+                                 ('from 0', 'from 4102444799', b'payment quote not yet valid'),
+                                 ('USD', 'EUR', b'payment quote has wrong currency'),
+                                 ('numerator 1', f'numerator {2**255}', b'payment valuation overflow')]:
+            self.assertEqual(self.quote(quote.replace(old, new)).returncode, 0)
+            result = command(args, facts.encode())
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(reason, result.stderr)
+        path = self.home / 'quotes' / (hashlib.sha256(asset.encode()).hexdigest() + '.quote')
+        path.write_text(quote.replace('evm:1:', 'evm:10:'))
+        self.assertIn(b'payment quote has wrong asset', command(args, facts.encode()).stderr)
+        path.write_text('corrupt')
+        self.assertIn(b'Invalid or non-canonical quote', command(args, facts.encode()).stderr)
+        self.assertEqual(self.enroll(rules.replace('USD', '-').replace('payment 2\n', 'payment -\n')
+                                     .replace('fee 3\n', 'fee -\n'), '--replace').returncode, 0)
+        self.assertEqual(command(args, facts.encode()).stdout, b'allowed\n')
+
+    def test_shared_quote_product_boundary(self):
+        maximum = 2**256 - 1
+        rules = (RULES.replace('currency -', 'currency USD').replace('fiat-payment -', f'fiat-payment {maximum}')
+                 .replace('fiat-fee -', 'fiat-fee 0').replace('payment 100000', f'payment {maximum}'))
+        self.assertEqual(self.enroll(rules).returncode, 0)
+        facts = (f'facts 1\nnetwork btc:signet\nsigner {SIGNER}\naction transfer\nasset btc:signet\n'
+                 f'fee 0\nrecipient alice\namount {maximum}\n')
+        args = ['policy', 'explain', SIGNER]
+        for price in (1, 2):
+            quote = (f'version 1\nasset btc:signet\ncurrency USD\nnumerator {price}\ndenominator {price}\n'
+                     'valid-from 0\nvalid-until 4102444800\n')
+            self.assertEqual(self.quote(quote).returncode, 0)
+            result = command(args, facts.encode())
+            if price == 1:
+                self.assertEqual(result.stdout, b'allowed\n', result.stderr)
+            else:
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(b'payment valuation overflow', result.stderr)
+
+    def test_invalid_quotes(self):
+        quote = ('version 1\nasset btc:signet\ncurrency USD\nnumerator 1\ndenominator 2\n'
+                 'valid-from 1\nvalid-until 2\n')
+        for old, new in [('version 1', 'version 2'), ('btc:signet', '../btc'), ('USD', 'usd'), ('USD', 'US'),
+                         ('numerator 1', 'numerator 0'), ('denominator 2', 'denominator 0'),
+                         ('numerator 1', f'numerator {2**256}'), ('denominator 2', 'denominator 02'),
+                         ('from 1', 'from 3'), ('until 2', f'until {2**48}'), ('until 2\n', 'until 2'),
+                         ('until 2', 'until 2\ncurrency USD'), ('\n', '\r\n')]:
+            with self.subTest(new=new):
+                self.assertNotEqual(self.quote(quote.replace(old, new)).returncode, 0)
+        self.assertFalse((self.home / 'quotes').exists())
 
     def test_approval_binding(self):
         original = command(REVIEW, DATA)
