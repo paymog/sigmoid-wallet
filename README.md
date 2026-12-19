@@ -236,6 +236,14 @@ The default is denial. Only `transfer` has a facts representation. Unknown calls
 
 `policy explain` adds all payment amounts and compares the sum with `payment`. It compares the maximum network fee with `fee`. Equality passes. An overflow or a missing cap fails. Supply a verified maximum, not an unsigned estimate. The command cannot verify that the fee in a facts file bounds the transaction fee.
 
+Run `./sigmoid policy usage SIGNER` for the amount used and the `daily` limit of each asset in base units. The window includes reservations newer than 86,400 seconds ago, through the current Unix second. There is no midnight reset. `policy explain` checks the same budget without reserving it. Without a code it treats the payment as new.
+
+First enrollment creates `usage/SIGNER.log` under the signer state directory. Replacing rules does not clear it. Each line contains Unix seconds, asset ID, base units and the review code, separated by spaces and terminated by LF. A missing, unreadable or malformed log blocks reservations. The signer trusts its own clock and refuses times earlier than the last entry. Protect the clock and the entire directory against changes and snapshot rollback. A restored copy can erase reservations.
+
+Reserve before signing. A failed signature, cancellation or abandoned payment never restores credit. An exported signature can still be used. Only time releases the budget. Repeating a code with the same asset and amount adds nothing, even after expiry. A different asset or amount for that code fails. The signing routes still refuse enrolled requests. Only the separate test driver (`bend usage-check.bend -o usage-check` before running `test_policy.py`) makes reservations today.
+
+An exclusive `usage/SIGNER.log.lock` covers the read, check and append. Contenders fail immediately. After a crash or a write error, stop all signer processes and check the log against any exported signatures. Remove only the stale `.lock` file. Never reset the log to recover a lock.
+
 With `-` in all three fiat fields, the signer reads no quotes. Otherwise, install a quote for the payment asset and another for the native fee asset, even for a zero fee. For Bitcoin, use the network ID for both. For EVM, Solana and HyperCore fees, append `:native` to the network ID. Install one quote if the IDs match.
 
 Check the price and the offline host clock yourself. The signer trusts the local operator who runs `./sigmoid policy quote FILE`. It never takes prices or time from payment facts. The command replaces `quotes/HASH.quote` in the signer state directory. `HASH` is the lowercase SHA-256 hex digest of the exact ASCII asset ID without a newline. Use this format with a final LF:

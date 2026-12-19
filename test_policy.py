@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import time
 import unittest
@@ -127,7 +128,8 @@ amount 10
                 self.assertFalse(denied.stdout)
 
     def test_explain_full_width(self):
-        self.assertEqual(self.enroll(RULES.replace('100000', str(2**256 - 1))).returncode, 0)
+        maximum = str(2**256 - 1)
+        self.assertEqual(self.enroll(RULES.replace('100000', maximum).replace('200000', maximum)).returncode, 0)
         facts = f'''facts 1
 network btc:signet
 signer {SIGNER}
@@ -143,6 +145,86 @@ amount {2**256 - 1}
 
         overflow = facts + 'recipient bob\namount 1\n'
         self.assertIn(b'payment total overflow', command(['policy', 'explain', SIGNER], overflow.encode()).stderr)
+
+    def reserve(self, amount, digit='a', asset='btc:signet'):
+        return subprocess.run(['./usage-check', SIGNER, asset, str(amount), digit * 64],
+                              capture_output=True, timeout=10)
+
+    def test_usage(self):
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        log = self.home / 'usage' / f'{SIGNER}.log'
+        args = ['policy', 'usage', SIGNER]
+        self.assertEqual(command(args).stdout, b'btc:signet used 0 daily 200000\n')
+        first = self.reserve(100000)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        original = log.read_bytes()
+        self.assertEqual(self.enroll(RULES.replace('5000', '5001'), '--replace').returncode, 0)
+        self.assertEqual(self.reserve(100000).returncode, 0)
+        self.assertIn(b'conflicting', self.reserve(99999).stderr)
+        self.assertIn(b'daily limit exceeded', self.reserve(100001, 'b').stderr)
+        self.assertEqual(log.read_bytes(), original)
+        self.assertEqual(self.reserve(100000, 'b').returncode, 0)
+        self.assertEqual(command(args).stdout, b'btc:signet used 200000 daily 200000\n')
+        facts = (f'facts 1\nnetwork btc:signet\nsigner {SIGNER}\naction transfer\nasset btc:signet\n'
+                 'fee 1\nrecipient alice\namount 100000\n').encode()
+        explain = ['policy', 'explain', SIGNER]
+        full = log.read_bytes()
+        self.assertIn(b'daily limit exceeded', command(explain, facts).stderr)
+        self.assertEqual(command([*explain, 'a' * 64], facts).stdout, b'allowed\n')
+        self.assertEqual(log.read_bytes(), full)
+        log.write_text(f'{int(time.time()) - 86400} btc:signet 200000 {"a" * 64}\n')
+        self.assertEqual(command(args).stdout, b'btc:signet used 0 daily 200000\n')
+        self.assertEqual(self.reserve(200000, 'c').returncode, 0)
+
+    def test_usage_assets(self):
+        token = 'evm:1:erc20:' + '12' * 20
+        native = 'evm:1:native'
+        header, block = RULES.split('asset ')
+        rules = header.replace('btc:signet', 'evm:1') + ''.join(
+            'asset ' + block.replace('btc:signet', asset) for asset in (token, native))
+        self.assertEqual(self.enroll(rules).returncode, 0)
+        self.assertEqual(self.reserve(200000, 'a', token).returncode, 0)
+        self.assertIn(b'conflicting', self.reserve(200000, 'a', native).stderr)
+        self.assertEqual(self.reserve(1, 'b', native).returncode, 0)
+        self.assertEqual(command(['policy', 'usage', SIGNER]).stdout,
+                         f'{token} used 200000 daily 200000\n{native} used 1 daily 200000\n'.encode())
+
+    def test_usage_state(self):
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        log = self.home / 'usage' / f'{SIGNER}.log'
+        lock = Path(str(log) + '.lock')
+        lock.touch()
+        self.assertIn(b'usage lock', self.reserve(1).stderr)
+        self.assertTrue(lock.exists())
+        lock.unlink()
+        line = f'0 btc:signet 1 {"a" * 64}\n'
+        for text in ('corrupt', line.rstrip(), '0' + line, line + line, '1' + line + line.replace('a' * 64, 'b' * 64),
+                     line + '\0', line.replace(' 1 ', ' 01 '), line.replace('btc:signet', 'btc:bad')):
+            log.write_text(text)
+            self.assertIn(b'invalid usage ledger', self.reserve(1, 'b').stderr)
+            self.assertEqual(log.read_text(), text)
+        log.write_text(str(int(time.time()) + 3600) + line[1:])
+        self.assertIn(b'clock earlier', self.reserve(1).stderr)
+        self.assertIn(b'clock earlier', command(['policy', 'usage', SIGNER]).stderr)
+        log.unlink()
+        self.assertIn(b'missing', self.reserve(1).stderr)
+        self.assertFalse(log.exists())
+
+    def test_usage_race(self):
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        self.assertEqual(self.reserve(199999).returncode, 0)
+        processes = [subprocess.Popen(['./usage-check', SIGNER, 'btc:signet', '1', digit * 64],
+                                      stderr=subprocess.PIPE) for digit in 'bc']
+        errors = [p.communicate(timeout=10)[1] for p in processes]
+        self.assertEqual(sorted(p.returncode for p in processes), [0, 1], errors)
+        self.assertRegex(b''.join(errors), b'usage lock|daily limit exceeded')
+        self.assertEqual(command(['policy', 'usage', SIGNER]).stdout, b'btc:signet used 200000 daily 200000\n')
+
+    def test_usage_overflow(self):
+        maximum = 2**256 - 1
+        self.assertEqual(self.enroll(RULES.replace('200000', str(maximum))).returncode, 0)
+        self.assertEqual(self.reserve(maximum).returncode, 0)
+        self.assertIn(b'daily total overflow', self.reserve(1, 'b').stderr)
 
     def test_native_caps(self):
         self.assertEqual(self.enroll(RULES).returncode, 0)
@@ -203,7 +285,8 @@ amount {2**256 - 1}
     def test_shared_quote_product_boundary(self):
         maximum = 2**256 - 1
         rules = (RULES.replace('currency -', 'currency USD').replace('fiat-payment -', f'fiat-payment {maximum}')
-                 .replace('fiat-fee -', 'fiat-fee 0').replace('payment 100000', f'payment {maximum}'))
+                 .replace('fiat-fee -', 'fiat-fee 0').replace('payment 100000', f'payment {maximum}')
+                 .replace('daily 200000', f'daily {maximum}'))
         self.assertEqual(self.enroll(rules).returncode, 0)
         facts = (f'facts 1\nnetwork btc:signet\nsigner {SIGNER}\naction transfer\nasset btc:signet\n'
                  f'fee 0\nrecipient alice\namount {maximum}\n')
