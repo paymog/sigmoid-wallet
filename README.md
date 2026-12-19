@@ -232,6 +232,26 @@ amount 4000
 
 The default is denial. Only `transfer` has a facts representation. Unknown calls, contract creation and unbounded approvals have none. This read-only command checks the supplied facts, not a transaction or its change. It does not request secrets or authorize signing.
 
+### Check payment and fee ceilings
+
+`policy explain` adds all payment amounts and compares the sum with `payment`. It compares the maximum network fee with `fee`. Equality passes. An overflow or a missing cap fails. Supply a verified maximum, not an unsigned estimate. The command cannot verify that the fee in a facts file bounds the transaction fee.
+
+With `-` in all three fiat fields, the signer reads no quotes. Otherwise, install a quote for the payment asset and another for the native fee asset, even for a zero fee. For Bitcoin, use the network ID for both. For EVM, Solana and HyperCore fees, append `:native` to the network ID. Install one quote if the IDs match.
+
+Check the price and the offline host clock yourself. The signer trusts the local operator who runs `./sigmoid policy quote FILE`. It never takes prices or time from payment facts. The command replaces `quotes/HASH.quote` in the signer state directory. `HASH` is the lowercase SHA-256 hex digest of the exact ASCII asset ID without a newline. Use this format with a final LF:
+
+```text
+version 1
+asset btc:signet
+currency USD
+numerator 3
+denominator 100
+valid-from 1798761600
+valid-until 1798847999
+```
+
+This example prices 100 satoshis at 3 US cents. Use positive unsigned 256-bit integers without leading zeros. The currency must match the rules. Both Unix times are inclusive whole seconds from 0 through 2⁴⁸ − 1. The signer multiplies each amount by its numerator and divides by its denominator, rounding up to a whole minor unit. The results must not exceed `fiat-payment` and `fiat-fee`, respectively. A product above 2²⁵⁶ − 1 fails even if the quotient would fit. Missing, malformed, mismatched or out-of-date quotes fail.
+
 ### Require a second approval
 
 On a separate offline machine, the approver runs `./sigmoid policy approver` and enters a different mnemonic at the hidden prompt. Copy only the printed x-only public key into `approver`. Keep the mnemonic and passphrase off the signer and public wallet. The dedicated BIP32 path is `m/165'/0'`. Set `second` to an amount in base units. The sum of payments must exceed it to need approval. Equality needs none.
