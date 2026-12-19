@@ -109,13 +109,22 @@ def spend(db, network, port, cookie, address):
                              capture_output=True, timeout=180)
     assert refused.returncode and not refused.stdout, refused
 
-    def partial(seed):
-        reply = psbt.PSBT.from_base64(payment.to_base64())
+    def partial(seed, base=payment):
+        reply = psbt.PSBT.from_base64(base.to_base64())
         assert reply.sign_with(bip32.HDKey.from_seed(bytes([seed]) * 32)) == 1
         return reply
 
-    def wallet_stdin(command_name, data, *extra):
-        return subprocess.run(['./sigmoid-wallet', '--db', db, command_name, 'multi-pay', *extra], input=data, capture_output=True, timeout=180)
+    def wallet_stdin(command_name, data, *extra, plan='multi-pay'):
+        return subprocess.run(['./sigmoid-wallet', '--db', db, command_name, plan, *extra], input=data, capture_output=True, timeout=180)
+
+    def send(plan, base):
+        merged = wallet_stdin('combine', '\n'.join(partial(seed, base).to_base64() for seed in (1, 2)).encode(), plan=plan)
+        assert not merged.returncode, merged
+        checked = wallet_stdin('preflight', merged.stdout, *node, plan=plan)
+        assert not checked.returncode, checked
+        sent = wallet_stdin('broadcast', checked.stdout, *node, plan=plan)
+        assert not sent.returncode, sent
+        return sent.stdout.decode().strip()
 
     def combine(*parts):
         return wallet_stdin('combine', '\n'.join(part.to_base64() for part in parts).encode())
@@ -142,10 +151,35 @@ def spend(db, network, port, cookie, address):
     assert not sent.returncode, sent
     txid = sent.stdout.decode().strip()
     assert txid == payment.tx.txid().hex()
-    subprocess.check_call([*cli[:-1], '-rpcclienttimeout=180', 'generatetoaddress', '1', address, '2000000000'], stdout=subprocess.DEVNULL)
-    spent = json.loads(subprocess.check_output([*cli[:-1], 'gettxout', txid, '0']))
+
+    run('sync', 'multi', *node, 'sigmoid-multi', '0', '3')
+    # The increase covers a single-key witness but not the multisig one.
+    low = subprocess.run(['./sigmoid-wallet', '--db', db, 'bump', 'multi-pay', *node, 'multi-low', str(payment.fee() + 170), '1000'], capture_output=True, timeout=180)
+    assert low.returncode and b'below relay minimum' in low.stderr and not low.stdout, low
+    replacement = psbt.PSBT.from_base64(run('bump', 'multi-pay', *node, 'multi-bump', '1000', '1000'))
+    assert replacement.fee() == 1000 and replacement.tx.vout[0].serialize() == paid.serialize()
+    assert replacement.tx.vout[1].script_pubkey == kept.script_pubkey and replacement.tx.vout[1].value == kept.value + payment.fee() - 1000
+    assert replacement.inputs[0].witness_script == scope.witness_script and len(replacement.outputs[1].bip32_derivations) == 3
+    bumped = send('multi-bump', replacement)
+    assert bumped == replacement.tx.txid().hex() != txid
+    mempool = subprocess.check_output(cli).decode()
+    assert bumped in mempool and txid not in mempool
+
+    run('sync', 'multi', *node, 'sigmoid-multi', '0', '3')
+    child = psbt.PSBT.from_base64(run('cpfp', 'multi-bump', *node, 'multi-child', '1', '2000', '3000'))
+    assert child.fee() == 2000 and (child.tx.vin[0].txid.hex(), child.tx.vin[0].vout) == (bumped, 1)
+    assert child.tx.vout[0].script_pubkey == internal.derive(3).script_pubkey()
+    assert child.inputs[0].witness_script == internal.derive(2).witness_script()
+    assert child.outputs[0].witness_script == internal.derive(3).witness_script() and len(child.outputs[0].bip32_derivations) == 3
+    kid = send('multi-child', child)
+    entry = json.loads(subprocess.check_output([*cli[:-1], 'getmempoolentry', kid]))
+    assert round(entry['fees']['ancestor'] * 100_000_000) == 3000, entry
+
+    block, = json.loads(subprocess.check_output([*cli[:-1], '-rpcclienttimeout=180', 'generatetoaddress', '1', address, '2000000000']))
+    assert {bumped, kid} <= set(json.loads(subprocess.check_output([*cli[:-1], 'getblock', block]))['tx'])
+    spent = json.loads(subprocess.check_output([*cli[:-1], 'gettxout', bumped, '0']))
     assert spent['confirmations'] == 1 and round(spent['value'] * 100_000_000) == 10_000_000, spent
-    assert txid not in subprocess.check_output(cli).decode()
+    assert subprocess.check_output(cli).decode().strip() == '[\n]'
 
 
 if __name__ == '__main__':
