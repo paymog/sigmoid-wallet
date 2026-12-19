@@ -7,6 +7,7 @@ import ./build.bend as Build
 import ./psbt.bend as B
 import ./public.bend as Public
 import ./returned.bend as Returned
+import ./sigcheck.bend as Sigcheck
 import ../input.bend as Input
 import ../decoding.bend as Decode
 import ../bitcoin/psbt.bend as P
@@ -15,20 +16,10 @@ import ../btc/intent.bend as Intent
 import bend-kit-int@0.2.0.0/int.bend as Int
 import bend-kit-json@0.7.3.3/json.bend as Json
 
-def prevouts(xs: List<&2, List<&2, P.Entry>>) -> IO(List<&2, Tx.TxOut>):
-  match xs:
-    case Nil{}:
-      IO.pure(List<&2, Tx.TxOut>, [])
-    case Con{head, rest}:
-      do IO<List<&2, Tx.TxOut>>:
-        output : Tx.TxOut <- Input.require(Tx.TxOut, P.in.witness_utxo(head), "Missing saved input value")
-        tail : List<&2, Tx.TxOut> <- prevouts(rest)
-        return output <> tail
-
 def budget(saved: P.Psbt, tx: Tx.Tx, cap: String) -> IO(Unit):
   P.Psbt{_, inputs, _} = saved
   do IO<Unit>:
-    prev : List<&2, Tx.TxOut> <- prevouts(inputs)
+    prev : List<&2, Tx.TxOut> <- Sigcheck.prevouts(inputs)
     paid : Int.U64 <- Input.require(Int.U64, Intent.total(prev), "Invalid input total")
     sent : Int.U64 <- Input.require(Int.U64, Intent.total(Build.outputs(tx)), "Invalid output total")
     fee : Int.U64 <- Input.require(Int.U64, Intent.fee(paid, sent), "Invalid transaction fee")
@@ -63,10 +54,12 @@ def finalize(+node: Core.Node, saved: Tx.Tx, signed: String) -> IO(String):
     allowed(result)
     return raw
 
-def policy(saved: P.Psbt, returned: P.Psbt) -> IO(Unit):
-  Input.check(Returned.accept(saved, returned), "Incomplete signatures, or a key or sighash type outside the saved plan")
+def policy(+saved: P.Psbt, +returned: P.Psbt) -> IO(Unit):
+  do IO<Unit>:
+    Input.check(Returned.accept(saved, returned), "Incomplete signatures, or a key or sighash type outside the saved plan")
+    Sigcheck.verify(saved, returned)
 
-# Checks a returned PSBT against the saved plan without a node. It does not verify the signatures.
+# Checks a returned PSBT and its signatures against the saved plan without a node.
 def imported(file: String, +id: String) -> IO(Unit):
   do IO<Unit>:
     +signed : String <- Input.stdin()
@@ -78,7 +71,7 @@ def imported(file: String, +id: String) -> IO(Unit):
     +saved : P.Psbt <- Input.require(P.Psbt, P.parse.base64(text), "Invalid saved PSBT")
     Input.check(Returned.agree(P.tx(saved), P.tx(psbt)), "Returned transaction differs from approved payment")
     policy(saved, psbt)
-    IO.print_err("Keys and sighash types match plan " ++ id ++ ". Run preflight to verify the signatures.")
+    IO.print_err("Signatures verify against plan " ++ id ++ ". Run preflight for the node checks.")
     IO.print(signed)
 
 def run(file: String, +id: String, +network: String, port: String, cookie: String) -> IO(Unit):

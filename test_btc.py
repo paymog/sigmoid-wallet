@@ -273,6 +273,7 @@ class BitcoinMainnet(unittest.TestCase):
             weak = psbt.PSBT.from_base64(b)
             weak.inputs[0].partial_sigs[signers[1]] = signature[:-1] + b'\x02'
             for parts, reason in [((a,), b'Not enough'), ((a, a), b'Not enough'), ((), b'Not enough'), ((a, b, clash.to_base64()), b'conflicts'),
+                                  ((a, clash.to_base64()), b'does not verify'),
                                   ((a, stranger.to_base64()), b'outside'), ((a, partial(roots[1], cheaper.to_base64()).to_base64()), b'differs'),
                                   ((a, weak.to_base64()), b'sighash'), ((a, 'not a psbt'), b'Invalid partial')]:
                 result = run('combine', *parts)
@@ -471,7 +472,7 @@ class BitcoinMainnet(unittest.TestCase):
                     return subprocess.run([BINARY.with_name('sigmoid-wallet'), '--db', db, 'import-signed', 'order'],
                                           input=reply.to_base64().encode(), capture_output=True, timeout=5)
 
-                def signed(flag=b'', kind=None):
+                def signed(flag=b'', kind=None, spend=account + '/0/5'):
                     reply = build()
                     scope = reply.inputs[0]
                     if purpose == 84:
@@ -480,15 +481,29 @@ class BitcoinMainnet(unittest.TestCase):
                             key, = scope.partial_sigs
                             scope.partial_sigs[key] = scope.partial_sigs[key][:-1] + flag
                     else:
-                        scope.unknown = {b'\x13': bytes([7]) * 64 + flag}
+                        secret = ROOT.derive(spend).key.taproot_tweak(b'')
+                        digest = reply.tx.sighash_taproot(0, script_pubkeys=[scope.witness_utxo.script_pubkey],
+                                                          values=[scope.witness_utxo.value], sighash=flag[0] if flag else 0)
+                        scope.unknown = {b'\x13': secret.schnorr_sign(digest).serialize() + flag}
                     scope.sighash_type = kind
+                    return reply
+
+                def flipped(reply):
+                    scope = reply.inputs[0]
+                    if purpose == 84:
+                        key, = scope.partial_sigs
+                        body = scope.partial_sigs[key]
+                        scope.partial_sigs[key] = body[:-2] + bytes([body[-2] ^ 1]) + body[-1:]
+                    else:
+                        body = scope.unknown[b'\x13']
+                        scope.unknown = {b'\x13': body[:40] + bytes([body[40] ^ 1]) + body[41:]}
                     return reply
 
                 for good in [signed(), signed(kind=1)] + ([signed(flag=b'\x01')] if purpose == 86 else []):
                     result = returned(good)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout.decode().strip(), good.to_base64())
-                    self.assertIn(b'match plan order', result.stderr)
+                    self.assertIn(b'verify against plan order', result.stderr)
                 cheaper = signed()
                 cheaper.outputs[0].value += 1
                 stranger = ROOT.derive(account + '/0/6').get_public_key()
@@ -498,7 +513,9 @@ class BitcoinMainnet(unittest.TestCase):
                 foreign.inputs[0].partial_sigs[stranger] = bytes([48]) + bytes(70) + b'\x01'
                 for bad, reason in [(build(), b'Incomplete'), (cheaper, b'differs'), (redirected, b'differs'),
                                     (foreign, b'outside the saved plan'), (signed(flag=b'\x02'), b'sighash'),
-                                    (signed(kind=2), b'sighash'), (signed(kind=3), b'sighash')]:
+                                    (signed(kind=2), b'sighash'), (signed(kind=3), b'sighash'),
+                                    (flipped(signed()), b'does not verify')] + (
+                                        [(signed(spend=account + '/0/6'), b'does not verify')] if purpose == 86 else []):
                     result = returned(bad)
                     self.assertEqual(result.returncode, 1, result)
                     self.assertFalse(result.stdout)

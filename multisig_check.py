@@ -134,12 +134,12 @@ def spend(db, network, port, cookie, address):
     key, = clash.inputs[0].partial_sigs
     signature = clash.inputs[0].partial_sigs[key]
     clash.inputs[0].partial_sigs[key] = signature[:-2] + bytes([signature[-2] ^ 1]) + signature[-1:]
-    for parts in [(first,), (first, first), (first, clash), (first, second, clash)]:
+    for parts in [(first,), (first, first), (first, clash), (first, second, clash), (clash, second)]:
         refused = combine(*parts)
         assert refused.returncode and not refused.stdout, refused
-    forged = combine(clash, second)
-    assert not forged.returncode, forged
-    assert wallet_stdin('preflight', forged.stdout, *node).returncode
+    forged = partial(2)
+    forged.inputs[0].partial_sigs[key] = clash.inputs[0].partial_sigs[key]
+    assert wallet_stdin('preflight', forged.to_base64().encode(), *node).returncode
     orders = [combine(first, second), combine(second, first)]
     raws = []
     for merged in orders:
