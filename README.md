@@ -331,6 +331,10 @@ JSON
 
 Run `hype sign --network testnet --approve CODE` with the same input to produce the JSON exchange request with the action, nonce and EIP-712 signature. The signer does not place orders or submit the request. Use [the online wallet](#hypercore-spot-payments) to submit it.
 
+For a spending policy, use the signer's exact EIP-55 address. The example above uses `network hype:testnet`, `asset hype:testnet:spot:7317beb7cceed72ef0b346074cc8e7ab` and `action transfer`. On mainnet use `hype:mainnet` and `hype:mainnet:spot:0d01dc56dcaaca66ad901c959b4011ec`. The signed chain and token must match. The signer refuses other token IDs, even with the same name. Use `0x` and 40 lowercase hex digits for the recipient. Mixed case is invalid. One base unit is 0.00000001 HYPE, so `1.23456789` spends `123456789` units. The signer refuses more than eight decimal places. The action has no signer-controlled fee. Use `fee 0`.
+
+The signed `time` is the nonce. With unchanged rules, an exact replay has the same review code and reserves once. A new nonce requires a new review and a new reservation. The code also covers the original JSON bytes. Different formatting can cause a separate reservation for the same action.
+
 ### Solana
 
 ```sh

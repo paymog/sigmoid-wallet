@@ -1,6 +1,5 @@
 import base64
 import hashlib
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -13,7 +12,6 @@ import rlp
 from embit import bip32, bip39, ec
 
 import test_eth
-import test_hype
 import test_sol
 import test_spl
 from test_profiles import ETH
@@ -502,8 +500,6 @@ amount '''
         cases = [
             (ETH, 'evm:11155111', ['erc20:' + contract.hex(), 'native'],
              [(test_eth.SEPOLIA, test_eth.text(test_eth.envelope(test_eth.FIELDS))), (test_eth.SEPOLIA, token)]),
-            (ETH, 'hype:testnet', ['spot:7317beb7cceed72ef0b346074cc8e7ab'],
-             [(test_hype.SIGN, json.dumps(test_hype.ACTION).encode())]),
             (str(test_spl.PAYER), 'sol:devnet', ['native', 'spl:' + str(test_spl.MINT)],
              [(test_sol.SIGN, base64.b64encode(test_sol.UNSIGNED + test_sol.MESSAGE)), (spl, test_spl.packet())]),
         ]

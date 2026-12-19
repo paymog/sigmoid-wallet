@@ -7,7 +7,9 @@ import ../input.bend as Input
 import ../keys.bend as Keys
 import ../policy.bend as Policy
 import ../approval.bend as Approval
-import bend-kit-int@0.2.0.0/int.bend as Int
+import ./policy.bend as Spot
+import ../spend/decision.bend as G
+import ../spend/facts.bend as F
 
 def field(xs: List<&2, Input.SpotField>, +name: String) -> IO(String):
   Input.require(String, Input.spot_field(xs, name), "Missing spotSend field: " ++ name)
@@ -37,7 +39,12 @@ def sign_parts(key: Maybe<&2, List<&2, Nat>>, parts: Intent.Preimage, next: Stri
     sig : List<&2, Nat> <- Keys.recoverable(secret, h)
     encode_request(sig, next)
 
-def sign(+mainnet: Bool, mode: Policy.Mode, signer: String, key: Maybe<&2, List<&2, Nat>>, +text: String) -> IO(Unit):
+def authorize(mode: Policy.Mode, +a: Intent.Action, signer: String, text: String, own: String, facts: F.Facts, send: Unit -> IO(Unit)) -> IO(Unit):
+  do IO<Unit>:
+    IO.print_err(Intent.review(a))
+    Approval.authorize(mode, Intent.scope(a), signer, text, Some{G.Evidence{facts, own}}, send)
+
+def sign(+mainnet: Bool, mode: Policy.Mode, +signer: String, key: Maybe<&2, List<&2, Nat>>, +text: String, own: String) -> IO(Unit):
   do IO<Unit>:
     +xs : List<&2, Input.SpotField> <- Input.require(List<&2, Input.SpotField>, Input.spot_json(text), "Invalid spotSend JSON object")
     kind : String <- field(xs, "type")
@@ -48,13 +55,11 @@ def sign(+mainnet: Bool, mode: Policy.Mode, signer: String, key: Maybe<&2, List<
     Input.check(String.eq(cid, Intent.chain_id()), "Expected signatureChainId " ++ Intent.chain_id())
     asset : String <- field(xs, "token")
     Input.check(String.eq(asset, Intent.token(mainnet)), "Expected the HyperCore " ++ Intent.chain(mainnet) ++ " HYPE token")
-    +dest : String <- field(xs, "destination")
-    +amount : String <- field(xs, "amount")
-    units : Int.U64 <- Amount.parse(amount)
-    Input.check(Bool.not(Int.U64.is_zero(units)), "HYPE amount must be positive")
+    dest : String <- field(xs, "destination")
+    amount : String <- field(xs, "amount")
     +time : String <- field(xs, "time")
     Input.check(Amount.digits(time), "Expected a positive integer timestamp in milliseconds")
     +a : Intent.Action <- IO.pass(Intent.Action, Address.prepare(mainnet, dest, amount, time))
-    IO.print_err(Intent.review(a))
-    Approval.authorize(mode, Intent.scope(a), signer, text, None{}, u =>
-      Intent.exchange(IO(Unit), a, parts => next => sign_parts(key, parts, next), output => IO.print(output)))
+    Spot.route(IO(Unit), a, signer, error => IO.die(Unit, 1, error),
+      facts => send => authorize(mode, a, signer, text, own, facts, send),
+      parts => next => sign_parts(key, parts, next), output => IO.print(output))
