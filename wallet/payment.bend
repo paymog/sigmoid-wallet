@@ -66,8 +66,9 @@ def output_size(xs: List<&2, Tx.TxOut>) -> Nat:
   match xs:
     case Nil{}:
       0n
-    case Con{Tx.TxOut{_, script}, tail}:
-      Nat.add(Nat.add(9n, Tx.len(script)), output_size(tail))
+    case Con{Tx.TxOut{_, +script}, tail}:
+      size = Nat.add(Tx.len(Tx.varint(Tx.len(script))), Tx.len(script))
+      Nat.add(Nat.add(8n, size), output_size(tail))
 
 def compact(n: Nat) -> Nat:
   Bool.pick(Nat, Nat.is_lt(n, 253n), 1n, 3n)
