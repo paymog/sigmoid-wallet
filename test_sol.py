@@ -1,5 +1,17 @@
 import base64
+import os
+from pathlib import Path
+import tempfile
+import time
 import unittest
+from unittest.mock import patch
+
+from solders.compute_budget import set_compute_unit_price
+from solders.hash import Hash
+from solders.message import Message
+from solders.pubkey import Pubkey
+from solders.system_program import transfer, TransferParams
+from solders.transaction import Transaction
 
 from check import check_substitution, command, invoke
 
@@ -20,7 +32,95 @@ V0 = b'\x80' + MESSAGE + b'\0'
 UNSIGNED = b'\x01' + bytes(64)
 
 
+def check_policy(test, args, data, later, recipients, invalid, mint=None):
+    phrase = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SIGMOID_HOME=tmp + '/state'):
+        def success(result):
+            test.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        def denied(result, why):
+            test.assertNotEqual(result.returncode, 0, result.stderr)
+            test.assertFalse(result.stdout)
+            test.assertIn(why, result.stderr)
+
+        review = ['sol', 'review', *args[2:]]
+        expected = success(invoke(args, data))
+        key = success(command(['policy', 'approver'], phrase=phrase)).decode().strip()
+        rules = f'''version 1
+network sol:devnet
+signer {PAYER.decode()}
+fee 5000
+currency -
+fiat-payment -
+fiat-fee -
+approver {key}
+asset sol:devnet:native
+action transfer
+'''
+        if mint:
+            rules += f'''recipients any
+payment 0
+daily 50000
+second -
+asset sol:devnet:spl:{mint}
+action transfer
+'''
+        rules += f'''recipients {recipients}
+payment 100000
+daily 150000
+second 99999
+'''
+        source = Path(tmp) / 'rules'
+
+        def enroll(text):
+            source.write_text(text)
+            success(command(['policy', 'enroll', str(source), '--replace']))
+
+        enroll(rules.replace('fee 5000', 'fee 4999'))
+        denied(command(review, data), b'fee exceeds cap')
+        enroll(rules.replace('second 99999', 'second -'))
+        old = success(command(review, data)).decode().strip()
+        if not mint:
+            v0 = base64.b64encode(UNSIGNED + b'\x80' + base64.b64decode(data)[65:] + b'\0')
+            success(command(review, v0))
+        enroll(rules)
+        denied(command([*args, '--approve', old], data), b'Approval mismatch')
+        for packet, reason in invalid:
+            denied(command(review, packet), reason)
+        result = command(review, data)
+        code = success(result).decode().strip()
+        test.assertIn(b'second approval required', result.stderr)
+        sign = [*args, '--approve', code]
+        denied(command(sign, data), b'second approval required')
+        attestation = success(command(['policy', 'attest', code, str(int(time.time()) + 600)], phrase=phrase))
+        approvals = Path(tmp) / 'state' / 'approvals'
+        approvals.mkdir()
+        (approvals / f'{code}.attest').write_bytes(attestation)
+        test.assertEqual(success(command(sign, data)), expected)
+        denied(command(review, later), b'daily limit exceeded')
+
+
 class Solana(unittest.TestCase):
+    def test_policy(self):
+        def packet(second, dest=1, version=False):
+            msg = bytearray(MESSAGE)
+            msg[-25:-17] = (40000).to_bytes(8, 'little')
+            msg[-14] = dest
+            msg[-8:] = second.to_bytes(8, 'little')
+            return base64.b64encode(UNSIGNED + (b'\x80' + msg + b'\0' if version else msg))
+
+        payer = Pubkey.from_string(PAYER.decode())
+        ix = transfer(TransferParams(from_pubkey=payer, to_pubkey=Pubkey.from_string(BLOCKHASH), lamports=1))
+        msg = Message.new_with_blockhash([set_compute_unit_price(1000000), ix], payer, Hash.from_string(BLOCKHASH))
+        priority = base64.b64encode(bytes(Transaction.new_unsigned(msg)))
+        check_policy(self, SIGN, packet(60000), packet(50000, version=True), BLOCKHASH, [
+            (packet(60000, dest=2), b'recipient not allowed at payment 2'),
+            (packet(60001), b'payment exceeds cap'),
+            (packet(2**64 - 1, version=True), b'payment exceeds cap'),
+            (priority, b'Expected a native SOL'),
+        ])
+
     def test_address(self):
         for path, address in [
             ([], PAYER),

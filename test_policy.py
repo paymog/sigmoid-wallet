@@ -14,8 +14,6 @@ from embit import bip32, bip39, ec
 
 import test_eth
 import test_hype
-import test_sol
-import test_spl
 from test_profiles import ETH
 from check import PSBT, SIGN, command
 
@@ -498,14 +496,11 @@ amount '''
         contract = b'\x12' * 20
         calldata = bytes.fromhex('a9059cbb') + bytes(12) + b'\x34' * 20 + (42).to_bytes(32)
         token = b'erc20:0x02' + rlp.encode([11155111, 1, 2, 3, 80000, contract, 0, calldata, []]).hex().encode()
-        spl = ['sol', 'sign', '--network', 'devnet', '--blockhash', str(test_spl.BLOCK)]
         cases = [
             (ETH, 'evm:11155111', ['erc20:' + contract.hex(), 'native'],
              [(test_eth.SEPOLIA, test_eth.text(test_eth.envelope(test_eth.FIELDS))), (test_eth.SEPOLIA, token)]),
             (ETH, 'hype:testnet', ['spot:7317beb7cceed72ef0b346074cc8e7ab'],
              [(test_hype.SIGN, json.dumps(test_hype.ACTION).encode())]),
-            (str(test_spl.PAYER), 'sol:devnet', ['native', 'spl:' + str(test_spl.MINT)],
-             [(test_sol.SIGN, base64.b64encode(test_sol.UNSIGNED + test_sol.MESSAGE)), (spl, test_spl.packet())]),
         ]
         header, block = RULES.split('asset ')
         for signer, network, ids, routes in cases:
