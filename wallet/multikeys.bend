@@ -1,5 +1,6 @@
 import Base
 import ./multi.bend as M
+import ./keypath.bend as K
 import ./psbt.bend as B
 import ./public.bend as Public
 import ../bitcoin/address.bend as Addr
@@ -20,7 +21,7 @@ def root(raw: Addr.Check, +steps: List<&2, Bip.Step>, net: Addr.Network, +fp: M.
     Input.check(Addr.same(List.take(&2, Nat, second, 4n), check) && M.cosigner_ok(Bip.ext.read(payload), steps, net), "Expected a BIP48 P2WSH account public key for this network")
     ext : Bip.Ext <- Input.require(Bip.Ext, Bip.ext.read(payload), "Invalid cosigner key")
     key : Public.Public <- Public.account(ext)
-    return Account{key, Tx.cat(fp, Public.steps(steps))}
+    return Account{key, Tx.cat(fp, K.steps(steps))}
 
 # The checked account key of one cosigner and the octets of its key origin.
 def account(c: M.Cosigner, net: Addr.Network) -> IO(Account):
@@ -67,13 +68,6 @@ def children(keys: List<&2, Account>, +branch: Nat, +index: Nat) -> IO(List<&2, 
         tail : List<&2, P.Entry> <- children(rest, branch, index)
         return P.Entry{pub(leaf), Tx.cat(origin, Tx.cat(Tx.le(4n, branch), Tx.le(4n, index)))} <> tail
 
-def keys(entries: List<&2, P.Entry>) -> List<&2, M.Octets>:
-  match entries:
-    case Nil{}:
-      []
-    case Con{P.Entry{key, _}, rest}:
-      key <> keys(rest)
-
 def bound(entries: List<&2, P.Entry>, script: M.Octets, witness: M.Octets) -> IO(B.Key):
   match entries:
     case Con{P.Entry{pub, origin}, rest}:
@@ -86,7 +80,9 @@ def key(+k: Nat, accounts: List<&2, Account>, +branch: Nat, +index: Nat) -> IO(B
   do IO<B.Key>:
     Input.check(Nat.is_le(branch, 1n) && Nat.is_lt(index, 2147483648n), "Invalid public derivation")
     +entries : List<&2, P.Entry> <- children(accounts, branch, index)
-    +witness : M.Octets = M.script(k, keys(entries))
+    +pubs : List<&2, M.Octets> = K.keys(entries)
+    Input.check(M.distinct(pubs), "Repeated multisig child public key")
+    +witness : M.Octets = M.script(k, pubs)
     program : M.Octets <- Public.digest(Tx.to_bytes(witness))
     bound(entries, Addr.segwit.script(0n, program), witness)
 

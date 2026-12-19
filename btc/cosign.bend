@@ -7,6 +7,7 @@ import ./sign.bend as Sign
 import ./threshold.bend as T
 import ../wallet/multi.bend as M
 import ../wallet/multikeys.bend as MK
+import ../wallet/keypath.bend as K
 import ../wallet/psbt.bend as B
 import ../wallet/public.bend as Public
 import ../bitcoin/bitcoin.bend as Btc
@@ -90,7 +91,7 @@ def enroll(+desc: String, net: Addr.Network, fp: T.Octets, root: Bip.Ext) -> IO(
 def job(key: B.Key, +m: List<&2, P.Entry>, prev: Tx.TxOut, pub: T.Octets, +mine: T.Octets, plan: Intent.Plan, i: Nat, path: List<&2, Bip.Step>) -> IO(Sign.Job):
   B.OriginKey{_, first, _, spk, +witness, others} = key
   do IO<Sign.Job>:
-    Input.check(P.same(pub, mine) && T.listed(mine, first <> MK.keys(others)), "Wrong multisig derivation key")
+    Input.check(P.same(pub, mine) && T.listed(mine, first <> K.keys(others)), "Wrong multisig derivation key")
     Input.check(T.admit(m, prev, spk, witness, mine), "Input does not spend the enrolled multisig script, is already signed by this key, or uses an unsupported sighash")
     pieces : List<&2, Sig.Piece> <- Input.require(List<&2, Sig.Piece>, T.message(plan, i, witness), "Wrong multisig input")
     digest : U32 & Array<U32> <- IO.try(U32 & Array<U32>, Btc.sighash.v0(Some{pieces}))

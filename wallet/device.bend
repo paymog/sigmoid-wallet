@@ -1,5 +1,6 @@
 import Base
 import ./evidence.bend as E
+import ./keypath.bend as K
 import ./public.bend as Public
 import ./store.bend as Store
 import ./tracking.bend as Tracking
@@ -29,13 +30,6 @@ def ids(maps: List<&2, List<&2, P.Entry>>) -> IO(List<&2, E.Octets>):
         id : E.Octets <- Public.txid(parent)
         tail : List<&2, E.Octets> <- ids(rest)
         return id <> tail
-
-def numbers(steps: List<&2, Bip.Step>) -> List<&2, Nat>:
-  match steps:
-    case Nil{}:
-      []
-    case Con{Bip.Step{index, hard}, rest}:
-      Bip.child.number(hard, index) <> numbers(rest)
 
 def address(+net: Addr.Network, dst: Addr.Script) -> IO(String):
   match dst:
@@ -192,7 +186,7 @@ def origin(fields: List<&2, String>, +net: Addr.Network, +saved: String, id: Str
         fp : E.Octets <- Input.require(E.Octets, Decode.hex(String.take(source, 8n)), "Invalid stored fingerprint")
         steps : List<&2, Bip.Step> <- Input.require(List<&2, Bip.Step>, Bip.path.read("m" ++ String.drop(source, 8n)), "Invalid stored origin")
         psbt : P.Psbt <- Input.require(P.Psbt, P.parse.base64(saved), "Invalid saved plan")
-        package(psbt, net, fp, numbers(steps), id, network, saved)
+        package(psbt, net, fp, K.numbers(steps), id, network, saved)
     case _:
       IO.die(Unit, 1, "Invalid stored descriptor")
 
