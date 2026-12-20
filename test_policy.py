@@ -96,6 +96,36 @@ class Policy(unittest.TestCase):
         self.refused(b'Approval mismatch', code)
         self.assertEqual(log.read_text(), first)
 
+    def test_shared_network_enrollment(self):
+        for first, second in [('sol:mainnet', 'sol:devnet'), ('sol:devnet', 'sol:mainnet'),
+                              ('btc:signet', 'btc:regtest'), ('btc:regtest', 'btc:signet')]:
+            with self.subTest(first=first), patch.dict(os.environ, SIGMOID_HOME=str(self.home / first)):
+                rules = RULES.replace('btc:signet', first)
+                if first.startswith('sol:'):
+                    rules = rules.replace('asset ' + first, 'asset ' + first + ':native')
+                self.assertEqual(self.enroll(rules).returncode, 0)
+                other = rules.replace(first, second)
+                for flags in [(), ('--replace',)]:
+                    result = self.enroll(other, *flags)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f'Cannot enroll {second} with {first}'.encode(), result.stderr)
+                    self.assertIn(b'separate mnemonic or account', result.stderr)
+                self.assertIn(rules.encode(), command(['policy', 'show', SIGNER]).stdout)
+
+    def test_old_bitcoin_networks(self):
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        main = RULES.replace('signet', 'mainnet')
+        self.assertEqual(self.enroll(main).returncode, 0)
+        self.assertIn(main.encode(), command(['policy', 'show', SIGNER]).stdout)
+        self.path.with_name('btc-regtest.rules').write_text(RULES.replace('signet', 'regtest'))
+        for action in ['show', 'usage', 'explain']:
+            result = command(['policy', action, SIGNER], FACTS.encode() if action == 'explain' else b'')
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertFalse(result.stdout)
+            self.assertIn(b'btc-signet.rules', result.stderr)
+            self.assertIn(b'btc-regtest.rules', result.stderr)
+            self.assertIn(b'Remove one file', result.stderr)
+
     def test_shared_key(self):
         def transfer(units, chain=1):
             return b'0x02' + rlp.encode([chain, 1, 2, 3, 21000, eth.TO, units, b'', []]).hex().encode()
