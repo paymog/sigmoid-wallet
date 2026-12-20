@@ -89,11 +89,11 @@ def inspect(+r: R.Rules, limit: R.Units, code: String, +id: String, +w: Word(256
 
 def run(id: String, +code: String) -> IO(Unit):
   do IO<Unit>:
-    found : Maybe<&2, R.Rules> <- State.load(id)
-    +rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
     file : File <- IO.try(File, File.open("/dev/stdin", "r"))
     pair : File & Result<&1, &1, U32 & String, String> <- File.read(file, 1048577)
     +facts : F.Facts <- finish(pair)
+    found : Maybe<&2, R.Rules> <- State.load(id, Some{State.network(facts)})
+    +rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
     IO.print_err("Signer approval key unknown. Cannot check self-approval or bind the supplied code to these facts.")
     IO.print_err(F.show(facts))
     assess(Unit, Some{G.Evidence{facts, "", []}}, rules, code, report,
