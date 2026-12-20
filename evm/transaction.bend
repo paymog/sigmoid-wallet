@@ -45,7 +45,7 @@ def evidence(facts: Maybe<&2, F.Facts>, own: String) -> Maybe<&2, G.Evidence>:
     case None{}:
       None{}
     case Some{f}:
-      Some{G.Evidence{f, own}}
+      Some{G.Evidence{f, own, []}}
 
 def token(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, +network: Intent.Network, +text: String, own: String) -> IO(Unit):
   do IO<Unit>:

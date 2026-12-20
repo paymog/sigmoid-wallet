@@ -22,7 +22,7 @@ def permitted(e: Maybe<&2, G.Evidence>, +r: R.Rules, ctx: G.Context) -> Bool:
   match e:
     case None{}:
       False{}
-    case Some{G.Evidence{+f, own}}:
+    case Some{G.Evidence{+f, own, _}}:
       F.Facts{_, _, _, id, xs, fee} = f
       Bool.and(A.allowed(r, f), amounts(F.total(xs), r, id, fee, own, ctx))
 
@@ -62,7 +62,7 @@ def checks_exactly(e, r, ctx):
   match e:
     case None{}:
       {==}
-    case Some{G.Evidence{F.Facts{net, signer, action, +id, +xs, +fee}, +own}}:
+    case Some{G.Evidence{F.Facts{net, signer, action, +id, +xs, +fee}, +own, _}}:
       charge(F.total(xs), A.check(r, F.Facts{net, signer, action, id, xs, fee}), r, id, fee, own, ctx)
 
 def accepted(o: L.Outcome) -> Bool:

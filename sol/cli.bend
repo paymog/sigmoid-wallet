@@ -70,7 +70,7 @@ def approve(mode: Policy.Mode, scope: String, hash: String, text: String, secret
     IO.print_err("Recent blockhash: " ++ hash)
     display(lines)
     own : String <- Attest.own(seed)
-    Approval.authorize(mode, scope, payer, text, Some{G.Evidence{facts(payer), own}}, u => sign(secret, preimage))
+    Approval.authorize(mode, scope, payer, text, Some{G.Evidence{facts(payer), own, []}}, u => sign(secret, preimage))
 
 def review.request(+mode: Policy.Mode, scope: String, +hash: String, text: String, seed: Build.Bytes, secret: Build.Bytes, request: Message.Request, facts: String -> F.Facts) -> IO(Unit):
   Message.bind_hash(IO(Unit), request, hash, _ => IO.die(Unit, 1, "Recent blockhash does not match --blockhash"),

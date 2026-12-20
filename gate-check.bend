@@ -15,7 +15,7 @@ def evidence(path: String, own: String) -> IO(Maybe<&2, G.Evidence>):
         f : File <- IO.try(File, File.open(file, "r"))
         pair : File & Result<&1, &1, U32 & String, String> <- File.read(f, 1048577)
         facts : F.Facts <- Explain.finish(pair)
-        return Some{G.Evidence{facts, own}}
+        return Some{G.Evidence{facts, own, []}}
 
 def run(args: List<String>) -> IO(Unit):
   match args:

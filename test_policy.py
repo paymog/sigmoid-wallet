@@ -277,8 +277,8 @@ amount {2**256 - 1}
         overflow = facts + 'recipient bob\namount 1\n'
         self.assertIn(b'payment total overflow', command(['policy', 'explain', SIGNER], overflow.encode()).stderr)
 
-    def reserve(self, amount, digit='a', asset='btc:signet', fee=0):
-        return subprocess.run(['./usage-check', SIGNER, asset, str(amount), str(fee), digit * 64],
+    def reserve(self, amount, digit='a', asset='btc:signet', fee=0, points=()):
+        return subprocess.run(['./usage-check', SIGNER, asset, str(amount), str(fee), digit * 64, *points],
                               capture_output=True, timeout=10)
 
     def test_usage(self):
@@ -311,6 +311,41 @@ amount {2**256 - 1}
         self.assertEqual(command(args).stdout, b'btc:signet used 0 daily 200000\n')
         self.assertEqual(self.reserve(200000, 'c').returncode, 0)
 
+    def test_replacement_budget(self):
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        point = '01' * 32 + ':0'
+        other = '01' * 32 + ':1'
+        args = ['policy', 'usage', SIGNER]
+        for code, fee in [('a', 300), ('b', 400), ('c', 200), ('d', 500)]:
+            result = self.reserve(100000, code, fee=fee, points=[point])
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(command(args).stdout, b'btc:signet used 100500 daily 200000\n')
+        self.assertIn(b'daily limit exceeded', self.reserve(99501, 'e', points=[other]).stderr)
+        log = self.home / 'usage' / f'{SIGNER}.log'
+        rows = log.read_text().splitlines()
+        expired = int(time.time()) - 86400
+        log.write_text(''.join(f'{expired} {row.split(" ", 1)[1]}\n' for row in rows[:-1]) + rows[-1] + '\n')
+        self.assertEqual(command(args).stdout, b'btc:signet used 100500 daily 200000\n')
+        self.assertEqual(self.reserve(99500, 'e', points=[other]).returncode, 0)
+        self.assertEqual(command(args).stdout, b'btc:signet used 200000 daily 200000\n')
+
+    def test_partial_overlap(self):
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        x, y = ('ab' * 32 + suffix for suffix in (':0', ':1'))
+        for code, points in [('a', [x]), ('c', [x, y]), ('b', [y])]:
+            result = self.reserve(100000, code, points=points)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'daily limit exceeded', self.reserve(1, 'd').stderr)
+        self.assertEqual(command(['policy', 'usage', SIGNER]).stdout, b'btc:signet used 200000 daily 200000\n')
+
+    def test_invalid_outpoints(self):
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        log = self.home / 'usage' / f'{SIGNER}.log'
+        x = 'ab' * 32 + ':0'
+        for ps in ('', x + ',' + x, x + '1', x.upper(), x[:-1] + '4294967296', x[:-1] + '2,' + x):
+            log.write_text(f'0 btc:signet 1 0 {"a" * 64} {ps}\n')
+            self.assertIn(b'invalid usage ledger', self.reserve(1, 'b').stderr)
+
     def test_usage_assets(self):
         token = 'evm:1:erc20:' + '12' * 20
         native = 'evm:1:native'
@@ -318,6 +353,7 @@ amount {2**256 - 1}
         rules = header.replace('btc:signet', 'evm:1') + ''.join(
             'asset ' + block.replace('btc:signet', asset) for asset in (token, native))
         self.assertEqual(self.enroll(rules).returncode, 0)
+        self.assertIn(b'invalid spent outpoints', self.reserve(1, 'a', token, points=['ab' * 32 + ':0']).stderr)
         self.assertEqual(self.reserve(200000, 'a', token).returncode, 0)
         self.assertIn(b'conflicting', self.reserve(200000, 'a', native).stderr)
         self.assertEqual(self.reserve(1, 'b', native).returncode, 0)

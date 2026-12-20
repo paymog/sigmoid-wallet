@@ -12,7 +12,8 @@ import ../amount-word.bend as Amount
 import bend-kit-int@0.2.0.0/int.bend as Int
 import ../spend/quote.bend as Quote
 import ../spend/quote-proof.bend as Q
-import ../spend/ledger-proof.bend as L
+import ../spend/sum-proof.bend as L
+import ../spend/decimal-proof.bend as Decimal
 
 def widen(amount: Int.U64) -> Word(256n):
   Int.U64{word} = amount
@@ -109,7 +110,7 @@ def account_cost(+c: P.Creation) -> {P.creates(c) == Nat.is_eq(creation_count(c)
 def summed(+base: Word(256n), +rent: Word(256n), +tip: Word(256n), +total: Word(256n),
   got: {F.add(base, F.add(rent, Some{tip})) == Some{total} : Maybe<&2, Word(256n)>}) ->
   {L.value(total) == Nat.add(L.value(base), Nat.add(L.value(rent), L.value(tip))) : Nat}:
-  %got : L.exact(256n, _, Nat.add(L.value(base), Nat.add(L.value(rent), L.value(tip))))
+  %got : Decimal.exact(256n, _, Nat.add(L.value(base), Nat.add(L.value(rent), L.value(tip))))
   L.add(base, F.add(rent, Some{tip}), Nat.add(L.value(rent), L.value(tip)), L.add(rent, Some{tip}, L.value(tip), {==}))
 
 def charge(b: P.Budget, create: Bool, total: Word(256n)) -> Type:

@@ -22,18 +22,18 @@ def assess(-T: Type, e: Maybe<&2, G.Evidence>, +r: R.Rules, +code: String, denie
       +now : Nat <- Clock.now()
       next(id)(w)(fee)(now)(decide(G.Context{now, quotes, code, found, verified})))
 
-def evaluate(-T: Type, e: Maybe<&2, G.Evidence>, +r: R.Rules, +code: String, denied: G.Reasons -> IO(T),
-    reserve: String -> Word(256n) -> Word(256n) -> Nat -> IO(L.Outcome), next: G.Reasons -> L.Outcome -> IO(T)) -> IO(T):
+def evaluate(-T: Type, +e: Maybe<&2, G.Evidence>, +r: R.Rules, +code: String, denied: G.Reasons -> IO(T),
+    reserve: String -> Word(256n) -> Word(256n) -> Nat -> L.Points -> IO(L.Outcome), next: G.Reasons -> L.Outcome -> IO(T)) -> IO(T):
   assess(T, e, r, code, denied, +id => +w => +fee => +now => +errors =>
     do IO<T>:
       out : L.Outcome <- Bool.pick(Unit -> IO(L.Outcome), List.is_empty(&2, String, errors),
-        _ => reserve(id)(w)(fee)(now), _ => Usage.preview(r, id, w, fee, code, now))(Unit{})
+        _ => reserve(id)(w)(fee)(now)(G.points(e)), _ => Usage.preview(r, id, w, fee, code, now, G.points(e)))(Unit{})
       next(errors, out))
 
 def preview(e: Maybe<&2, G.Evidence>, +r: R.Rules, +code: String, next: G.Reasons -> IO(Unit)) -> IO(Unit):
   do IO<Unit>:
     xs : G.Reasons <- evaluate(G.Reasons, e, r, code, errors => IO.pure(G.Reasons, errors),
-      id => w => fee => now => Usage.preview(r, id, w, fee, code, now), errors => out => IO.pure(G.Reasons, G.finish(out, errors)))
+      id => w => fee => now => ps => Usage.preview(r, id, w, fee, code, now, ps), errors => out => IO.pure(G.Reasons, G.finish(out, errors)))
     next(xs)
 
 def report(xs: List<&2, String>) -> IO(Unit):
@@ -80,7 +80,7 @@ def inspect(+r: R.Rules, limit: R.Units, code: String, +id: String, +w: Word(256
     file : String <- Usage.path(r)
     found : Maybe<&2, L.Entries> <- Usage.load(file)
     +xs : L.Entries <- Input.require(L.Entries, found, "missing or invalid usage ledger")
-    +out : L.Outcome = Usage.decide(Some{xs}, r, L.Entry{now, id, w, fee, code})
+    +out : L.Outcome = Usage.decide(Some{xs}, r, L.Entry{now, id, w, fee, code, []})
     budget(Usage.limit(R.find(r, id)), id, xs, now)
     Bool.pick(Unit -> IO(Unit), String.eq(id, target), _ => IO.pure(Unit, Unit{}),
       _ => budget(Usage.limit(R.find(r, target)), target, xs, now))(Unit{})
@@ -96,5 +96,5 @@ def run(id: String, +code: String) -> IO(Unit):
     +facts : F.Facts <- finish(pair)
     IO.print_err("Signer approval key unknown. Cannot check self-approval or bind the supplied code to these facts.")
     IO.print_err(F.show(facts))
-    assess(Unit, Some{G.Evidence{facts, ""}}, rules, code, report,
+    assess(Unit, Some{G.Evidence{facts, "", []}}, rules, code, report,
       asset => amount => fee => now => errors => inspect(rules, R.fee(rules), code, asset, amount, fee, now, errors))

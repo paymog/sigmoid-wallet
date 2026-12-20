@@ -42,7 +42,7 @@ def sign_parts(key: Maybe<&2, List<&2, Nat>>, parts: Intent.Preimage, next: Stri
 def authorize(mode: Policy.Mode, +a: Intent.Action, signer: String, text: String, own: String, facts: F.Facts, send: Unit -> IO(Unit)) -> IO(Unit):
   do IO<Unit>:
     IO.print_err(Intent.review(a))
-    Approval.authorize(mode, Intent.scope(a), signer, text, Some{G.Evidence{facts, own}}, send)
+    Approval.authorize(mode, Intent.scope(a), signer, text, Some{G.Evidence{facts, own, []}}, send)
 
 def sign(+mainnet: Bool, mode: Policy.Mode, +signer: String, key: Maybe<&2, List<&2, Nat>>, +text: String, own: String) -> IO(Unit):
   do IO<Unit>:

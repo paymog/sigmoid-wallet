@@ -9,7 +9,12 @@ import ../policy.bend as P
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 
 type Evidence is Data:
-  Evidence{facts: F.Facts, own: String}
+  Evidence{facts: F.Facts, own: String, points: L.Points}
+
+def points(e: Maybe<&2, Evidence>) -> L.Points:
+  match e:
+    case None{}: []
+    case Some{Evidence{_, _, ps}}: ps
 
 type Context is Data:
   Context{now: Nat, quotes: C.Quotes, code: String, attestation: Maybe<&2, D.Attestation>, verified: Bool}
@@ -24,7 +29,7 @@ def bound(e: Maybe<&2, Evidence>, scope: String, signer: String, text: String, d
   match e:
     case None{}:
       P.bound(scope, signer, text, digest)
-    case Some{Evidence{f, _}}:
+    case Some{Evidence{f, _, _}}:
       P.bound(scope, signer, record(F.show(f), text), digest)
 
 def message(reason: A.Reason) -> String:
@@ -105,7 +110,7 @@ def check(-T: Type, e: Maybe<&2, Evidence>, +rules: R.Rules, denied: Reasons -> 
   match e:
     case None{}:
       denied([missing()])
-    case Some{Evidence{+facts, own}}:
+    case Some{Evidence{+facts, own, _}}:
       F.Facts{_, _, _, id, xs, fee} = facts
       charge(T, F.total(xs), A.check(rules, facts), rules, id, fee, own, denied, load)
 
