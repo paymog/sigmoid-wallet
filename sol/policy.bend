@@ -2,6 +2,9 @@ import Base
 import ./build.bend as B
 import ./message.bend as M
 import ./token.bend as T
+import ./asset.bend as Asset
+import ./wire.bend as Wire
+import ../decoding.bend as Decode
 import ../amount-word.bend as Amount
 import ../spend/facts.bend as F
 import ../spend/rules.bend as R
@@ -112,7 +115,7 @@ def layout.body(v0: Bool, +ro: Nat, +n: Nat, +data: B.Bytes, body: B.Bytes) -> M
     case +total <> +i <> +rest:
       +b = budget(i <> rest)
       +k = count(b)
-      ok = Nat.is_lt(0n, k) && Nat.is_lt(k, total) && Nat.is_lt(total, 128n) && program(ro, n, data, i)
+      ok = Nat.is_lt(0n, k) && Nat.is_lt(k, total) && Nat.is_lt(total, 128n)
       len = Bool.pick(Nat, Nat.is_eq(k, 1n), 8n, 20n)
       Bool.pick(Unit -> Maybe<&2, Native>, ok, _ => Some{Layout{v0, ro, n, data, i, b, Nat.sub(total, k), List.drop(&2, Nat, i <> rest, len)}}, _ => None{})(Unit{})
     case _:
@@ -166,3 +169,160 @@ def token_message(t: T.Transfer, +c: Creation, +b: Budget) -> B.Bytes:
   keys = List.append(&2, Nat, programs, Bool.pick(Unit -> B.Bytes, has, _ => compute(), _ => [])(Unit{}))
   tail = List.append(&2, Nat, T.program(), List.append(&2, Nat, keys, List.append(&2, Nat, block, ix)))
   1n <> 0n <> Nat.sub(n, 3n) <> n <> List.append(&2, Nat, payer, List.append(&2, Nat, source, List.append(&2, Nat, dest, List.append(&2, Nat, mint, List.append(&2, Nat, owner, tail)))))
+
+type Accounts is Data:
+  Sol{}
+  Spl{source: B.Bytes, destination: B.Bytes}
+
+type Extra is Data:
+  Plain{}
+  Policy{tip: Word(256n), rent: Word(256n)}
+
+type Review is Data:
+  NativeLines{lines: List<&2, String>}
+  TokenLines{transfer: T.Transfer}
+
+def lines(review: Review) -> List<&2, String>:
+  match review:
+    case NativeLines{ls}: ls
+    case TokenLines{t}: T.lines(t)
+
+type Accepted is Data:
+  Accepted{scope: String, facts: F.Facts, review: Review, extra: Extra}
+
+def Decision() -> Data:
+  Result<&2, &2, String, Accepted>
+
+def total(result: Maybe<&2, Word(256n)>, scope: String, facts: Word(256n) -> F.Facts, lines: Review, extra: Extra) -> Decision:
+  match result:
+    case None{}: Fail{"Solana fee overflow"}
+    case Some{cost}: Done{Accepted{scope, facts(cost), lines, extra}}
+
+def charge(result: Maybe<&2, Word(256n)>, base: Word(256n), +account: Word(256n), scope: String, facts: Word(256n) -> F.Facts, lines: Review) -> Decision:
+  match result:
+    case None{}: Fail{"Solana priority fee overflow"}
+    case Some{+tip}:
+      total(F.add(base, F.add(account, Some{tip})), scope, facts, lines, Policy{tip, account})
+
+def basic(c: Creation, b: Budget) -> Bool:
+  match c b:
+    case Existing{} Default{}: True{}
+    case _ _: False{}
+
+def bill(simple: Bool, base: Word(256n), c: Creation, b: Budget, scope: String, facts: Word(256n) -> F.Facts, lines: Review) -> Decision:
+  match simple:
+    case True{}: Done{Accepted{scope, facts(base), lines, Plain{}}}
+    case False{}: charge(surcharge(b), base, rent(creates(c)), scope, facts, lines)
+
+def finish(+c: Creation, +b: Budget, scope: String, facts: Word(256n) -> F.Facts, lines: Review) -> Decision:
+  bill(basic(c, b), fee(), c, b, scope, facts, lines)
+
+def rendered(request: Result<&2, &2, String, M.Request>, +net: String, payer: B.Bytes, rows: List<&2, M.Transfer>, b: Budget) -> Decision:
+  match request:
+    case Fail{err}: Fail{err}
+    case Done{M.Request{_, _, lines}}:
+      finish(Existing{}, b, net, cost => native(net, M.address(payer), rows, cost), NativeLines{lines})
+
+def parsed(result: Result<&2, &2, String, List<&2, M.Transfer>>, net: String, msg: B.Bytes, +payer: B.Bytes, b: Budget) -> Decision:
+  match result:
+    case Fail{err}: Fail{err}
+    case Done{+rows}: rendered(M.request(msg, payer, rows), net, payer, rows, b)
+
+def reconstructed(ok: Bool, +x: Native, net: String, msg: B.Bytes, +payer: B.Bytes) -> Decision:
+  match ok:
+    case False{}: Fail{"Invalid Solana compute budget"}
+    case True{}:
+      Layout{_, _, _, _, _, b, _, _} = x
+      parsed(M.parse(plain(x), payer), net, msg, payer, b)
+
+def select(valid: Bool, +x: Native, net: String, +msg: B.Bytes, +payer: B.Bytes) -> Decision:
+  match valid:
+    case False{}: parsed(M.parse(msg, payer), net, msg, payer, Default{})
+    case True{}: reconstructed(M.same(msg, extended(x)), x, net, msg, payer)
+
+def sol(candidate: Maybe<&2, Native>, net: String, +msg: B.Bytes, +payer: B.Bytes) -> Decision:
+  match candidate:
+    case None{}: parsed(M.parse(msg, payer), net, msg, payer, Default{})
+    case Some{+x}:
+      Layout{_, ro, n, data, i, _, _, _} = x
+      select(program(ro, n, data, i), x, net, msg, payer)
+
+def mint(msg: B.Bytes) -> B.Bytes:
+  T.key(msg, 100n)
+
+def owner(msg: B.Bytes) -> B.Bytes:
+  T.key(msg, 132n)
+
+type Fields is Data:
+  Fields{block: B.Bytes, units: B.Bytes, decimals: Nat, creation: Creation, budget: Budget}
+
+def required(-A: Data, m: Maybe<&2, A>, error: String) -> Result<&2, &2, String, A>:
+  match m:
+    case Some{x}: Done{x}
+    case None{}: Fail{error}
+
+def fields(+msg: B.Bytes, +payer: B.Bytes, +end: Nat) -> Result<&2, &2, String, Fields>:
+  do Result<&2, &2, String, Fields>:
+    _: Unit <- M.checked(&2, Unit, Nat.is_le(246n, end), "Expected a single SPL TransferChecked", Unit{})
+    +n : Nat <- required(Nat, List.get(&2, Nat, msg, 3n), "Missing SPL accounts")
+    +small : Bool = Nat.is_eq(end, 246n)
+    _: Unit <- M.checked(&2, Unit, small || (Nat.is_le(7n, n) && Nat.is_le(n, 9n)), "Expected a single SPL TransferChecked", Unit{})
+    +block : Nat = Bool.pick(Nat, small, 196n, Nat.add(4n, Nat.mul(n, 32n)))
+    decimals : Nat <- required(Nat, List.get(&2, Nat, msg, Nat.sub(end, 1n)), "Missing decimals")
+    +units : B.Bytes = List.take(&2, Nat, List.drop(&2, Nat, msg, Nat.sub(end, 9n)), 8n)
+    _: Unit <- M.checked(&2, Unit, Bool.not(M.same(payer, owner(msg))) && Bool.not(Int.U64.is_zero(M.amount.word(units))), "Invalid token recipient or amount", Unit{})
+    _: Unit <- M.checked(&2, Unit, String.eq(M.address(T.program()), Asset.program()), "Invalid SPL program", Unit{})
+    +b : Budget = Bool.pick(Unit -> Budget, small, _ => Default{}, _ => budget(List.drop(&2, Nat, msg, 33n+block)))(Unit{})
+    c : Creation = Bool.pick(Creation, small, Existing{}, token_creation(n, end, count(b)))
+    return Fields{T.key(msg, block), units, decimals, c, b}
+
+def verified(ok: Bool, +net: String, payer: B.Bytes, +t: T.Transfer, c: Creation, b: Budget) -> Decision:
+  match ok:
+    case False{}: Fail{"Invalid SPL program, accounts or instruction"}
+    case True{}: finish(c, b, net ++ ":spl", cost => spl(net, M.address(payer), t, cost), TokenLines{t})
+
+def token(result: Result<&2, &2, String, Fields>, net: String, +msg: B.Bytes, +payer: B.Bytes, source: B.Bytes, dest: B.Bytes) -> Decision:
+  match result:
+    case Fail{err}: Fail{err}
+    case Done{Fields{block, units, decimals, +c, +b}}:
+      +t : T.Transfer = T.Checked{payer, source, dest, mint(msg), owner(msg), block, units, decimals}
+      verified(M.same(msg, token_message(t, c, b)), net, payer, t, c, b)
+
+def decide(accounts: Accounts, net: String, +msg: B.Bytes, +payer: B.Bytes) -> Decision:
+  match accounts:
+    case Sol{}: sol(layout(msg), net, msg, payer)
+    case Spl{source, dest}: token(fields(msg, payer, List.length(&2, Nat, msg)), net, msg, payer, source, dest)
+
+type Input is Data:
+  Packet{token: Bool, message: B.Bytes}
+
+def packet(+text: String) -> Result<&2, &2, String, Input>:
+  do Result<&2, &2, String, Input>:
+    _: Unit <- M.checked(&2, Unit, Nat.is_le(String.length(text), 1644n), "Solana transaction exceeds 1232 bytes", Unit{})
+    +token : Bool = String.starts_with(text, "spl:")
+    +raw : B.Bytes <- required(B.Bytes, Decode.base64(String.drop(text, Bool.pick(Nat, token, 4n, 0n))), "Invalid base64 Solana transaction")
+    _: Unit <- M.checked(&2, Unit, Nat.is_le(List.length(&2, Nat, raw), 1232n), "Solana transaction exceeds 1232 bytes", Unit{})
+    message : B.Bytes <- Wire.unsigned(raw)
+    return Packet{token, message}
+
+def hash_size(+hash: String) -> Bool:
+  Nat.is_le(32n, String.length(hash)) && Nat.is_le(String.length(hash), 44n)
+
+def indices(parts: List<&2, String>) -> Result<&2, &2, String, List<&2, U32>>:
+  match parts:
+    case Nil{}: Done{[]}
+    case Con{+part, rest}:
+      do Result<&2, &2, String, List<&2, U32>>:
+        +i : U32 <- required(U32, U32.read(String.take(part, Nat.sub(String.length(part), 1n))), "Invalid Solana path index")
+        _: Unit <- M.checked(&2, Unit, Bool.and(U32.is_lt(i, 2147483648), String.eq(part, U32.show(i) ++ "'")), "Expected canonical hardened Solana path index", Unit{})
+        tail : List<&2, U32> <- indices(rest)
+        return i <> tail
+
+def path_indices(parts: List<&2, String>) -> Result<&2, &2, String, List<&2, U32>>:
+  match parts:
+    case Con{"m", Con{"44'", Con{"501'", Con{a, Nil{}}}}}:
+      indices(["44'", "501'", a])
+    case Con{"m", Con{"44'", Con{"501'", Con{a, Con{b, Nil{}}}}}}:
+      indices(["44'", "501'", a, b])
+    case _:
+      Fail{"Expected m/44'/501'/account' or m/44'/501'/account'/change'"}
