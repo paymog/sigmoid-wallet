@@ -83,9 +83,6 @@ def listed(+pub: Octets, keys: List<&2, Octets>) -> Bool:
     case Con{key, rest}:
       Bool.or(P.same(pub, key), listed(pub, rest))
 
-def returns(out: Tx.TxOut, spk: Octets) -> Bool:
-  P.same(script_of(out), spk)
-
 def signed(s: Maybe<&2, Intent.Spend>, witness: Octets) -> Maybe<&2, List<&2, Sig.Piece>>:
   match s:
     case None{}:

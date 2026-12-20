@@ -9,9 +9,8 @@ import ./review.bend as Review
 import ./sign.bend as Sign
 import ./cosign.bend as Cosign
 import ./intent.bend as Intent
-import ./policy.bend as Spend
+import ./spend.bend as Spend
 import ../spend/attest.bend as Attest
-import ../spend/decision.bend as G
 import ../bitcoin/bitcoin.bend as Btc
 import ../bitcoin/address.bend as Addr
 import ../bitcoin/bip32.bend as Bip
@@ -58,15 +57,29 @@ def derive(+cmd: String, +net: Addr.Network, +path: String) -> IO(Unit):
     child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(steps, root))
     show(account, tap, net, path, root, child)
 
-def authorize(+mode: Policy.Mode, scope: String, network: String, pub: List<&2, Nat>, text: String, p: P.Psbt, details: Review.Details, prepared: Sign.Prepared, seed: List<&2, Nat>, root: Bip.Ext) -> IO(Unit):
-  Review.Details{Intent.Reviewed{plan, flags}, addresses, fee} = details
-  Sign.Prepared{jobs, change} = prepared
+def output_keys(p: P.Psbt, root: Bip.Ext, fp: List<&2, Nat>, net: Addr.Network) -> IO(Spend.Keys):
+  P.Psbt{_, _, maps} = p
+  Sign.outputs(maps, root, fp, Path.coin_type(net))
+
+def multi_keys(p: P.Psbt, account: Cosign.Account) -> IO(Spend.Keys):
+  P.Psbt{_, _, maps} = p
+  Cosign.outputs(maps, account)
+
+def authorize(decision: Spend.Decision, prepare: Intent.Reviewed -> IO(List<Sign.Job>), +mode: Policy.Mode, scope: String, +signer: String, text: String, p: P.Psbt, root: Bip.Ext) -> IO(Unit):
+  Spend.Decision{reviewed, evidence} = decision
+  do IO<Unit>:
+    jobs : List<Sign.Job> <- prepare(reviewed)
+    signing : Maybe<&2, Bip.Ext> = Keys.for_sign(Bip.Ext, mode, root)
+    Approval.authorize(mode, scope, signer, text, evidence, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
+
+def decide(+mode: Policy.Mode, scope: String, net: Addr.Network, pub: List<&2, Nat>, text: String, p: P.Psbt, details: Review.Details, keys: Spend.Keys, seed: List<&2, Nat>, root: Bip.Ext, prepare: Intent.Reviewed -> IO(List<Sign.Job>)) -> IO(Unit):
+  Review.Details{reviewed, sums, wsh} = details
   +signer = Bytes.to_hex(Tx.to_bytes(pub))
   do IO<Unit>:
     own : String <- Attest.own(seed)
-    evidence : Maybe<&2, G.Evidence> = Spend.evidence(Review.fee.verified(flags), plan, addresses, change, fee, network, signer, own)
-    signing : Maybe<&2, Bip.Ext> = Keys.for_sign(Bip.Ext, mode, root)
-    Approval.authorize(mode, scope, signer, text, evidence, u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key)))
+    decision : Spend.Decision = Spend.decide(reviewed, net, wsh, sums, keys, signer, own)
+    authorize(decision, prepare, mode, scope, signer, text, p, root)
+
 
 def request(mode: Policy.Mode, +scope: String, +net: Addr.Network) -> IO(Unit):
   do IO<Unit>:
@@ -79,9 +92,10 @@ def request(mode: Policy.Mode, +scope: String, +net: Addr.Network) -> IO(Unit):
     +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
     bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(root))
     +pub : List<&2, Nat> = Derive.public(bound)
-    fp : List<&2, Nat> <- fingerprint(pub)
-    prepared : Sign.Prepared <- Sign.prepare(root, fp, p, Review.reviewed(details), net)
-    authorize(mode, scope, scope, pub, text, p, details, prepared, seed, root)
+    +fp : List<&2, Nat> <- fingerprint(pub)
+    keys : Spend.Keys <- output_keys(p, root, fp, net)
+    decide(mode, scope, net, pub, text, p, details, keys, seed, root, r => Sign.prepare(root, fp, p, r, net))
+
 
 def enrolled(+net: Addr.Network, desc: String, +pub: List<&2, Nat>, root: Bip.Ext) -> IO(Cosign.Account):
   do IO<Cosign.Account>:
@@ -115,9 +129,10 @@ def cosign(+mode: Policy.Mode, +name: String, +net: Addr.Network, file: String) 
     +root : Bip.Ext <- IO.try(Bip.Ext, Btc.master(net, seed))
     bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(root))
     +pub : List<&2, Nat> = Derive.public(bound)
-    account : Cosign.Account <- enrolled(net, desc, pub, root)
-    prepared : Sign.Prepared <- Cosign.prepare(root, p, Review.reviewed(details), account)
-    authorize(mode, "btc:" ++ name ++ ":" ++ desc, "btc:" ++ name, pub, text, p, details, prepared, seed, root)
+    +account : Cosign.Account <- enrolled(net, desc, pub, root)
+    +keys : Spend.Keys <- multi_keys(p, account)
+    decide(mode, "btc:" ++ name ++ ":" ++ desc, net, pub, text, p, details, keys, seed, root, r => Cosign.prepare(root, p, r, account, keys))
+
 
 def account(review: Bool, +cmd: String, net: Addr.Network, name: String, file: String) -> IO(Unit):
   match review:
