@@ -175,11 +175,13 @@ Use `btc fees` with the same connection flags and `--blocks 6` to request a six-
 
 An optional policy limits what the offline signer can sign. It checks the payment that the signer decodes, not labels, prices or fee estimates from the online wallet. It cannot guarantee contract behavior, account ownership or settlement. Trust the offline binary, operator, clock and state directory. Anyone who can change that directory or run a different signer with the seed can bypass these limits.
 
-**One file per signer and network.** Enroll a separate file for each network you want to use with the same key. For example, one address can have different limits on Ethereum and HyperCore. Once you enroll a signer, review and signing refuse networks without rules and requests without verified payment facts. A Bitcoin policy covers single-key and multisig requests from the same master public key on that network. A different derived address is a different signer. Enrollment does not protect every address from one seed.
+**One file per signer and network.** One address can have different limits on Ethereum and HyperCore. Once you enroll a signer, review and signing refuse networks without rules and requests without verified payment facts. A Bitcoin policy covers single-key and multisig requests from the same master public key on that network. A different derived address is a different signer. Enrollment does not protect every address from one seed.
+
+**Use a separate mnemonic or account for a Solana test cluster.** A Solana message does not name its cluster. If one key had two policies, a request could select the less restrictive rules with `--network`. Enroll only one cluster per signer. Bitcoin test networks also share keys. Use a separate mnemonic for each Bitcoin test network. Bitcoin mainnet uses different child keys and can coexist with one test network. If old rules conflict, remove one of the two files the signer names. Keep the usage log.
 
 ### Enroll a signer
 
-On the offline host, run [review](#signing) with a known request. Copy the exact `signer:` value. Check the network. Save the following example as `my.rules` and replace the signer, recipients and limits.
+On the offline host, run [review](#signing) with a known request. Copy the exact `signer:` value, including letter case. If only a different spelling exists, the signer refuses and prints the spelling to enroll. Check the network. Save the following example as `my.rules` and replace the signer, recipients and limits.
 
 ```text
 version 1

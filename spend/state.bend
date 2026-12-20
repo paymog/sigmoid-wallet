@@ -56,6 +56,17 @@ def network(f: F.Facts) -> String:
   F.Facts{net, _, _, _, _, _} = f
   net
 
+def folded(s: String) -> String:
+  match s:
+    case SNil{}: ""
+    case SCon{Chr{+c}, rest}:
+      SCon{Chr{Bool.pick(U32, U32.is_le(65, c) && U32.is_le(c, 90), U32.add(c, 32), c)}, folded(rest)}
+
+def case_match(entries: List<&2, String>, +lower: String) -> Bool:
+  match entries:
+    case Nil{}: False{}
+    case entry <> rest: String.eq(folded(entry), lower) || case_match(rest, lower)
+
 # List the parent so a dangling signer link cannot count as no policy.
 def directory(result: Result<&1, &1, U32 & String, List<&2, String>>, root: String, +id: String) -> IO(Maybe<&2, String>):
   match result:
@@ -66,7 +77,9 @@ def directory(result: Result<&1, &1, U32 & String, List<&2, String>>, root: Stri
     case Done{+entries}:
       do IO<Maybe<&2, String>>:
         Input.check(Bool.not(List.contains(~String, ~String.eq, entries, id ++ ".rules")), "Legacy spending policy. Run policy enroll again with the original rules.")
-        return Bool.pick(Maybe<&2, String>, List.contains(~String, ~String.eq, entries, id), Some{root ++ "/" ++ id}, None{})
+        +exact : Bool = List.contains(~String, ~String.eq, entries, id)
+        Input.check(exact || Bool.not(case_match(entries, folded(id))), "Spending policy signer case mismatch. Enroll under " ++ id)
+        return Bool.pick(Maybe<&2, String>, exact, Some{root ++ "/" ++ id}, None{})
 
 def locate(+id: String) -> IO(Maybe<&2, String>):
   do IO<Maybe<&2, String>>:
@@ -83,6 +96,25 @@ def checked(dir: String, id: String, +entry: String) -> IO(R.Rules):
     Input.check(String.eq(name(R.network(r)), entry), "Spending policy network mismatch")
     return r
 
+def add_network(parts: List<&2, String>, rest: List<&2, String>) -> List<&2, String>:
+  match parts:
+    case [stem, "rules"]: Network.encode(stem) <> rest
+    case _: rest
+
+def networks(files: List<&2, String>) -> List<&2, String>:
+  match files:
+    case Nil{}: []
+    case entry <> rest: add_network(String.split(entry, '.'), networks(rest))
+
+def separate(other: Maybe<&2, String>, +net: String, enrolling: Bool) -> IO(Unit):
+  match other:
+    case None{}: IO.pure(Unit, Unit{})
+    case Some{+x}:
+      IO.die(Unit, 1, Bool.pick(String, enrolling,
+        "Cannot enroll " ++ net ++ " with " ++ x ++ " for one signer.",
+        "Conflicting spending policies: " ++ name(net) ++ " and " ++ name(x) ++ ". Remove one file.") ++
+        " Use a separate mnemonic or account for the test network.")
+
 def lookup(found: Maybe<&2, String>, id: String, net: Maybe<&2, String>) -> IO(Maybe<&2, R.Rules>):
   match found:
     case None{}:
@@ -90,9 +122,10 @@ def lookup(found: Maybe<&2, String>, id: String, net: Maybe<&2, String>) -> IO(M
     case Some{+dir}:
       do IO<Maybe<&2, R.Rules>>:
         +network : String <- Input.require(String, net, G.missing())
-        entries : List<&2, String> <- IO.try(List<&2, String>, Fs.list_dir(dir))
+        +entries : List<&2, String> <- IO.try(List<&2, String>, Fs.list_dir(dir))
         +entry : String = name(network)
         Input.check(List.contains(~String, ~String.eq, entries, entry), "wrong network: no spending policy for " ++ network)
+        separate(Network.conflict(networks(entries), network), network, False{})
         rules : R.Rules <- checked(dir, id, entry)
         return Some{rules}
 
@@ -105,9 +138,11 @@ def collect(entries: List<&2, String>, +dir: String, +id: String) -> IO(List<&2,
   match entries:
     case Nil{}:
       IO.pure(List<&2, R.Rules>, [])
-    case entry <> rest:
+    case entry <> +rest:
       do IO<List<&2, R.Rules>>:
-        r : R.Rules <- checked(dir, id, entry)
+        +r : R.Rules <- checked(dir, id, entry)
+        +net : String = R.network(r)
+        separate(Network.conflict(networks(rest), net), net, False{})
         xs : List<&2, R.Rules> <- collect(rest, dir, id)
         return r <> xs
 
@@ -169,6 +204,7 @@ def enroll(+r: R.Rules, replace: Bool) -> IO(Unit):
     +legacy : Bool = List.contains(~String, ~String.eq, entries, id ++ ".rules")
     initialize(legacy, List.contains(~String, ~String.eq, entries, id), base, id, text)
     IO.try(Unit, Fs.mkdir_all(dir))
-    files : List<&2, String> <- IO.try(List<&2, String>, Fs.list_dir(dir))
+    +files : List<&2, String> <- IO.try(List<&2, String>, Fs.list_dir(dir))
+    separate(Network.conflict(networks(files), R.network(r)), R.network(r), True{})
     install(List.contains(~String, ~String.eq, files, entry), dir, id, entry, text, replace)
     Bool.pick(Unit -> IO(Unit), legacy, _ => IO.try(Unit, Fs.remove(dir ++ ".rules")), _ => IO.pure(Unit, Unit{}))(Unit{})

@@ -170,6 +170,7 @@ class Routes(unittest.TestCase):
     def test_routes(self):
         for args, signer, asset, recipient, data, denied in [*bitcoin(self.home), *accounts()]:
             with self.subTest(asset=asset, args=args):
+                os.environ['SIGMOID_HOME'] = str(self.home / '-'.join(asset.split(':')[:2]))
                 self.enroll(signer, asset, recipient)
                 code = self.ok(self.review(args, data)).decode()
                 sign = [*args, '--approve', code]
@@ -197,6 +198,44 @@ class Routes(unittest.TestCase):
                     if signer == ETH:
                         args = [*args, '--path', PATH]
                     self.refused(self.review(args, data), b'wrong network')
+
+    def test_shared_network_bypass(self):
+        single, _, _, signet = bitcoin(self.home)
+        dev, main = [r for r in accounts() if r[2].startswith('sol:') and r[2].endswith(':native')]
+        for restricted, alternate in [(main, dev), (signet, single)]:
+            args, signer, asset, dest, _, denied = restricted
+            other, _, other_asset, *_ = alternate
+            with self.subTest(asset=asset):
+                with patch.dict(os.environ, SIGMOID_HOME=str(self.home / 'alternate')):
+                    self.enroll(signer, other_asset, 'any')
+                    code = self.ok(self.review(other, denied)).decode()
+                    permissive = (self.home / 'input').read_bytes()
+                self.enroll(signer, asset, dest)
+                self.refused(self.review(args, denied), b'recipient not allowed')
+                self.refused(self.review(other, denied), b'wrong network')
+                self.refused(command([*other, '--approve', code], denied), b'wrong network')
+                directory = self.home / 'policy' / signer
+                filename = '-'.join(other_asset.split(':')[:2]) + '.rules'
+                (directory / filename).write_bytes(permissive)
+                for route in [args, other]:
+                    self.refused(self.review(route, denied), b'Conflicting spending policies')
+                    self.refused(command([*route, '--approve', code], denied), b'Conflicting spending policies')
+                self.assertEqual((self.home / 'usage' / (signer + '.log')).read_bytes(), b'')
+
+    def test_signer_spelling(self):
+        args, signer, asset, dest, data, _ = next(r for r in accounts() if r[0] == eth.ETH_MAINNET)
+        code = self.ok(self.review(args, data)).decode()
+        sign = [*args, '--approve', code]
+        self.assertEqual(Account.recover_transaction(self.ok(command(sign, data)).decode()), signer)
+        with patch.dict(os.environ, SIGMOID_HOME=str(self.home / 'lower')):
+            self.enroll(signer.lower(), asset, dest)
+            reason = ('Enroll under ' + signer).encode()
+            self.refused(self.review(args, data), reason)
+            self.refused(command(sign, data), reason)
+        self.enroll(signer, asset, dest)
+        code = self.ok(self.review(args, data)).decode()
+        signed = self.ok(command([*args, '--approve', code], data))
+        self.assertEqual(Account.recover_transaction(signed.decode()), signer)
 
     def test_bitcoin_commands(self):
         single, multi, *_ = bitcoin(self.home)
