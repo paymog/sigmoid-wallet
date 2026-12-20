@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -12,6 +13,9 @@ from embit import bip32, bip39, ec
 
 from test_profiles import ETH
 from check import PSBT, SIGN, command
+import rlp
+import test_eth as eth
+import test_hype as hype
 
 SIGNER = '03d902f35f560e0470c63313c7369168d9d7df2d49bf295fd9fb7cb109ccee0494'
 REVIEW = ['btc', 'review', *SIGN[2:]]
@@ -40,7 +44,7 @@ class Policy(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name) / 'state'
-        self.path = self.home / 'policy' / f'{SIGNER}.rules'
+        self.path = self.home / 'policy' / SIGNER / 'btc-signet.rules'
         self.source = Path(tmp.name) / 'input'
         env = patch.dict(os.environ, SIGMOID_HOME=str(self.home))
         env.start()
@@ -79,8 +83,8 @@ class Policy(unittest.TestCase):
         self.assertNotEqual(code, other)
         self.refused(b'Approval mismatch', legacy)
         self.refused(b'Approval mismatch', code, FACTS.replace('alice', 'bob'))
-        absent = self.gate(facts=None)
-        self.refused(b'this route supplies no payment facts', absent.stdout.decode().strip(), facts=None)
+        self.refused(b'this route supplies no payment facts', facts=None)
+        self.refused(b'this route supplies no payment facts', code, facts=None)
         self.assertEqual(log.read_bytes(), b'')
         self.assertEqual(self.gate(code).stdout, b'signed\n')
         first = log.read_text()
@@ -91,6 +95,76 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.enroll(RULES, '--replace').returncode, 0)
         self.refused(b'Approval mismatch', code)
         self.assertEqual(log.read_text(), first)
+
+    def test_shared_key(self):
+        def transfer(units, chain=1):
+            return b'0x02' + rlp.encode([chain, 1, 2, 3, 21000, eth.TO, units, b'', []]).hex().encode()
+
+        asset = 'hype:testnet:spot:' + hype.ACTION['token'][7:]
+        base = RULES.replace(SIGNER, ETH)
+        ethereum = (base.replace('btc:signet', 'evm:1').replace('asset evm:1', 'asset evm:1:native')
+                    .replace('5000', '63000').replace('200000', '163000'))
+        spot = (base.replace('btc:signet', 'hype:testnet').replace('asset hype:testnet', 'asset ' + asset)
+                .replace('5000', '0').replace('100000', '123456789').replace('200000', '123456789'))
+        eth_digest = self.enroll(ethereum).stdout.strip()
+        spot_digest = self.enroll(spot).stdout.strip()
+        show = command(['policy', 'show', ETH]).stdout
+        for rules, digest in [(ethereum, eth_digest), (spot, spot_digest)]:
+            self.assertEqual(digest, hashlib.sha256(rules.encode()).hexdigest().encode())
+            self.assertIn(rules.encode() + digest, show)
+        action = json.dumps(hype.ACTION).encode()
+
+        def approve(args, data, digest):
+            review = command([args[0], 'review', *args[2:]], data)
+            self.assertEqual(review.returncode, 0, review.stderr)
+            self.assertIn(b'Spending policy SHA-256: ' + digest, review.stderr)
+            sign = [*args, '--approve', review.stdout.strip().decode()]
+            signed = command(sign, data)
+            self.assertEqual(signed.returncode, 0, signed.stderr)
+            self.assertTrue(signed.stdout)
+            self.assertIn(b'Spending policy SHA-256: ' + digest, signed.stderr)
+            return sign
+
+        approve(eth.ETH_MAINNET, transfer(100000), eth_digest)
+        spot_sign = approve(hype.SIGN, action, spot_digest)
+        for args, data, reason in [
+            (eth.ETH_MAINNET, transfer(100001), b'payment exceeds cap'),
+            (hype.SIGN, json.dumps(dict(hype.ACTION, amount='1.23456790')).encode(), b'payment exceeds cap'),
+            (eth.HYPEREVM_MAINNET, transfer(1, 999), b'no spending policy for evm:999'),
+        ]:
+            result = command([args[0], 'review', *args[2:]], data)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertFalse(result.stdout)
+            self.assertIn(reason, result.stderr)
+        self.assertEqual(self.enroll(ethereum.replace('100000', '99999'), '--replace').returncode, 0)
+        self.assertIn(b'payment exceeds cap', command(['eth', 'review', *eth.ETH_MAINNET[2:]], transfer(100000)).stderr)
+        replay = command(spot_sign, action)
+        self.assertEqual(replay.returncode, 0, replay.stderr)
+        self.assertIn(spot_digest, replay.stderr)
+        self.assertCountEqual(command(['policy', 'usage', ETH]).stdout.splitlines(),
+                              [b'evm:1:native used 163000 daily 163000', f'{asset} used 123456789 daily 123456789'.encode()])
+
+    def test_migrate(self):
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        code = self.gate().stdout.strip().decode()
+        self.assertEqual(self.gate(code).stdout, b'signed\n')
+        log = self.home / 'usage' / f'{SIGNER}.log'
+        history = log.read_bytes()
+        legacy = self.home / 'policy' / f'{SIGNER}.rules'
+        self.path.rename(legacy)
+        self.path.parent.rmdir()
+        self.refused(b'Legacy spending policy')
+        self.assertIn(b'Legacy spending policy differs', self.enroll(RULES.replace('5000', '4999'), '--replace').stderr)
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        self.assertFalse(legacy.exists())
+        self.assertEqual(self.path.read_text(), RULES)
+        self.refused(b'daily limit exceeded', text='another')
+        self.assertEqual(log.read_bytes(), history)
+        legacy.write_text(RULES)
+        self.refused(b'Legacy spending policy', code)
+        self.assertEqual(self.enroll(RULES).returncode, 0)
+        self.assertEqual(self.gate(code).stdout, b'signed\n')
+        self.assertEqual(log.read_bytes(), history)
 
     def test_fee_budget(self):
         token = 'evm:1:erc20:' + '12' * 20
@@ -127,6 +201,14 @@ class Policy(unittest.TestCase):
         self.assertEqual(log.read_bytes(), full)
         self.assertEqual(command(['policy', 'usage', SIGNER]).stdout,
                          f'{token} used 4 daily 200000\nevm:1:native used 15000 daily 15000\n'.encode())
+        self.assertEqual(self.enroll(rules.replace('evm:1', 'evm:10')).returncode, 0)
+        other = facts.replace('evm:1', 'evm:10')
+        code = self.gate(facts=other).stdout.decode().strip()
+        self.assertEqual(self.gate(code, other).stdout, b'signed\n')
+        self.refused(b'daily limit exceeded', facts=facts, text='3')
+        usage = command(['policy', 'usage', SIGNER]).stdout
+        self.assertIn(b'evm:1:native used 15000 daily 15000', usage)
+        self.assertIn(b'evm:10:native used 5000 daily 15000', usage)
 
     def test_self_spend(self):
         self.assertEqual(self.enroll(RULES.replace('any', 'alice')).returncode, 0)
@@ -141,7 +223,7 @@ class Policy(unittest.TestCase):
     def test_gate_limits(self):
         digest = self.enroll(RULES.replace('any', 'alice')).stdout.decode().strip()
         for facts, reason in [(FACTS.replace('alice', 'bob'), b'recipient not allowed'),
-                              (FACTS.replace('signet', 'mainnet'), b'unknown asset'),
+                              (FACTS.replace('signet', 'mainnet'), b'no spending policy for btc:mainnet'),
                               (FACTS.replace('100000', '100001'), b'payment exceeds cap'),
                               (FACTS.replace('5000', '5001'), b'fee exceeds cap'),
                               (FACTS + f'recipient alice\namount {2**256 - 1}\n', b'payment total overflow')]:
@@ -241,7 +323,7 @@ amount 10
         for text, reason in [
             (facts.replace(contract, '34' * 20), b'unknown asset'),
             (facts + 'recipient change\namount 1\n', b'recipient not allowed at payment 2'),
-            (facts.replace('evm:1', 'evm:10'), b'wrong network\nunknown asset'),
+            (facts.replace('evm:1', 'evm:10'), b'no spending policy for evm:10'),
             (facts.replace(ETH, 'other'), b'wrong signer'),
             (facts.replace('10\n', '010\n'), invalid),
             (facts.replace('50\n', str(2**256) + '\n'), invalid),
@@ -529,36 +611,28 @@ amount '''
                 self.assertIn(reason, result.stderr)
                 self.assertFalse(result.stdout)
 
-    def test_approval_binding(self):
+    def test_missing_facts(self):
         original = command(REVIEW, DATA)
         self.assertIn(b'No spending policy enrolled', original.stderr)
-        self.assertEqual(command([*SIGN, '--approve', original.stdout.strip().decode()], DATA).returncode, 0)
-        previous = original.stdout.strip().decode()
-        for text in (RULES, RULES.replace('5000', '4999')):
-            digest = hashlib.sha256(text.encode()).hexdigest()
-            self.assertEqual(self.enroll(text, '--replace').returncode, 0)
-            result = command(REVIEW, DATA)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(b'Spending policy SHA-256: ' + digest.encode(), result.stderr)
-            frame = f'sigmoid-review-v1\nbtc:signet\n{SIGNER}\n{digest}\n'.encode() + DATA
-            current = result.stdout.strip().decode()
-            self.assertEqual(current, hashlib.sha256(frame).hexdigest())
-            self.assertNotEqual(previous, current)
-            for code, reason in [(previous, b'Approval mismatch'), (current, b'cannot enforce')]:
-                refused = command([*SIGN, '--approve', code], DATA)
-                self.assertNotEqual(refused.returncode, 0)
-                self.assertIn(reason, refused.stderr)
+        sign = [*SIGN, '--approve', original.stdout.strip().decode()]
+        self.assertEqual(command(sign, DATA).returncode, 0)
+        for text in (RULES, RULES.replace('signet', 'mainnet')):
+            self.assertEqual(self.enroll(text).returncode, 0)
+            for args in (REVIEW, sign):
+                refused = command(args, DATA)
+                self.assertEqual(refused.returncode, 1)
+                self.assertIn(b'cannot enforce', refused.stderr)
                 self.assertFalse(refused.stdout)
-            previous = current
 
     def test_corrupt_state_never_means_unenrolled(self):
         self.path.parent.mkdir(parents=True)
-        for text in ('', RULES.replace(SIGNER, 'other'), RULES + ' ' * 16384):
+        self.refused(b'no spending policy for btc:signet')
+        for text in ('', RULES.replace(SIGNER, 'other'), RULES.replace('signet', 'mainnet'), RULES + ' ' * 16384):
             self.path.write_text(text)
-            self.assertNotEqual(command(REVIEW, DATA).returncode, 0)
+            self.assertEqual(self.gate().returncode, 1)
         self.path.unlink()
-        self.path.symlink_to(self.source)
-        self.assertNotEqual(command(REVIEW, DATA).returncode, 0)
+        self.path.symlink_to(self.home / 'missing')
+        self.assertNotEqual(self.gate().returncode, 0)
         self.path.unlink()
         self.path.mkdir()
-        self.assertNotEqual(command(REVIEW, DATA).returncode, 0)
+        self.assertNotEqual(self.gate().returncode, 0)

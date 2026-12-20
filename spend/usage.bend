@@ -132,13 +132,22 @@ def report(assets: List<&2, R.Asset>, +xs: L.Entries, +t: Nat) -> IO(Unit):
         IO.print(id ++ " used " ++ F.decimal(sum) ++ " daily " ++ daily)
         report(rest, xs, t)
 
-def show(id: String) -> IO(Unit):
+def networks(rs: List<&2, R.Rules>, +xs: L.Entries, +t: Nat) -> IO(Unit):
+  match rs:
+    case Nil{}:
+      IO.pure(Unit, Unit{})
+    case r <> rest:
+      do IO<Unit>:
+        report(R.assets(r), xs, t)
+        networks(rest, xs, t)
+
+def show(+id: String) -> IO(Unit):
   do IO<Unit>:
-    found : Maybe<&2, R.Rules> <- State.load(id)
-    +rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
-    file : String <- path(rules)
+    rules : List<&2, R.Rules> <- State.all(id)
+    base : String <- State.home()
+    file : String = base ++ "/usage/" ++ id ++ ".log"
     m : Maybe<&2, L.Entries> <- load(file)
     +xs : L.Entries <- Input.require(L.Entries, m, "missing or invalid usage ledger")
     +t : Nat <- Clock.now()
     Input.check(Nat.is_le(L.last(xs), t), "clock earlier than last reservation")
-    report(R.assets(rules), xs, t)
+    networks(rules, xs, t)

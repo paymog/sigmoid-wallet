@@ -76,9 +76,9 @@ def review.request(+mode: Policy.Mode, scope: String, +hash: String, text: Strin
   Message.bind_hash(IO(Unit), request, hash, _ => IO.die(Unit, 1, "Recent blockhash does not match --blockhash"),
     message => payer => lines => approve(mode, scope, hash, text, Keys.for_sign(Build.Bytes, mode, secret), message, payer, lines, seed, facts))
 
-def extra(+payer: Build.Bytes, +create: Bool, budget: Spend.Budget) -> IO(Word(256n)):
+def extra(network: String, +payer: Build.Bytes, +create: Bool, budget: Spend.Budget) -> IO(Word(256n)):
   do IO<Word(256n)>:
-    rules : Maybe<&2, Rules.Rules> <- State.load(Message.address(payer))
+    rules : Maybe<&2, Rules.Rules> <- State.load(Message.address(payer), Some{network})
     _: Rules.Rules <- Input.require(Rules.Rules, rules, "Extra Solana instructions require a spending policy")
     +tip : Word(256n) <- Input.require(Word(256n), Spend.surcharge(budget), "Solana priority fee overflow")
     +rent : Word(256n) = Spend.rent(create)
@@ -101,7 +101,7 @@ def review.native(layout: Maybe<&2, Spend.Native>, mode: Policy.Mode, +scope: St
         Input.check(Message.same(message, Spend.extended(x)), "Invalid Solana compute budget")
         +rows : List<&2, Message.Transfer> <- Input.accepted(List<&2, Message.Transfer>, Message.parse(Spend.plain(x), pub))
         request : Message.Request <- Input.accepted(Message.Request, Message.request(message, pub, rows))
-        cost : Word(256n) <- extra(pub, False{}, budget)
+        cost : Word(256n) <- extra(scope, pub, False{}, budget)
         review.request(mode, scope, hash, text, seed, secret, request, payer => Spend.native(scope, payer, rows, cost))
 
 def review.token(extended: Bool, mode: Policy.Mode, +scope: String, hash: String, text: String, +message: Build.Bytes, seed: Build.Bytes, secret: Build.Bytes, +pub: Build.Bytes) -> IO(Unit):
@@ -123,7 +123,7 @@ def review.token(extended: Bool, mode: Policy.Mode, +scope: String, hash: String
         +b : Spend.Budget = Spend.budget(List.drop(&2, Nat, message, 33n+block))
         +c : Spend.Creation = Spend.token_creation(n, end, Spend.count(b))
         Input.check(Message.same(message, Spend.token_message(t, c, b)), "Invalid SPL program, accounts or instruction")
-        cost : Word(256n) <- extra(pub, Spend.creates(c), b)
+        cost : Word(256n) <- extra(scope, pub, Spend.creates(c), b)
         request : Message.Request = Message.Request{message, Message.address(pub), T.lines(t)}
         review.request(mode, scope ++ ":spl", hash, text, seed, secret, request, payer => Spend.spl(scope, payer, t, cost))
 
