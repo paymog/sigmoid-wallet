@@ -98,6 +98,8 @@ def check_policy(case, args, chain, contract=None):
     review = [args[0], 'review', *args[2:]]
     with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SIGMOID_HOME=tmp):
         unsigned = packet()
+        overflow = packet(price=2**255)
+        denied(invoke(args, overflow), b'EVM maximum fee exceeds 256 bits')
         signed = ok(invoke(args, unsigned))
         approver = ok(command(['policy', 'approver'], phrase=phrase))
         rules = (f'version 1\nnetwork {net}\nsigner {ETH}\nfee {fee}\ncurrency -\nfiat-payment -\n'
@@ -126,8 +128,7 @@ def check_policy(case, args, chain, contract=None):
             denied(invoke(args, packet(target=TO)), b'unknown asset')
             denied(invoke(args, packet(target=b'')), b'destination')
             denied(invoke(args, packet(native=1)), b'canonical ERC-20')
-        overflow = packet(price=2**255)
-        denied(invoke(args, overflow), b'cannot enforce')
+        denied(invoke(args, overflow), b'EVM maximum fee exceeds 256 bits')
         facts = (f'facts 1\nnetwork {net}\nsigner {ETH}\naction transfer\nasset {asset}\n'
                  f'fee {fee}\nrecipient 0x{recipient.hex()}\namount {value}\n')
         frame = f'sigmoid-review-v1\n{scope}\n{ETH}\n{digest}\n{len(facts)}\n{facts}'.encode()
