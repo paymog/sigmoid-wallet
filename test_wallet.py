@@ -15,6 +15,17 @@ def wallet(*args):
 
 
 class PublicInspection(unittest.TestCase):
+    def test_compute_options(self):
+        for cmd, asset in [('sol-prepare', []), ('sol-token-prepare', ['coin'])]:
+            for invalid in [('--compute-unit-price', '1'), ('--compute-unit-limit', '1'),
+                            ('--compute-unit-limit', '1400001', '--compute-unit-price', '1'),
+                            ('--compute-unit-limit', '1', '--compute-unit-price', str(2**64))]:
+                with self.subTest(cmd=cmd, invalid=invalid):
+                    result = wallet('--db', ':memory:', cmd, 'payer', '8899', 'plan', *asset,
+                                    'owner', '1', '5000', 'block', *invalid)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertRegex(result.stderr, b'compute-unit-limit|compute units|Solana quantity')
+
     def test_signer_addresses(self):
         for chain, network, path, kind in [
             ('btc', 'mainnet', "m/84'/0'/0'/0/0", 'P2WPKH'),

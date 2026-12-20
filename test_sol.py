@@ -141,7 +141,9 @@ second -
             test.assertFalse(result.stdout)
             test.assertIn(reason, result.stderr)
 
-        refused(data)
+        unprotected = invoke(args, data)
+        test.assertEqual(unprotected.returncode, 0, unprotected.stderr)
+        test.assertIn(f'Total fee bound: {fee} lamports'.encode(), unprotected.stderr)
         enroll(fee - 1)
         refused(data, b'fee exceeds cap')
         enroll(fee)
@@ -155,6 +157,7 @@ second -
         result = command([*args, '--approve', preview.stdout.decode().strip()], data)
         test.assertEqual(result.returncode, 0, result.stderr)
         test.assertEqual(preview.stderr, result.stderr + b'Spending policy: allowed\n')
+        test.assertEqual(result.stdout, unprotected.stdout)
         signed = Transaction.from_bytes(base64.b64decode(result.stdout))
         signed.verify()
         test.assertEqual(bytes(signed.message), base64.b64decode(data.removeprefix(b'spl:'))[65:])

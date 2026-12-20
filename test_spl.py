@@ -54,7 +54,7 @@ class Token(unittest.TestCase):
             create(owner=0), create(mint=4), create(dest=1), create(repeat=2),
             create(program=token2022), create(data=b'\x02'),
         ], MINT, create(data=b'\x01'))
-        priced = create(priority=True)
+        priced = create(data=b'\x01', priority=True)
         altered = bytearray(base64.b64decode(priced[4:]))
         altered[65 + 36] ^= 1  # Change one byte of the source account.
         check_cost(self, args, priced, 2044282, [b'spl:' + base64.b64encode(altered)], MINT, create())

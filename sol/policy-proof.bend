@@ -1,4 +1,5 @@
 import Base
+import ./shape.bend as H
 import ./policy.bend as P
 import ./message.bend as M
 import ./build.bend as B
@@ -10,7 +11,7 @@ import ../spend/facts.bend as F
 import ../spend/rules.bend as R
 import ../amount-word.bend as Amount
 import bend-kit-int@0.2.0.0/int.bend as Int
-import ../spend/quote.bend as Quote
+import ../amount-ratio.bend as Ratio
 import ../spend/quote-proof.bend as Q
 import ../spend/sum-proof.bend as L
 import ../spend/decimal-proof.bend as Decimal
@@ -41,51 +42,58 @@ law priority_exact:
   for +limit: Word(256n)
   for +price: Word(256n)
   for +result: Maybe<&2, Word(256n)>
-  for got: {Quote.convert(256n, limit, price, Int.Int.bits(256n, 1000000n)) == result : Maybe<&2, Word(256n)>}
+  for got: {Ratio.convert(256n, limit, price, Int.Int.bits(256n, 1000000n)) == result : Maybe<&2, Word(256n)>}
   Q.result(256n, Nat.mul(Word.to_nat(256n, limit), Word.to_nat(256n, price)), Word.to_nat(256n, Int.Int.bits(256n, 1000000n)), result)
 
 def priority_exact(limit, price, result, got):
   %got : Q.result(256n, Nat.mul(Word.to_nat(256n, limit), Word.to_nat(256n, price)), Word.to_nat(256n, Int.Int.bits(256n, 1000000n)), _)
   Q.conversion(256n, limit, price, Int.Int.bits(256n, 1000000n))
 
+def add_same(+base: Word(256n), +rest: Maybe<&2, Word(256n)>) ->
+  {Maybe.bind(&2, Word(256n), Word(256n), rest, extra => Int.Int.checked(256n, Int.Int.add_ov(256n, False{}, base, extra))) == F.add(base, rest) : Maybe<&2, Word(256n)>}:
+  match rest:
+    case None{}: {==}
+    case Some{_}: {==}
+
 def summed(+base: Word(256n), +rent: Word(256n), +tip: Word(256n), +total: Word(256n),
-  got: {F.add(base, F.add(rent, Some{tip})) == Some{total} : Maybe<&2, Word(256n)>}) ->
+  got: {H.sum(base, rent, tip) == Some{total} : Maybe<&2, Word(256n)>}) ->
   {L.value(total) == Nat.add(L.value(base), Nat.add(L.value(rent), L.value(tip))) : Nat}:
   %got : Decimal.exact(256n, _, Nat.add(L.value(base), Nat.add(L.value(rent), L.value(tip))))
+  %Equal.sym(Maybe<&2, Word(256n)>, H.sum(base, rent, tip), F.add(base, F.add(rent, Some{tip})), add_same(base, F.add(rent, Some{tip}))) : Decimal.exact(256n, _, Nat.add(L.value(base), Nat.add(L.value(rent), L.value(tip))))
   L.add(base, F.add(rent, Some{tip}), Nat.add(L.value(rent), L.value(tip)), L.add(rent, Some{tip}, L.value(tip), {==}))
 
-def tip_spec(b: P.Budget, result: Maybe<&2, Word(256n)>) -> Type:
+def tip_spec(b: H.Budget, result: Maybe<&2, Word(256n)>) -> Type:
   match b:
-    case P.Default{}: {Some{Word.zero(256n)} == result : Maybe<&2, Word(256n)>}
-    case P.Limit{_}: {Some{Word.zero(256n)} == result : Maybe<&2, Word(256n)>}
-    case P.Priced{limit, price}:
-      {Quote.convert(256n, Amount.join(32n, 224n, limit, Word.zero(224n)), Amount.join(64n, 192n, price, Word.zero(192n)),
+    case H.Default{}: {Some{Word.zero(256n)} == result : Maybe<&2, Word(256n)>}
+    case H.Limit{_}: {Some{Word.zero(256n)} == result : Maybe<&2, Word(256n)>}
+    case H.Priced{limit, price}:
+      {Ratio.convert(256n, Amount.join(32n, 224n, limit, Word.zero(224n)), Amount.join(64n, 192n, price, Word.zero(192n)),
         Int.Int.bits(256n, 1000000n)) == result : Maybe<&2, Word(256n)>}
 
-def charged(+b: P.Budget, +result: Maybe<&2, Word(256n)>, got: {P.surcharge(b) == result : Maybe<&2, Word(256n)>}) -> tip_spec(b, result):
+def charged(+b: H.Budget, +result: Maybe<&2, Word(256n)>, got: {H.surcharge(b) == result : Maybe<&2, Word(256n)>}) -> tip_spec(b, result):
   match b:
-    case P.Default{}: got
-    case P.Limit{_}: got
-    case P.Priced{_, _}: got
+    case H.Default{}: got
+    case H.Limit{_}: got
+    case H.Priced{_, _}: got
 
-def creation_count(c: P.Creation) -> Nat:
+def creation_count(c: H.Creation) -> Nat:
   match c:
-    case P.Existing{}: 0n
-    case P.Create{}: 1n
-    case P.Idempotent{}: 1n
+    case H.Existing{}: 0n
+    case H.Create{}: 1n
+    case H.Idempotent{}: 1n
 
-def account_cost(+c: P.Creation) -> {P.creates(c) == Nat.is_eq(creation_count(c), 1n) : Bool}:
+def account_cost(+c: H.Creation) -> {H.creates(c) == Nat.is_eq(creation_count(c), 1n) : Bool}:
   match c:
-    case P.Existing{}: {==}
-    case P.Create{}: {==}
-    case P.Idempotent{}: {==}
+    case H.Existing{}: {==}
+    case H.Create{}: {==}
+    case H.Idempotent{}: {==}
 
-def fee(base: Word(256n), c: P.Creation, b: P.Budget, cost: Word(256n), x: P.Extra) -> Type:
+def fee(base: Word(256n), c: H.Creation, b: H.Budget, cost: Word(256n), x: P.Extra) -> Type:
   match x:
     case P.Plain{}:
-      {c == P.Existing{} : P.Creation} & {b == P.Default{} : P.Budget} & {cost == base : Word(256n)}
+      {c == H.Existing{} : H.Creation} & {b == H.Default{} : H.Budget} & {cost == base : Word(256n)}
     case P.Policy{tip, account}:
-      tip_spec(b, Some{tip}) & {P.creates(c) == Nat.is_eq(creation_count(c), 1n) : Bool} & {account == P.rent(P.creates(c)) : Word(256n)} &
+      tip_spec(b, Some{tip}) & {H.creates(c) == Nat.is_eq(creation_count(c), 1n) : Bool} & {account == H.rent(H.creates(c)) : Word(256n)} &
       {L.value(cost) == Nat.add(L.value(base), Nat.add(L.value(account), L.value(tip))) : Nat}
 
 def ok(post: P.Accepted -> Type, result: P.Decision) -> Type:
@@ -93,110 +101,110 @@ def ok(post: P.Accepted -> Type, result: P.Decision) -> Type:
     case Fail{_}: Unit
     case Done{a}: post(a)
 
-def Give(base: Word(256n), post: P.Accepted -> Type, c: P.Creation, b: P.Budget, scope: String, facts: Word(256n) -> F.Facts, lines: P.Review) -> Type:
+def Give(base: Word(256n), post: P.Accepted -> Type, c: H.Creation, b: H.Budget, scope: String, facts: Word(256n) -> F.Facts, lines: P.Review) -> Type:
   @+cost:Word(256n) -> @+x:P.Extra -> fee(base, c, b, cost, x) -> post(P.Accepted{scope, facts(cost), lines, x})
 
-def total(+base: Word(256n), -post: P.Accepted -> Type, +c: P.Creation, +b: P.Budget, +scope: String, -facts: Word(256n) -> F.Facts, +lines: P.Review,
+def total(+base: Word(256n), -post: P.Accepted -> Type, +c: H.Creation, +b: H.Budget, +scope: String, -facts: Word(256n) -> F.Facts, +lines: P.Review,
     +tip: Word(256n), h: tip_spec(b, Some{tip}), +r: Maybe<&2, Word(256n)>,
-    eq: {F.add(base, F.add(P.rent(P.creates(c)), Some{tip})) == r : Maybe<&2, Word(256n)>}, give: Give(base, post, c, b, scope, facts, lines)) ->
-    ok(post, P.total(r, scope, facts, lines, P.Policy{tip, P.rent(P.creates(c))})):
+    eq: {H.sum(base, H.rent(H.creates(c)), tip) == r : Maybe<&2, Word(256n)>}, give: Give(base, post, c, b, scope, facts, lines)) ->
+    ok(post, P.total(r, scope, facts, lines, P.Policy{tip, H.rent(H.creates(c))})):
   match r:
     case None{}: Unit{}
     case Some{+cost}:
-      give(cost, P.Policy{tip, P.rent(P.creates(c))}, (h, (account_cost(c), ({==}, summed(base, P.rent(P.creates(c)), tip, cost, eq)))))
+      give(cost, P.Policy{tip, H.rent(H.creates(c))}, (h, (account_cost(c), ({==}, summed(base, H.rent(H.creates(c)), tip, cost, eq)))))
 
-def charge(+base: Word(256n), -post: P.Accepted -> Type, +c: P.Creation, +b: P.Budget, +scope: String, -facts: Word(256n) -> F.Facts, +lines: P.Review,
+def charge(+base: Word(256n), -post: P.Accepted -> Type, +c: H.Creation, +b: H.Budget, +scope: String, -facts: Word(256n) -> F.Facts, +lines: P.Review,
     +r: Maybe<&2, Word(256n)>, h: tip_spec(b, r), give: Give(base, post, c, b, scope, facts, lines)) ->
-    ok(post, P.charge(r, base, P.rent(P.creates(c)), scope, facts, lines)):
+    ok(post, P.charge(r, base, H.rent(H.creates(c)), scope, facts, lines)):
   match r:
     case None{}: Unit{}
     case Some{+tip}:
-      total(base, post, c, b, scope, facts, lines, tip, h, F.add(base, F.add(P.rent(P.creates(c)), Some{tip})), {==}, give)
+      total(base, post, c, b, scope, facts, lines, tip, h, H.sum(base, H.rent(H.creates(c)), tip), {==}, give)
 
-def simple(ok: Bool, c: P.Creation, b: P.Budget) -> Type:
+def simple(ok: Bool, c: H.Creation, b: H.Budget) -> Type:
   match ok:
     case False{}: Unit
-    case True{}: {c == P.Existing{} : P.Creation} & {b == P.Default{} : P.Budget}
+    case True{}: {c == H.Existing{} : H.Creation} & {b == H.Default{} : H.Budget}
 
-def basic(+c: P.Creation, +b: P.Budget) -> simple(P.basic(c, b), c, b):
+def basic(+c: H.Creation, +b: H.Budget) -> simple(H.basic(c, b), c, b):
   match c b:
-    case P.Existing{} P.Default{}: ({==}, {==})
-    case P.Existing{} P.Limit{_}: Unit{}
-    case P.Existing{} P.Priced{_, _}: Unit{}
-    case P.Create{} _: Unit{}
-    case P.Idempotent{} _: Unit{}
+    case H.Existing{} H.Default{}: ({==}, {==})
+    case H.Existing{} H.Limit{_}: Unit{}
+    case H.Existing{} H.Priced{_, _}: Unit{}
+    case H.Create{} _: Unit{}
+    case H.Idempotent{} _: Unit{}
 
-def bill(+small: Bool, +base: Word(256n), -post: P.Accepted -> Type, +c: P.Creation, +b: P.Budget, +scope: String, -facts: Word(256n) -> F.Facts, +lines: P.Review,
+def bill(+small: Bool, +base: Word(256n), -post: P.Accepted -> Type, +c: H.Creation, +b: H.Budget, +scope: String, -facts: Word(256n) -> F.Facts, +lines: P.Review,
     h: simple(small, c, b), give: Give(base, post, c, b, scope, facts, lines)) -> ok(post, P.bill(small, base, c, b, scope, facts, lines)):
   match small:
     case True{}:
       (hc, hb) = h
       give(base, P.Plain{}, (hc, (hb, {==})))
-    case False{}: charge(base, post, c, b, scope, facts, lines, P.surcharge(b), charged(b, P.surcharge(b), {==}), give)
+    case False{}: charge(base, post, c, b, scope, facts, lines, H.surcharge(b), charged(b, H.surcharge(b), {==}), give)
 
-def finish(-post: P.Accepted -> Type, +c: P.Creation, +b: P.Budget, +scope: String, -facts: Word(256n) -> F.Facts, +lines: P.Review,
-    give: Give(P.fee(), post, c, b, scope, facts, lines)) -> ok(post, P.finish(c, b, scope, facts, lines)):
-  bill(P.basic(c, b), P.fee(), post, c, b, scope, facts, lines, basic(c, b), give)
+def finish(-post: P.Accepted -> Type, +c: H.Creation, +b: H.Budget, +scope: String, -facts: Word(256n) -> F.Facts, +lines: P.Review,
+    give: Give(H.fee(), post, c, b, scope, facts, lines)) -> ok(post, P.finish(c, b, scope, facts, lines)):
+  bill(H.basic(c, b), H.fee(), post, c, b, scope, facts, lines, basic(c, b), give)
 
-def shape(msg: B.Bytes, payer: B.Bytes, b: P.Budget, rows: List<&2, M.Transfer>) -> Type:
-  ({b == P.Default{} : P.Budget} & S.message(msg, payer, rows)) |
+def shape(msg: B.Bytes, payer: B.Bytes, b: H.Budget, rows: List<&2, M.Transfer>) -> Type:
+  ({b == H.Default{} : H.Budget} & S.message(msg, payer, rows)) |
   (&v0: Bool -> &ro: Nat -> &n: Nat -> &data: B.Bytes -> &i: Nat -> &k: Nat -> &tail: B.Bytes ->
-    {P.program(ro, n, data, i) == True{} : Bool} &
-    {msg == P.prefix(v0, 1n <> 0n <> ro <> n <> List.append(&2, Nat, data, Nat.add(P.count(b), k) <> P.instructions(b, i, tail))) : B.Bytes} &
-    S.message(P.prefix(v0, 1n <> 0n <> ro <> n <> List.append(&2, Nat, data, k <> tail)), payer, rows))
+    {H.program(ro, n, data, i) == True{} : Bool} &
+    {msg == H.prefix(v0, 1n <> 0n <> ro <> n <> List.append(&2, Nat, data, Nat.add(H.count(b), k) <> H.instructions(b, i, tail))) : B.Bytes} &
+    S.message(H.prefix(v0, 1n <> 0n <> ro <> n <> List.append(&2, Nat, data, k <> tail)), payer, rows))
 
 def native(msg: B.Bytes, payer: B.Bytes, net: String, a: P.Accepted) -> Type:
-  &rows: List<&2, M.Transfer> -> &b: P.Budget -> &xs: List<&2, F.Payment> -> &cost: Word(256n) -> &lines: List<&2, String> -> &x: P.Extra ->
+  &rows: List<&2, M.Transfer> -> &b: H.Budget -> &xs: List<&2, F.Payment> -> &cost: Word(256n) -> &lines: List<&2, String> -> &x: P.Extra ->
     {a == P.Accepted{net, F.Facts{net, M.address(payer), R.Transfer{}, net ++ ":native", xs, cost}, P.NativeLines{lines}, x} : P.Accepted} &
-    shape(msg, payer, b, rows) & covers(rows, xs) & fee(P.fee(), P.Existing{}, b, cost, x)
+    shape(msg, payer, b, rows) & covers(rows, xs) & fee(H.fee(), H.Existing{}, b, cost, x)
 
-def rendered(+r: Result<&2, &2, String, M.Request>, +net: String, +msg: B.Bytes, +payer: B.Bytes, +rows: List<&2, M.Transfer>, +b: P.Budget,
+def rendered(+r: Result<&2, &2, String, M.Request>, +net: String, +msg: B.Bytes, +payer: B.Bytes, +rows: List<&2, M.Transfer>, +b: H.Budget,
     h: shape(msg, payer, b, rows)) -> ok(a => native(msg, payer, net, a), P.rendered(r, net, payer, rows, b)):
   match r:
     case Fail{_}: Unit{}
     case Done{M.Request{_, _, +lines}}:
-      finish(a => native(msg, payer, net, a), P.Existing{}, b, net, cost => P.native(net, M.address(payer), rows, cost), P.NativeLines{lines},
+      finish(a => native(msg, payer, net, a), H.Existing{}, b, net, cost => P.native(net, M.address(payer), rows, cost), P.NativeLines{lines},
         +cost => +x => proof => (rows, (b, (P.payments(rows), (cost, (lines, (x, ({==}, (h, (all_rows(rows), proof)))))))))
       )
 
-def parsed(+r: Result<&2, &2, String, List<&2, M.Transfer>>, +net: String, +msg: B.Bytes, +payer: B.Bytes, +b: P.Budget,
+def parsed(+r: Result<&2, &2, String, List<&2, M.Transfer>>, +net: String, +msg: B.Bytes, +payer: B.Bytes, +b: H.Budget,
     h: S.holds(rows => shape(msg, payer, b, rows), r)) -> ok(a => native(msg, payer, net, a), P.parsed(r, net, msg, payer, b)):
   match r:
     case Fail{_}: Unit{}
     case Done{+rows}: rendered(M.request(msg, payer, rows), net, msg, payer, rows, b, h)
 
 def plain(+net: String, +msg: B.Bytes, +payer: B.Bytes) ->
-    ok(a => native(msg, payer, net, a), P.parsed(M.parse(msg, payer), net, msg, payer, P.Default{})):
-  parsed(M.parse(msg, payer), net, msg, payer, P.Default{},
-    Request.lift(rows => S.message(msg, payer, rows), rows => shape(msg, payer, P.Default{}, rows), M.parse(msg, payer),
+    ok(a => native(msg, payer, net, a), P.parsed(M.parse(msg, payer), net, msg, payer, H.Default{})):
+  parsed(M.parse(msg, payer), net, msg, payer, H.Default{},
+    Request.lift(rows => S.message(msg, payer, rows), rows => shape(msg, payer, H.Default{}, rows), M.parse(msg, payer),
       Request.parse.exact(msg, payer), rows => h => Inl{({==}, h)}))
 
-def reconstructed(+valid: Bool, +v0: Bool, +ro: Nat, +n: Nat, +data: B.Bytes, +i: Nat, +b: P.Budget, +k: Nat, +tail: B.Bytes,
-    +net: String, +msg: B.Bytes, +payer: B.Bytes, program: {P.program(ro, n, data, i) == True{} : Bool},
-    equal: {M.same(msg, P.extended(P.Layout{v0, ro, n, data, i, b, k, tail})) == valid : Bool}) ->
-    ok(a => native(msg, payer, net, a), P.reconstructed(valid, P.Layout{v0, ro, n, data, i, b, k, tail}, net, msg, payer)):
+def reconstructed(+valid: Bool, +v0: Bool, +ro: Nat, +n: Nat, +data: B.Bytes, +i: Nat, +b: H.Budget, +k: Nat, +tail: B.Bytes,
+    +net: String, +msg: B.Bytes, +payer: B.Bytes, program: {H.program(ro, n, data, i) == True{} : Bool},
+    equal: {M.same(msg, H.extended(H.Layout{v0, ro, n, data, i, b, k, tail})) == valid : Bool}) ->
+    ok(a => native(msg, payer, net, a), P.reconstructed(valid, H.Layout{v0, ro, n, data, i, b, k, tail}, net, msg, payer)):
   match valid:
     case False{}: Unit{}
     case True{}:
-      +x : P.Native = P.Layout{v0, ro, n, data, i, b, k, tail}
-      +body = P.plain(x)
+      +x : H.Native = H.Layout{v0, ro, n, data, i, b, k, tail}
+      +body = H.plain(x)
       parsed(M.parse(body, payer), net, msg, payer, b,
         Request.lift(rows => S.message(body, payer, rows), rows => shape(msg, payer, b, rows), M.parse(body, payer),
-          Request.parse.exact(body, payer), rows => h => Inr{(v0, (ro, (n, (data, (i, (k, (tail, (program, (I.lists.equal(msg, P.extended(x), equal), h)))))))))}))
+          Request.parse.exact(body, payer), rows => h => Inr{(v0, (ro, (n, (data, (i, (k, (tail, (program, (I.lists.equal(msg, H.extended(x), equal), h)))))))))}))
 
-def select(+valid: Bool, +v0: Bool, +ro: Nat, +n: Nat, +data: B.Bytes, +i: Nat, +b: P.Budget, +k: Nat, +tail: B.Bytes,
-    +net: String, +msg: B.Bytes, +payer: B.Bytes, program: {P.program(ro, n, data, i) == valid : Bool}) ->
-    ok(a => native(msg, payer, net, a), P.select(valid, P.Layout{v0, ro, n, data, i, b, k, tail}, net, msg, payer)):
+def select(+valid: Bool, +v0: Bool, +ro: Nat, +n: Nat, +data: B.Bytes, +i: Nat, +b: H.Budget, +k: Nat, +tail: B.Bytes,
+    +net: String, +msg: B.Bytes, +payer: B.Bytes, program: {H.program(ro, n, data, i) == valid : Bool}) ->
+    ok(a => native(msg, payer, net, a), P.select(valid, H.Layout{v0, ro, n, data, i, b, k, tail}, net, msg, payer)):
   match valid:
     case False{}: plain(net, msg, payer)
     case True{}:
-      reconstructed(M.same(msg, P.extended(P.Layout{v0, ro, n, data, i, b, k, tail})), v0, ro, n, data, i, b, k, tail, net, msg, payer, program, {==})
+      reconstructed(M.same(msg, H.extended(H.Layout{v0, ro, n, data, i, b, k, tail})), v0, ro, n, data, i, b, k, tail, net, msg, payer, program, {==})
 
-def sol(+candidate: Maybe<&2, P.Native>, +net: String, +msg: B.Bytes, +payer: B.Bytes) ->
+def sol(+candidate: Maybe<&2, H.Native>, +net: String, +msg: B.Bytes, +payer: B.Bytes) ->
     ok(a => native(msg, payer, net, a), P.sol(candidate, net, msg, payer)):
   match candidate:
     case None{}: plain(net, msg, payer)
-    case Some{P.Layout{v0, ro, n, data, i, b, k, tail}}: select(P.program(ro, n, data, i), v0, ro, n, data, i, b, k, tail, net, msg, payer, {==})
+    case Some{H.Layout{v0, ro, n, data, i, b, k, tail}}: select(H.program(ro, n, data, i), v0, ro, n, data, i, b, k, tail, net, msg, payer, {==})
 
 law decided_native:
   for +msg: B.Bytes
@@ -208,33 +216,33 @@ law decided_native:
 
 def decided_native(msg, payer, net, a, success):
   %success : ok(v => native(msg, payer, net, v), _)
-  sol(P.layout(msg), net, msg, payer)
+  sol(H.layout(msg), net, msg, payer)
 
 def token(msg: B.Bytes, payer: B.Bytes, net: String, source: B.Bytes, dest: B.Bytes, a: P.Accepted) -> Type:
-  &block: B.Bytes -> &units: B.Bytes -> &decimals: Nat -> &c: P.Creation -> &b: P.Budget -> &cost: Word(256n) -> &x: P.Extra ->
-    {msg == P.token_message(T.Checked{payer, source, dest, P.mint(msg), P.owner(msg), block, units, decimals}, c, b) : B.Bytes} &
-    {a == P.Accepted{net ++ ":spl", F.Facts{net, M.address(payer), R.Transfer{}, net ++ (":spl:" ++ M.address(P.mint(msg))), [expected(P.owner(msg), units)], cost},
-      P.TokenLines{T.Checked{payer, source, dest, P.mint(msg), P.owner(msg), block, units, decimals}}, x} : P.Accepted} & fee(P.fee(), c, b, cost, x)
+  &block: B.Bytes -> &units: B.Bytes -> &decimals: Nat -> &c: H.Creation -> &b: H.Budget -> &cost: Word(256n) -> &x: P.Extra ->
+    {msg == H.token_message(T.Checked{payer, source, dest, H.mint(msg), H.owner(msg), block, units, decimals}, c, b) : B.Bytes} &
+    {a == P.Accepted{net ++ ":spl", F.Facts{net, M.address(payer), R.Transfer{}, net ++ (":spl:" ++ M.address(H.mint(msg))), [expected(H.owner(msg), units)], cost},
+      P.TokenLines{T.Checked{payer, source, dest, H.mint(msg), H.owner(msg), block, units, decimals}}, x} : P.Accepted} & fee(H.fee(), c, b, cost, x)
 
 def verified(+valid: Bool, +net: String, +msg: B.Bytes, +payer: B.Bytes, +source: B.Bytes, +dest: B.Bytes, +block: B.Bytes,
-    +units: B.Bytes, +decimals: Nat, +c: P.Creation, +b: P.Budget,
-    h: {M.same(msg, P.token_message(T.Checked{payer, source, dest, P.mint(msg), P.owner(msg), block, units, decimals}, c, b)) == valid : Bool}) ->
-    ok(a => token(msg, payer, net, source, dest, a), P.verified(valid, net, payer, T.Checked{payer, source, dest, P.mint(msg), P.owner(msg), block, units, decimals}, c, b)):
+    +units: B.Bytes, +decimals: Nat, +c: H.Creation, +b: H.Budget,
+    h: {M.same(msg, H.token_message(T.Checked{payer, source, dest, H.mint(msg), H.owner(msg), block, units, decimals}, c, b)) == valid : Bool}) ->
+    ok(a => token(msg, payer, net, source, dest, a), P.verified(valid, net, payer, T.Checked{payer, source, dest, H.mint(msg), H.owner(msg), block, units, decimals}, c, b)):
   match valid:
     case False{}: Unit{}
     case True{}:
-      +t : T.Transfer = T.Checked{payer, source, dest, P.mint(msg), P.owner(msg), block, units, decimals}
+      +t : T.Transfer = T.Checked{payer, source, dest, H.mint(msg), H.owner(msg), block, units, decimals}
       finish(a => token(msg, payer, net, source, dest, a), c, b, net ++ ":spl", cost => P.spl(net, M.address(payer), t, cost), P.TokenLines{t},
-        +cost => +x => proof => (block, (units, (decimals, (c, (b, (cost, (x, (I.lists.equal(msg, P.token_message(t, c, b), h), ({==}, proof)))))))))
+        +cost => +x => proof => (block, (units, (decimals, (c, (b, (cost, (x, (I.lists.equal(msg, H.token_message(t, c, b), h), ({==}, proof)))))))))
       )
 
-def spl(+r: Result<&2, &2, String, P.Fields>, +net: String, +msg: B.Bytes, +payer: B.Bytes, +source: B.Bytes, +dest: B.Bytes) ->
+def spl(+r: Result<&2, &2, String, H.Fields>, +net: String, +msg: B.Bytes, +payer: B.Bytes, +source: B.Bytes, +dest: B.Bytes) ->
     ok(a => token(msg, payer, net, source, dest, a), P.token(r, net, msg, payer, source, dest)):
   match r:
     case Fail{_}: Unit{}
-    case Done{P.Fields{block, units, decimals, c, b}}:
-      t : T.Transfer = T.Checked{payer, source, dest, P.mint(msg), P.owner(msg), block, units, decimals}
-      verified(M.same(msg, P.token_message(t, c, b)), net, msg, payer, source, dest, block, units, decimals, c, b, {==})
+    case Done{H.Fields{block, units, decimals, c, b}}:
+      t : T.Transfer = T.Checked{payer, source, dest, H.mint(msg), H.owner(msg), block, units, decimals}
+      verified(M.same(msg, H.token_message(t, c, b)), net, msg, payer, source, dest, block, units, decimals, c, b, {==})
 
 def accepted(-post: P.Accepted -> Type, +r: P.Decision, +a: P.Accepted, h: ok(post, r), e: {r == Done{a} : P.Decision}) -> post(a):
   %e : ok(post, _)
@@ -252,4 +260,4 @@ law decided_token:
 
 def decided_token(msg, payer, net, source, dest, a, success):
   accepted(v => token(msg, payer, net, source, dest, v), P.decide(P.Spl{source, dest}, net, msg, payer), a,
-    spl(P.fields(msg, payer, List.length(&2, Nat, msg)), net, msg, payer, source, dest), success)
+    spl(H.fields(msg, payer), net, msg, payer, source, dest), success)
