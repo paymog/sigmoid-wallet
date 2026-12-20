@@ -3,6 +3,7 @@ import ./intent.bend as I
 import ./amount.bend as A
 import ./budget-proof.bend as Budget
 import ./policy.bend as P
+import ./address.bend as Address
 import ../amount-word-proof.bend as W
 import bend-kit-lemmas@0.1.5.1/lemmas.bend as Lemmas
 import bend-mathlib@0.8.0.0/nat.bend as N
@@ -21,53 +22,101 @@ def expected(+net: Bool, signer: String, dest: String, w: Word(64n)) -> F.Facts:
   asset = Bool.pick(String, net, "hype:mainnet:spot:0d01dc56dcaaca66ad901c959b4011ec", "hype:testnet:spot:7317beb7cceed72ef0b346074cc8e7ab")
   F.Facts{network(net), signer, R.Transfer{}, asset, [F.Payment{dest, P.units(Int.U64{w})}], Word.zero(256n)}
 
-def decoded(+text: String, +w: Word(64n), scaled: {Budget.scaled(String.split(text, '.')) == Some{Int.U64{w}} : Maybe<&2, Int.U64>}) ->
-  {A.decode(text) == Some{Int.U64{w}} : Maybe<&2, Int.U64>}:
-  Equal.trans(Maybe<&2, Int.U64>, A.decode(text), Budget.scaled(String.split(text, '.')), Some{Int.U64{w}}, Budget.decimal(String.split(text, '.')), scaled)
+def claim(+net: Bool, signer: String, accepted: P.Accepted) -> Type:
+  &dest: String -> &amount: String -> &time: Int.U64 -> &w: Word(64n) ->
+    {Budget.scaled(String.split(amount, '.')) == Some{Int.U64{w}} : Maybe<&2, Int.U64>} &
+    {Int.U64.is_zero(Int.U64{w}) == False{} : Bool} &
+    {Word.to_nat(256n, P.units(Int.U64{w})) == Word.to_nat(64n, w) : Nat} &
+    {accepted == P.Accepted{I.SpotSend{net, dest, amount, time}, expected(net, signer, dest, w),
+      I.signing(I.SpotSend{net, dest, amount, time})} : P.Accepted}
+
+def ok(net: Bool, signer: String, result: P.Decision) -> Type:
+  match result:
+    case Fail{_}: Unit
+    case Done{a}: claim(net, signer, a)
 
 def exact(+net: Bool, +signer: String, +dest: String, +w: Word(64n)) ->
   {P.facts(net, signer, dest, Int.U64{w}) == expected(net, signer, dest, w) : F.Facts}:
   match net:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
+    case True{}: {==}
+    case False{}: {==}
 
-def admit(-T: Type, +net: Bool, +signer: String, +dest: String, +w: Word(64n), positive: {Int.U64.is_zero(Int.U64{w}) == False{} : Bool},
-    -reject: String -> T, -next: F.Facts -> T) ->
-  {P.payment(T, Some{Int.U64{w}}, net, signer, dest, reject, next) == next(expected(net, signer, dest, w)) : T}:
-  %Equal.sym(Bool, Int.U64.is_zero(Int.U64{w}), False{}, positive) :
-    {Bool.pick(Unit -> T, _, _ => reject("HYPE amount must be positive"), _ => next(P.facts(net, signer, dest, Int.U64{w})))(Unit{}) == next(expected(net, signer, dest, w)) : T}
-  %exact(net, signer, dest, w) : {next(P.facts(net, signer, dest, Int.U64{w})) == next(_) : T}
-  {==}
+def positive(+zero: Bool, +net: Bool, +signer: String, +dest: String, +amount: String, +time: Int.U64, +w: Word(64n),
+    scaled: {Budget.scaled(String.split(amount, '.')) == Some{Int.U64{w}} : Maybe<&2, Int.U64>},
+    test: {Int.U64.is_zero(Int.U64{w}) == zero : Bool}) ->
+  ok(net, signer, Bool.pick(Unit -> P.Decision, zero, _ => Fail{"HYPE amount must be positive"},
+    _ => Done{P.Accepted{I.SpotSend{net, dest, amount, time}, P.facts(net, signer, dest, Int.U64{w}), I.signing(I.SpotSend{net, dest, amount, time})}})(Unit{})):
+  match zero:
+    case True{}: Unit{}
+    case False{}:
+      +a : I.Action = I.SpotSend{net, dest, amount, time}
+      (dest, (amount, (time, (w, (scaled, (test, (
+        Equal.trans(Nat, Word.to_nat(256n, P.units(Int.U64{w})), Nat.add(Word.to_nat(64n, w), 0n), Word.to_nat(64n, w),
+          W.join.scaled(64n, 192n, w, Word.zero(192n)), N.add_zero(Word.to_nat(64n, w))),
+        %exact(net, signer, dest, w) : {P.Accepted{a, P.facts(net, signer, dest, Int.U64{w}), I.signing(a)} == P.Accepted{a, _, I.signing(a)} : P.Accepted}
+        {==})))))))
+
+def payment(+parsed: Maybe<&2, Int.U64>, +net: Bool, +signer: String, +dest: String, +amount: String, +time: Int.U64,
+    scaled: {Budget.scaled(String.split(amount, '.')) == parsed : Maybe<&2, Int.U64>}) ->
+  ok(net, signer, P.payment(P.Decision, parsed, net, signer, dest, error => Fail{error},
+    f => Done{P.Accepted{I.SpotSend{net, dest, amount, time}, f, I.signing(I.SpotSend{net, dest, amount, time})}})):
+  match parsed:
+    case None{}: Unit{}
+    case Some{Int.U64{+w}}:
+      positive(Int.U64.is_zero(Int.U64{w}), net, signer, dest, amount, time, w, scaled, {==})
+
+def timestamp(zero: Bool, +net: Bool, +signer: String, +dest: String, +amount: String, +time: Int.U64) ->
+  ok(net, signer, P.prepared(I.positive_time(zero, net, dest, amount, time), signer)):
+  match zero:
+    case True{}: Unit{}
+    case False{}:
+      payment(A.decode(amount), net, signer, dest, amount, time,
+        Equal.sym(Maybe<&2, Int.U64>, A.decode(amount), Budget.scaled(String.split(amount, '.')), Budget.decimal(String.split(amount, '.'))))
+
+def timed(parsed: Maybe<&2, Int.U64>, +net: Bool, +signer: String, dest: String, amount: String) ->
+  ok(net, signer, P.prepared(I.checked_time(parsed, net, dest, amount), signer)):
+  match parsed:
+    case None{}: Unit{}
+    case Some{+time}: timestamp(Int.U64.is_zero(time), net, signer, dest, amount, time)
+
+def action(dest: Maybe<&2, String>, +net: Bool, +signer: String, amount: String, time: String) ->
+  ok(net, signer, P.prepared(Address.action(dest, net, amount, time), signer)):
+  match dest:
+    case None{}: Unit{}
+    case Some{text}: timed(Int.U64.read(time), net, signer, text, amount)
+
+def admitted(result: Result<&2, &2, String, P.Fields>, +net: Bool, +signer: String) ->
+  ok(net, signer, P.parse(result, net, signer)):
+  match result:
+    case Fail{_}: Unit{}
+    case Done{P.Fields{dest, amount, time}}:
+      action(Address.destination(dest), net, signer, amount, time)
+
+law decided_spot:
+  for +net: Bool
+  for +signer: String
+  for text: String
+  for a: P.Accepted
+  for success: {P.decide(net, signer, text) == Done{a} : P.Decision}
+  claim(net, signer, a)
+
+def decided_spot(net, signer, text, a, success):
+  %success : ok(net, signer, _)
+  admitted(P.admission(net, text), net, signer)
 
 law spot_policy:
   for -T: Type
-  for +net: Bool
-  for +signer: String
-  for +dest: String
-  for +text: String
-  for +time: Int.U64
-  for +w: Word(64n)
-  for scaled: {Budget.scaled(String.split(text, '.')) == Some{Int.U64{w}} : Maybe<&2, Int.U64>}
-  for positive: {Int.U64.is_zero(Int.U64{w}) == False{} : Bool}
-  for -reject: String -> T
-  for -gate: F.Facts -> (Unit -> T) -> T
+  for +a: I.Action
+  for +facts: F.Facts
+  for +parts: I.Preimage
+  for -gate: I.Action -> F.Facts -> (Unit -> T) -> T
   for -provider: I.Preimage -> (String -> String -> Nat -> T) -> T
   for -emit: String -> T
-  {Word.to_nat(256n, P.units(Int.U64{w})) == Word.to_nat(64n, w) : Nat} &
-  {P.route(T, I.SpotSend{net, dest, text, time}, signer, reject, gate, provider, emit) ==
-    gate(expected(net, signer, dest, w))(_ => provider(I.signing(I.SpotSend{net, dest, text, time}),
-      r => s => v => emit(I.request(I.SpotSend{net, dest, text, time}, r, s, v)))) : T}
+  {P.route(T, P.Accepted{a, facts, parts}, gate, provider, emit) ==
+    gate(a)(facts)(_ => provider(parts, r => s => v => emit(I.request(a, r, s, v)))) : T}
 
-def spot_policy(T, net, signer, dest, text, time, w, scaled, positive, reject, gate, provider, emit):
-  +a : I.Action = I.SpotSend{net, dest, text, time}
-  (Equal.trans(Nat, Word.to_nat(256n, P.units(Int.U64{w})), Nat.add(Word.to_nat(64n, w), 0n), Word.to_nat(64n, w),
-     W.join.scaled(64n, 192n, w, Word.zero(192n)), N.add_zero(Word.to_nat(64n, w))),
-   %Equal.sym(Maybe<&2, Int.U64>, A.decode(text), Some{Int.U64{w}}, decoded(text, w, scaled)) :
-     {P.payment(T, _, net, signer, dest, reject, f => gate(f)(_ => I.exchange(T, a, provider, emit))) ==
-       gate(expected(net, signer, dest, w))(_ => I.exchange(T, a, provider, emit)) : T}
-   admit(T, net, signer, dest, w, positive, reject, f => gate(f)(_ => I.exchange(T, a, provider, emit))))
+def spot_policy(T, a, facts, parts, gate, provider, emit):
+  {==}
 
 def chars(xs: List<&2, Nat>) -> String:
   match xs:
