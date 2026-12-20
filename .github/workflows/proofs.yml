@@ -30,7 +30,7 @@ jobs:
             full=false
           fi
           echo "full=$full" >> "$GITHUB_OUTPUT"
-      - name: Check README Markdown, local links and anchors
+      - name: Check README, payment and verification links, and Bend references
         run: |
           python3 -m pip install --target "$RUNNER_TEMP/markdown" markdown-it-py==4.0.0
           PYTHONPATH="$RUNNER_TEMP/markdown" python3 .github/check-readme.py
