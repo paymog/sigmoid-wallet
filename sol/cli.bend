@@ -1,11 +1,10 @@
 import Base
+import ./shape.bend as H
 import ./ata.bend as Ata
 import ./policy.bend as Spend
 import ../spend/attest.bend as Attest
 import ../spend/decision.bend as G
 import ../spend/facts.bend as F
-import ../spend/state.bend as State
-import ../spend/rules.bend as Rules
 import ./build.bend as Build
 import ./wire.bend as Wire
 import ./message.bend as Message
@@ -48,18 +47,16 @@ def accounts(token: Bool, +msg: Build.Bytes, payer: Build.Bytes) -> IO(Spend.Acc
     case False{}: IO.pure(Spend.Accounts, Spend.Sol{})
     case True{}:
       do IO<Spend.Accounts>:
-        +mint : Build.Bytes = Spend.mint(msg)
+        +mint : Build.Bytes = H.mint(msg)
         source : Build.Bytes <- Ata.account(payer, mint)
-        dest : Build.Bytes <- Ata.account(Spend.owner(msg), mint)
+        dest : Build.Bytes <- Ata.account(H.owner(msg), mint)
         return Spend.Spl{source, dest}
 
-def extra(x: Spend.Extra, network: String, payer: String, cost: Word(256n)) -> IO(Unit):
+def extra(x: Spend.Extra, cost: Word(256n)) -> IO(Unit):
   match x:
     case Spend.Plain{}: IO.pure(Unit, Unit{})
     case Spend.Policy{tip, rent}:
       do IO<Unit>:
-        rules : Maybe<&2, Rules.Rules> <- State.load(payer, Some{network})
-        _: Rules.Rules <- Input.require(Rules.Rules, rules, "Extra Solana instructions require a spending policy")
         IO.print_err("Priority fee: " ++ F.decimal(tip) ++ " lamports")
         IO.print_err("Account rent bound: " ++ F.decimal(rent) ++ " lamports")
         IO.print_err("Total fee bound: " ++ F.decimal(cost) ++ " lamports")
@@ -73,12 +70,11 @@ def approve(mode: Policy.Mode, scope: String, hash: String, text: String, secret
 
 def review.request(+mode: Policy.Mode, +hash: String, text: String, seed: Build.Bytes, secret: Build.Bytes, msg: Build.Bytes, accepted: Spend.Accepted) -> IO(Unit):
   Spend.Accepted{scope, +facts, review, x} = accepted
-  F.Facts{net, +payer, _, _, _, cost} = facts
+  F.Facts{_, payer, _, _, _, cost} = facts
   do IO<Unit>:
-    extra(x, net, payer, cost)
+    extra(x, cost)
     Message.bind_hash(IO(Unit), Message.Request{msg, payer, Spend.lines(review)}, hash, _ => IO.die(Unit, 1, "Recent blockhash does not match --blockhash"),
       message => id => ls => approve(mode, scope, hash, text, Keys.for_sign(Build.Bytes, mode, secret), message, id, ls, seed, facts))
-
 def review.dispatch(packet: Spend.Input, mode: Policy.Mode, net: String, hash: String, text: String, seed: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
   Spend.Packet{token, +msg} = packet
   Derive.Signer{secret, +pub} = bound

@@ -1,4 +1,5 @@
 import Base
+import ../sol/shape.bend as H
 import ./sol-pay.bend as Pay
 import ./sol-budget.bend as Budget
 import ./sol-sync.bend as S
@@ -15,22 +16,35 @@ import ../input.bend as Input
 import ../decoding.bend as D
 import bend-kit-int@0.2.0.0/int.bend as Int
 
-def validate(+db: U32, node: Core.Node, +message: B.Bytes) -> IO(Unit):
-  +mint = M.address(T.key(message, 100n))
-  source = M.address(T.key(message, 36n))
-  dest = M.address(T.key(message, 68n))
-  payer = M.address(T.key(message, 4n))
-  owner = M.address(T.key(message, 132n))
-  units = M.amount.word(List.take(&2, Nat, List.drop(&2, Nat, message, 237n), 8n))
-  do IO<Unit>:
-    +doc : String <- Asset.read(node, [W.string(mint), W.string(source), W.string(dest)])
+def destination(missing: Bool, db: U32, doc: String, mint: String, owner: String, scale: String) -> IO(H.Creation):
+  match missing:
+    case True{}: IO.pure(H.Creation, H.Idempotent{})
+    case False{}:
+      do IO<H.Creation>:
+        _ : String <- Asset.balance(db, doc, "2", mint, owner, scale)
+        return H.Existing{}
+
+def validate(+db: U32, node: Core.Node, transfer: T.Transfer) -> IO(H.Creation):
+  T.Checked{payer, source, dest, token, owner, _, units, expected} = transfer
+  +mint = M.address(token)
+  do IO<H.Creation>:
+    +doc : String <- Asset.read(node, [W.string(mint), W.string(M.address(source)), W.string(M.address(dest))])
+    kind : String <- Store.scalar(db, "SELECT json_type(?1,'$.value[2]') WHERE json_array_length(?1,'$.value')=3 AND json_type(?1,'$.value[2]') IN ('object','null')", [doc])
     +scale : String <- Asset.decimals(db, doc)
-    expected : Nat <- Input.require(Nat, List.get(&2, Nat, message, 245n), "Missing token decimals")
     Input.check(String.eq(scale, Nat.show(expected)), "SPL mint decimals changed")
-    balance : String <- Asset.balance(db, doc, "1", mint, payer, scale)
-    _ : String <- Asset.balance(db, doc, "2", mint, owner, scale)
+    balance : String <- Asset.balance(db, doc, "1", mint, M.address(payer), scale)
     funds : Int.U64 <- S.amount(balance)
-    Input.check(Budget.units(units, funds), "Zero amount or insufficient SPL balance")
+    Input.check(Budget.units(M.amount.word(units), funds), "Zero amount or insufficient SPL balance")
+    destination(String.eq(kind, "null"), db, doc, mint, M.address(owner), scale)
+
+def saved(fields: H.Fields, +message: B.Bytes, +db: U32, +node: Core.Node, raw: String) -> IO(Unit):
+  H.Fields{block, units, decimals, +c, b} = fields
+  do IO<Unit>:
+    +t : T.Transfer <- Checked.transfer(T.key(message, 4n), H.mint(message), H.owner(message), block, units, decimals)
+    Input.check(M.same(message, H.token_message(t, c, b)), "Invalid token plan")
+    now : H.Creation <- validate(db, node, t)
+    Input.check(H.creates(c) || Bool.not(H.creates(now)), "Missing SPL recipient account")
+    Pay.simulate(db, node, raw)
 
 def recheck(token: Bool, +db: U32, +node: Core.Node, msg: String, raw: String) -> IO(Unit):
   match token:
@@ -38,14 +52,15 @@ def recheck(token: Bool, +db: U32, +node: Core.Node, msg: String, raw: String) -
       IO.pure(Unit, Unit{})
     case True{}:
       do IO<Unit>:
-        message : B.Bytes <- Input.require(B.Bytes, D.base64(String.drop(msg, 4n)), "Invalid token plan")
-        validate(db, node, message)
-        Pay.simulate(db, node, raw)
+        +message : B.Bytes <- Input.require(B.Bytes, D.base64(String.drop(msg, 4n)), "Invalid token plan")
+        fields : H.Fields <- Input.accepted(H.Fields, H.fields(message, T.key(message, 4n)))
+        saved(fields, message, db, node, raw)
 
 def run(args: List<String>, file: String) -> IO(Unit):
   match args:
-    case [+name, port, +id, +asset, recipient, value, cap, +hash]:
+    case +name <> port <> +id <> +asset <> recipient <> value <> cap <> +hash <> rest:
       do IO<Unit>:
+        +b : H.Budget <- Pay.options(rest)
         Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
         +db : U32 <- Store.open(file)
         +network : String <- Store.scalar(db, "SELECT network FROM profiles WHERE name=? AND chain='sol'", [name])
@@ -60,16 +75,16 @@ def run(args: List<String>, file: String) -> IO(Unit):
         mint : B.Bytes <- S.fixed(token, 32n)
         block : B.Bytes <- S.fixed(hash, 32n)
         amount : Int.U64 <- S.amount(value)
-        t : T.Transfer <- Checked.transfer(payer, mint, owner, block, B.little(amount), decimals)
-        +message : B.Bytes = T.message(t)
-        Input.check(String.eq(account, M.address(T.key(message, 36n))), "Expected the payer's associated token account")
+        +t : T.Transfer <- Checked.transfer(payer, mint, owner, block, B.little(amount), decimals)
         +node : Core.Node <- S.connect(network, port)
-        validate(db, node, message)
+        +c : H.Creation <- validate(db, node, t)
+        +message : B.Bytes = H.token_message(t, c, b)
+        Input.check(String.eq(account, M.address(T.key(message, 36n))), "Expected the payer's associated token account")
         +encoded : String = D.base64_encode(message)
         +raw : String = D.base64_encode(B.unsigned(message))
-        Pay.budget(db, node, address, encoded, None{}, cap)
+        Pay.budget(db, node, address, encoded, None{}, cap, c, b)
         Pay.simulate(db, node, raw)
         Pay.live(node, hash, expiry)
         Pay.save(db, id, name, network, address, hash, expiry, "spl:" ++ encoded, "spl:" ++ raw)
     case _:
-      IO.die(Unit, 2, "Expected NAME PORT PLAN ASSET OWNER UNITS FEE_CAP BLOCKHASH")
+      IO.die(Unit, 2, "Expected NAME PORT PLAN ASSET OWNER UNITS FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")

@@ -1,4 +1,5 @@
 import base64
+import subprocess
 from http.server import HTTPServer
 from pathlib import Path
 import tempfile
@@ -10,7 +11,9 @@ from solders.message import Message
 from solders.pubkey import Pubkey
 from solders.system_program import transfer, TransferParams
 from solders.transaction import Transaction
-from check import check_substitution, command, invoke
+from test_sol import check_cost
+from test_spl import MINT, OWNER, PAYER, PROGRAM, ata, packet
+from check import BINARY, check_substitution, command, invoke
 from solders.signature import Signature
 
 from evm_check import Replay
@@ -169,7 +172,72 @@ class Solana(unittest.TestCase):
         self.fee = 0
         self.assertNotEqual(self.prepare(0, cap=0).returncode, 0)
         self.assertNotEqual(self.prepare(self.balance + 1, cap=0).returncode, 0)
-        self.assertEqual(self.prepare(self.balance, cap=0).returncode, 0)
+        self.assertNotEqual(self.prepare(self.balance, cap=0).returncode, 0)
+        self.assertEqual(self.prepare(self.balance - 5000).returncode, 0)
+
+    def test_extended_payments(self):
+        self.create('extended')
+        self.assertEqual(self.sync().returncode, 0)
+        priority = ('--compute-unit-limit', '200000', '--compute-unit-price', '6')
+        args = ['sol', 'sign', '--network', 'devnet', '--blockhash', BLOCK]
+        self.fee = 5002
+        native = ('sol-prepare', 'payer', self.port, 'priority', str(OWNER), '1')
+        self.assertNotEqual(wallet(*self.args, *native, '5001', BLOCK, *priority).returncode, 0)
+        result = wallet(*self.args, *native, '5002', BLOCK, *priority)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'Priority fee: 2 lamports', result.stderr)
+        check_cost(self, args, result.stdout.strip(), 5002, [])
+
+        def account(owner):
+            info = dict(mint=str(MINT), owner=str(owner), state='initialized',
+                        tokenAmount=dict(amount='10', decimals=9))
+            return dict(owner=str(PROGRAM), space=165, data=dict(parsed=dict(type='account', info=info)))
+
+        mint = dict(owner=str(PROGRAM), space=82, data=dict(parsed=dict(type='mint', info=dict(isInitialized=True, decimals=9))))
+        accounts = [mint, account(PAYER)]
+        sent = []
+
+        def respond(method, params):
+            if method == 'getMultipleAccounts':
+                return dict(value=accounts)
+            if method == 'getSignatureStatuses':
+                return dict(value=[None])
+            if method == 'sendTransaction':
+                sent.append(params[0])
+                return str(Transaction.from_bytes(base64.b64decode(params[0])).signatures[0])
+            return self.respond(method, params)
+
+        self.server.respond = respond
+        track = wallet(*self.args, 'sol-token', 'payer', self.port, 'coin', str(MINT), str(ata(PAYER)))
+        self.assertEqual(track.returncode, 0, track.stderr)
+        token = ('sol-token-prepare', 'payer', self.port, 'first', 'coin', str(OWNER), '1')
+
+        def prepare():
+            return wallet(*self.args, *token, '2044282', BLOCK, *priority)
+
+        self.assertNotEqual(prepare().returncode, 0)  # A truncated reply is not a missing account.
+        accounts.append(None)
+        self.balance = 2044281
+        self.assertNotEqual(prepare().returncode, 0)
+        self.balance += 1
+        first = prepare()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn(b'Account rent bound: 2039280 lamports', first.stderr)
+        self.assertIn(b'Total fee bound: 2044282 lamports', first.stderr)
+        raw = first.stdout.strip()
+        msg = Transaction.from_bytes(base64.b64decode(raw[4:])).message
+        self.assertEqual(msg.instructions[2].data, b'\x01')
+        check_cost(self, args, raw, 2044282, [], MINT)
+        signed = invoke(args, raw)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        for accounts[2] in (None, account(OWNER)):
+            submit = subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'sol-submit', 'first', self.port],
+                                    input=signed.stdout, capture_output=True, timeout=10)
+            self.assertEqual(submit.returncode, 0, submit.stderr)
+        self.assertEqual(sent, [signed.stdout.decode().strip()] * 2)
+        self.fee = 5000
+        existing = wallet(*self.args, *token[:3], 'again', *token[4:], '5000', BLOCK)
+        self.assertEqual(existing.stdout.strip(), packet(amount=1), existing.stderr)
 
     def test_payment_errors(self):
         self.create('invalid')

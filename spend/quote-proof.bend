@@ -1,4 +1,5 @@
 import Base
+import ../amount-ratio.bend as Ratio
 import ./rules.bend as R
 import ./rules-proof.bend as RP
 import ./quote.bend as Q
@@ -393,7 +394,7 @@ def rounding(z: Bool, +n: Nat, +q: Word(n), +r: Nat, +d: Nat, +p: Nat,
       up(a, r, d, hr, small)
 
 def rounded(+n: Nat, +p: Word(n), +d: Word(n), qr: Word(n) & Word(n), pos: N.lt(0n, Word.to_nat(n, d)),
-  spec: div_spec(n, n, p, d, qr)) -> exact(Word.to_nat(n, Q.round(n, qr)), Word.to_nat(n, p), Word.to_nat(n, d)):
+  spec: div_spec(n, n, p, d, qr)) -> exact(Word.to_nat(n, Ratio.round(n, qr)), Word.to_nat(n, p), Word.to_nat(n, d)):
   (+q, +r) = qr
   (e, small) = spec
   rounding(Int.Int.is_zero(n, r), n, q, Word.to_nat(n, r), Word.to_nat(n, d), Word.to_nat(n, p), word_zero_test(n, r), pos, small, e, L.word_to_nat_lt(n, p))
@@ -416,7 +417,7 @@ def product(z: Bool, ov: Bool, +n: Nat, +p: Nat, +d: Word(n), +x: Word(n),
   +zero: {z == Nat.is_eq(Word.to_nat(n, d), 0n) : Bool},
   +overflow: {ov == Bool.not(Nat.is_lt(p, L.pow2(n))) : Bool},
   reduced: {Word.to_nat(n, x) == Nat.mod(p, L.pow2(n)) : Nat}) ->
-  result(n, p, Word.to_nat(n, d), Q.divide(n, z, Int.Int.checked(n, (ov, x)), d)):
+  result(n, p, Word.to_nat(n, d), Ratio.divide(n, z, Int.Int.checked(n, (ov, x)), d)):
   match z ov:
     case True{} _:
       %zero : {Bool.or(_, Bool.not(Nat.is_lt(p, L.pow2(n)))) == True{} : Bool}
@@ -431,11 +432,11 @@ def product(z: Bool, ov: Bool, +n: Nat, +p: Nat, +d: Word(n), +x: Word(n),
       +e = Equal.trans(Nat, Word.to_nat(n, x), Nat.mod(p, L.pow2(n)), p, reduced, N.mod_eq_of_lt(p, L.pow2(n), fit))
       ((%zero : {Bool.or(_, Bool.not(Nat.is_lt(p, L.pow2(n)))) == False{} : Bool}
         Equal.sym(Bool, False{}, Bool.not(Nat.is_lt(p, L.pow2(n))), overflow)),
-       (%e : exact(Word.to_nat(n, Q.round(n, Int.Int.udivmod.go(n, x, n, d))), _, dn)
+       (%e : exact(Word.to_nat(n, Ratio.round(n, Int.Int.udivmod.go(n, x, n, d))), _, dn)
         rounded(n, x, d, Int.Int.udivmod.go(n, x, n, d), pos, div_word(n, n, x, d, pos))))
 
 def conversion(+n: Nat, +a: Word(n), +b: Word(n), +d: Word(n)) ->
-  result(n, Nat.mul(Word.to_nat(n, a), Word.to_nat(n, b)), Word.to_nat(n, d), Q.convert(n, a, b, d)):
+  result(n, Nat.mul(Word.to_nat(n, a), Word.to_nat(n, b)), Word.to_nat(n, d), Ratio.convert(n, a, b, d)):
   +x = Word.mul(n, a, b)
   +ov = Bool.or(Bool.and(Bool.not(Int.Int.is_zero(n, b)), Bool.not(Int.Int.is_eq(n, Int.Int.div(n, False{}, x, b), a))), False{})
   product(Int.Int.is_zero(n, d), ov, n, Nat.mul(Word.to_nat(n, a), Word.to_nat(n, b)), d, x, word_zero_test(n, d), mul_overflow(n, a, b), L.word_mul_mod(n, a, b))

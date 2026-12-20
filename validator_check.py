@@ -129,7 +129,7 @@ class Validator(unittest.TestCase):
         report = self.ok('sol-sync', 'payer', self.port, '10').splitlines()
         block = report[1].split()[-1]
         tx = self.ok('sol-prepare', 'payer', self.port, plan, '4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw',
-                     '2000000', '5000', block)
+                     '2000000', '5002', block, '--compute-unit-limit', '200000', '--compute-unit-price', '6')
         signed = invoke(['sol', 'sign', '--network', 'devnet', '--blockhash', block], tx.encode())
         self.assertEqual(signed.returncode, 0, signed.stderr)
         return signed.stdout, int(report[2].split()[-1])
@@ -175,6 +175,15 @@ class Validator(unittest.TestCase):
             self.assertEqual(result['value']['amount'], units)
         self.assertIn('base units: 999958', self.ok(*track))
         self.assertEqual(len(self.sends), 1)
+
+        new_owner = Keypair.from_seed(bytes([11]) * 32).pubkey()
+        block = self.ok('sol-sync', 'payer', self.port, '10').splitlines()[1].split()[-1]
+        tx = self.ok('sol-token-prepare', 'payer', self.port, 'first', 'coin', str(new_owner), '7', '2044280', block)
+        signed = invoke(['sol', 'sign', '--network', 'devnet', '--blockhash', block], tx.encode())
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        submitted = self.submit('first', signed.stdout)
+        self.assertEqual(submitted.returncode, 0, submitted.stderr)
+        self.until(lambda: self.rpc('getTokenAccountBalance', str(ata(new_owner)), {'commitment': 'finalized'})['value']['amount'] == '7')
 
     def test_lifecycle(self):
         signed, _ = self.prepare('rent')

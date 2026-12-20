@@ -1,4 +1,5 @@
 import Base
+import ../sol/shape.bend as H
 import ./rpc.bend as Rpc
 import ./core.bend as Core
 import ./store.bend as Store
@@ -34,16 +35,45 @@ def live(+node: Core.Node, hash: String, expiry: String) -> IO(Unit):
     valid : Bool <- valid_hash(node, hash)
     Input.check(valid, "Invalid Solana blockhash")
 
-def budget(+db: U32, +node: Core.Node, payer: String, message: String, value: Maybe<&2, Int.U64>, cap: String) -> IO(Unit):
+def priced(n: U32, p: Int.U64) -> H.Budget:
+  U32{units} = n
+  Int.U64{price} = p
+  H.Priced{units, price}
+
+def options(args: List<String>) -> IO(H.Budget):
+  match args:
+    case Nil{}: IO.pure(H.Budget, H.Default{})
+    case [limit, +units, price, value]:
+      do IO<H.Budget>:
+        Input.check(String.eq(limit, "--compute-unit-limit") && String.eq(price, "--compute-unit-price"), "Expected --compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS")
+        +n : U32 <- Input.require(U32, U32.read(units), "Invalid compute unit limit")
+        Input.check(String.eq(units, U32.show(n)) && U32.is_lt(0, n) && U32.is_le(n, 1400000), "Expected 1 to 1400000 compute units")
+        p : Int.U64 <- S.amount(value)
+        return priced(n, p)
+    case _: IO.die(H.Budget, 2, "Expected --compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS")
+
+def review(fees: H.Fees, quote: Int.U64) -> IO(Unit):
+  H.Fees{tip, +rent, +total} = fees
   do IO<Unit>:
+    quoted : Word(256n) <- Input.require(Word(256n), Int.Int.checked(256n, Int.Int.add_ov(256n, False{}, Budget.widen(quote), rent)), "Solana quote overflow")
+    Input.check(Cmp.is_le(Word.cmp(256n, quoted, total)), "Solana quote exceeds the signature and priority fee bound")
+    IO.print_err("Priority fee: " ++ Int.Int.show(256n, False{}, 10, tip) ++ " lamports")
+    IO.print_err("Account rent bound: " ++ Int.Int.show(256n, False{}, 10, rent) ++ " lamports")
+    IO.print_err("Total fee bound: " ++ Int.Int.show(256n, False{}, 10, total) ++ " lamports")
+
+def budget(+db: U32, +node: Core.Node, payer: String, message: String, value: Maybe<&2, Int.U64>, cap: String, c: H.Creation, b: H.Budget) -> IO(Unit):
+  +bill = H.fees(c, b)
+  do IO<Unit>:
+    fees : H.Fees <- Input.require(H.Fees, bill, "Solana fee overflow")
     reply : Json.Val <- Rpc.get(node, "getFeeForMessage", [W.string(message), S.finalized()])
     text : String <- Store.scalar(db, "SELECT ?1->'value'", [Rpc.json(reply)])
-    +fee : Int.U64 <- S.amount(text)
+    quote : Int.U64 <- S.amount(text)
     limit : Int.U64 <- S.amount(cap)
     funds : Json.Val <- Rpc.get(node, "getBalance", [W.string(payer), S.finalized()])
     balance : String <- Store.scalar(db, "SELECT ?1->'value'", [Rpc.json(funds)])
     total : Int.U64 <- S.amount(balance)
-    Input.check(Budget.budget(value, total, fee, limit), "Solana fee exceeds cap or insufficient lamports")
+    Input.check(Budget.budget(value, total, bill, limit), "Solana fee exceeds cap or insufficient lamports")
+    review(fees, quote)
 
 def simulate(db: U32, node: Core.Node, raw: String) -> IO(Unit):
   options : Json.Val = Json.Obj{[(Json.utf8("encoding"), W.string("base64")), (Json.utf8("sigVerify"), Json.Flag{False{}}), (Json.utf8("replaceRecentBlockhash"), Json.Flag{False{}}), (Json.utf8("commitment"), W.string("finalized"))]}
@@ -62,8 +92,9 @@ def save(+db: U32, id: String, name: String, +network: String, address: String, 
 
 def run(args: List<String>, file: String) -> IO(Unit):
   match args:
-    case [+name, port, +id, recipient, +value, cap, +hash]:
+    case +name <> port <> +id <> recipient <> value <> cap <> +hash <> rest:
       do IO<Unit>:
+        +b : H.Budget <- options(rest)
         Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
         +db : U32 <- Store.open(file)
         +network : String <- Store.scalar(db, "SELECT network FROM profiles WHERE name=? AND chain='sol'", [name])
@@ -73,14 +104,15 @@ def run(args: List<String>, file: String) -> IO(Unit):
         dest : B.Bytes <- S.fixed(recipient, 32n)
         block : B.Bytes <- S.fixed(hash, 32n)
         +amount : Int.U64 <- S.amount(value)
-        +message : B.Bytes = B.message(payer, dest, block, amount)
-        _ : M.Request <- Input.accepted(M.Request, M.prepare(message, payer))
+        +layout : H.Native = H.native(b, payer, dest, block, amount)
+        _ : M.Request <- Input.accepted(M.Request, M.prepare(H.plain(layout), payer))
+        +message : B.Bytes = H.extended(layout)
         +node : Core.Node <- S.connect(network, port)
         +encoded : String = D.base64_encode(message)
         +raw : String = D.base64_encode(B.unsigned(message))
-        budget(db, node, address, encoded, Some{amount}, cap)
+        budget(db, node, address, encoded, Some{amount}, cap, H.Existing{}, b)
         simulate(db, node, raw)
         live(node, hash, expiry)
         save(db, id, name, network, address, hash, expiry, encoded, raw)
     case _:
-      IO.die(Unit, 2, "Expected NAME PORT PLAN RECIPIENT LAMPORTS FEE_CAP BLOCKHASH")
+      IO.die(Unit, 2, "Expected NAME PORT PLAN RECIPIENT LAMPORTS FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")

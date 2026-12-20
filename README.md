@@ -368,7 +368,7 @@ The default Ed25519 path is `m/44'/501'/0'/0'`. Use the same `--path` for addres
 
 The signer requires one classic `TransferChecked` from the payer's associated account to the owner's associated account for that mint. The payer must authorize it.
 
-Only with an enrolled policy, SOL and SPL messages may start with `SetComputeUnitLimit` and optionally `SetComputeUnitPrice`, in that order. The signer rounds `limit × price / 1,000,000` up to whole lamports. It rejects a price alone, duplicates and other compute instructions. Before `TransferChecked`, the payer may also create the recipient's associated account once (`Create` with empty data or `CreateIdempotent`). Both reserve 2,039,280 lamports for a classic 165-byte account, even if it already exists. Token-2022 is not supported. The SPL message keeps the six original keys in order and appends the System and Associated Token programs for creation, then the Compute Budget program if used. The public wallet still prepares transfers without these instructions.
+With or without an enrolled policy, SOL and SPL messages may start with `SetComputeUnitLimit` and optionally `SetComputeUnitPrice`, in that order. The signer rounds `limit × price / 1,000,000` up to whole lamports. It rejects a price alone, duplicates and other compute instructions. Before `TransferChecked`, the payer may also create the recipient's associated account once (`Create` with empty data or `CreateIdempotent`). Both reserve 2,039,280 lamports for a classic 165-byte account, even if it already exists. Token-2022 is not supported. The SPL message keeps the six original keys in order and appends the System and Associated Token programs for creation, then the Compute Budget program if used. The offline review shows the priority fee, rent bound and total fee bound for these messages. Without a policy, check each amount yourself. The approval code binds the exact request.
 
 ## Bitcoin
 
@@ -549,6 +549,10 @@ Supply the trusted blockhash from the selected cluster. The last two numbers are
 ./sigmoid-wallet --db public.db sol-prepare payer 8899 rent "$TO" 1000000 5000 "$BLOCKHASH"
 ```
 
+For either `sol-prepare` or `sol-token-prepare`, append `--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS` after the blockhash. Supply both options in that order or omit both. The limit is 1 to 1,400,000 units. The price is an unsigned 64-bit integer in micro-lamports per unit. The wallet does not estimate a price. For example, `--compute-unit-limit 200000 --compute-unit-price 6` adds 2 lamports. Set the fee cap to at least 5,002 lamports for this example without account creation.
+
+The wallet shows the priority fee, rent bound and total fee bound in lamports. The cap and available SOL must cover 5,000 lamports for the signature plus both charges. A lower RPC quote does not reduce the bound. The wallet refuses a quote above the signature and priority fee bound.
+
 Submit only the signed base64 transaction. The wallet verifies the fee-payer signature locally and compares the entire message with the saved plan. Status queries never send transactions.
 
 ```sh
@@ -562,7 +566,7 @@ Use `sol-token NAME PORT ID MINT TOKEN_ACCOUNT` to track one classic SPL account
 
 For offline SPL signing, use `spl:` before the base64 unsigned transaction. The signer checks a single classic `TransferChecked` and derives both associated token addresses. The message includes the recipient owner as a read-only key. Check the mint, owner, decimals and base units. Account state still requires an online check.
 
-After `sol-sync` and `sol-token`, run `sol-token-prepare NAME PORT PLAN ASSET RECIPIENT_OWNER UNITS FEE_CAP BLOCKHASH`. Both associated accounts must already exist. Use integer base units and a lamport fee cap. Sign offline, then use `sol-submit` and `sol-status`. The wallet checks finalized account ownership, mint precision and simulation again before sending. Account state can still change before execution.
+After `sol-sync` and `sol-token`, run `sol-token-prepare NAME PORT PLAN ASSET RECIPIENT_OWNER UNITS FEE_CAP BLOCKHASH`. The payer must use its existing associated token account. If the finalized lookup returns `null` for the recipient account, the wallet adds `CreateIdempotent` and budgets another 2,039,280 lamports. This instruction also works if another payer creates that account first. A missing or malformed reply stops preparation. Use integer base units and a lamport fee cap. Sign offline, then use `sol-submit` and `sol-status`. The wallet checks finalized account ownership, mint precision and simulation again before sending. Account state can still change before execution.
 
 ## HyperCore spot payments
 
