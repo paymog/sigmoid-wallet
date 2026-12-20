@@ -1,5 +1,8 @@
 import Base
 import ./rules.bend as R
+import ./network.bend as Network
+import ./facts.bend as F
+import ./decision.bend as G
 import ../input.bend as Input
 import bend-kit-files@0.5.0.0/files.bend as Fs
 
@@ -46,38 +49,75 @@ def file(+path: String) -> IO(R.Rules):
     info : Fs.Info <- IO.try(Fs.Info, Fs.stat(path))
     read(info, path)
 
-# A dangling policy symlink also returns ENOENT from stat.
-def absent(result: Result<&1, &1, U32 & String, List<&2, String>>, +name: String) -> IO(Maybe<&2, R.Rules>):
-  match result:
-    case Fail{(2, _)}:
-      IO.pure(Maybe<&2, R.Rules>, None{})
-    case Fail{(_, error)}:
-      IO.die(Maybe<&2, R.Rules>, 1, error)
-    case Done{entries}:
-      do IO<Maybe<&2, R.Rules>>:
-        Input.check(Bool.not(List.contains(~String, ~String.eq, entries, name)), "Unreadable spending policy")
-        return None{}
+def name(net: String) -> String:
+  Network.encode(net) ++ ".rules"
 
-def lookup(result: Result<&1, &1, U32 & String, Fs.Info>, dir: String, +id: String) -> IO(Maybe<&2, R.Rules>):
+def network(f: F.Facts) -> String:
+  F.Facts{net, _, _, _, _, _} = f
+  net
+
+# List the parent so a dangling signer link cannot count as no policy.
+def directory(result: Result<&1, &1, U32 & String, List<&2, String>>, root: String, +id: String) -> IO(Maybe<&2, String>):
   match result:
     case Fail{(2, _)}:
-      do IO<Maybe<&2, R.Rules>>:
-        entries : Result<&1, &1, U32 & String, List<&2, String>> <- Fs.list_dir(dir)
-        absent(entries, id ++ ".rules")
+      IO.pure(Maybe<&2, String>, None{})
     case Fail{(_, error)}:
-      IO.die(Maybe<&2, R.Rules>, 1, error)
-    case Done{info}:
+      IO.die(Maybe<&2, String>, 1, error)
+    case Done{+entries}:
+      do IO<Maybe<&2, String>>:
+        Input.check(Bool.not(List.contains(~String, ~String.eq, entries, id ++ ".rules")), "Legacy spending policy. Run policy enroll again with the original rules.")
+        return Bool.pick(Maybe<&2, String>, List.contains(~String, ~String.eq, entries, id), Some{root ++ "/" ++ id}, None{})
+
+def locate(+id: String) -> IO(Maybe<&2, String>):
+  do IO<Maybe<&2, String>>:
+    Input.check(R.identity(id), "Invalid policy signer")
+    base : String <- home()
+    +root : String = base ++ "/policy"
+    result : Result<&1, &1, U32 & String, List<&2, String>> <- Fs.list_dir(root)
+    directory(result, root, id)
+
+def checked(dir: String, id: String, +entry: String) -> IO(R.Rules):
+  do IO<R.Rules>:
+    +r : R.Rules <- file(dir ++ "/" ++ entry)
+    Input.check(String.eq(R.signer(r), id), "Spending policy signer mismatch")
+    Input.check(String.eq(name(R.network(r)), entry), "Spending policy network mismatch")
+    return r
+
+def lookup(found: Maybe<&2, String>, id: String, net: Maybe<&2, String>) -> IO(Maybe<&2, R.Rules>):
+  match found:
+    case None{}:
+      IO.pure(Maybe<&2, R.Rules>, None{})
+    case Some{+dir}:
       do IO<Maybe<&2, R.Rules>>:
-        +rules : R.Rules <- read(info, dir ++ "/" ++ id ++ ".rules")
-        Input.check(String.eq(R.signer(rules), id), "Spending policy signer mismatch")
+        +network : String <- Input.require(String, net, G.missing())
+        entries : List<&2, String> <- IO.try(List<&2, String>, Fs.list_dir(dir))
+        +entry : String = name(network)
+        Input.check(List.contains(~String, ~String.eq, entries, entry), "wrong network: no spending policy for " ++ network)
+        rules : R.Rules <- checked(dir, id, entry)
         return Some{rules}
 
-def load(+id: String) -> IO(Maybe<&2, R.Rules>):
+def load(+id: String, net: Maybe<&2, String>) -> IO(Maybe<&2, R.Rules>):
   do IO<Maybe<&2, R.Rules>>:
-    Input.check(R.identity(id), "Invalid policy signer")
-    +base : String <- home()
-    result : Result<&1, &1, U32 & String, Fs.Info> <- Fs.stat(base ++ "/policy/" ++ id ++ ".rules")
-    lookup(result, base ++ "/policy", id)
+    found : Maybe<&2, String> <- locate(id)
+    lookup(found, id, net)
+
+def collect(entries: List<&2, String>, +dir: String, +id: String) -> IO(List<&2, R.Rules>):
+  match entries:
+    case Nil{}:
+      IO.pure(List<&2, R.Rules>, [])
+    case entry <> rest:
+      do IO<List<&2, R.Rules>>:
+        r : R.Rules <- checked(dir, id, entry)
+        xs : List<&2, R.Rules> <- collect(rest, dir, id)
+        return r <> xs
+
+def all(+id: String) -> IO(List<&2, R.Rules>):
+  do IO<List<&2, R.Rules>>:
+    found : Maybe<&2, String> <- locate(id)
+    +dir : String <- Input.require(String, found, "No spending policy enrolled")
+    +entries : List<&2, String> <- IO.try(List<&2, String>, Fs.list_dir(dir))
+    Input.check(Bool.not(List.is_empty(&2, String, entries)), "Empty spending policy directory")
+    collect(entries, dir, id)
 
 def close(pair: File & Result<&1, &1, U32 & String, Unit>) -> IO(Unit):
   (f, result) = pair
@@ -91,30 +131,44 @@ def save(path: String, text: String) -> IO(Unit):
     pair : File & Result<&1, &1, U32 & String, Unit> <- File.write(f, text)
     close(pair)
 
-def install(old: Maybe<&2, R.Rules>, +path: String, +text: String, replace: Bool) -> IO(Unit):
-  match old:
-    case None{}:
-      save(path, text)
-    case Some{rules}:
+def install(exists: Bool, +dir: String, id: String, +entry: String, +text: String, replace: Bool) -> IO(Unit):
+  match exists:
+    case False{}:
+      save(dir ++ "/" ++ entry, text)
+    case True{}:
+      +path = dir ++ "/" ++ entry
       do IO<Unit>:
+        rules : R.Rules <- checked(dir, id, entry)
         Input.check(replace || String.eq(R.show(rules), text), "Different spending policy enrolled. Use --replace to change it.")
         save(path ++ ".new", text)
         IO.try(Unit, Fs.rename(path ++ ".new", path))
 
-def initialize(old: Maybe<&2, R.Rules>, +base: String, id: String) -> IO(Unit):
-  match old:
-    case Some{_}:
+def initialize(legacy: Bool, enrolled: Bool, +base: String, +id: String, text: String) -> IO(Unit):
+  match legacy enrolled:
+    case True{} _:
+      do IO<Unit>:
+        old : R.Rules <- file(base ++ "/policy/" ++ id ++ ".rules")
+        Input.check(String.eq(R.show(old), text), "Legacy spending policy differs. Enroll the original rules first.")
+    case False{} True{}:
       IO.pure(Unit, Unit{})
-    case None{}:
+    case False{} False{}:
       do IO<Unit>:
         IO.try(Unit, Fs.mkdir_all(base ++ "/usage"))
         save(base ++ "/usage/" ++ id ++ ".log", "")
 
 def enroll(+r: R.Rules, replace: Bool) -> IO(Unit):
   +id = R.signer(r)
+  +entry = name(R.network(r))
+  +text = R.show(r)
   do IO<Unit>:
     +base : String <- home()
-    IO.try(Unit, Fs.mkdir_all(base ++ "/policy"))
-    +old : Maybe<&2, R.Rules> <- load(id)
-    initialize(old, base, id)
-    install(old, base ++ "/policy/" ++ id ++ ".rules", R.show(r), replace)
+    +root : String = base ++ "/policy"
+    +dir : String = root ++ "/" ++ id
+    IO.try(Unit, Fs.mkdir_all(root))
+    +entries : List<&2, String> <- IO.try(List<&2, String>, Fs.list_dir(root))
+    +legacy : Bool = List.contains(~String, ~String.eq, entries, id ++ ".rules")
+    initialize(legacy, List.contains(~String, ~String.eq, entries, id), base, id, text)
+    IO.try(Unit, Fs.mkdir_all(dir))
+    files : List<&2, String> <- IO.try(List<&2, String>, Fs.list_dir(dir))
+    install(List.contains(~String, ~String.eq, files, entry), dir, id, entry, text, replace)
+    Bool.pick(Unit -> IO(Unit), legacy, _ => IO.try(Unit, Fs.remove(dir ++ ".rules")), _ => IO.pure(Unit, Unit{}))(Unit{})

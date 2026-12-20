@@ -174,7 +174,7 @@ Use `btc fees` with the same connection flags and `--blocks 6` to request a six-
 
 An optional policy limits what the offline signer can sign. It checks the payment that the signer decodes, not labels, prices or fee estimates from the online wallet. It cannot guarantee contract behavior, account ownership or settlement. Trust the offline binary, operator, clock and state directory. Anyone who can change that directory or run a different signer with the seed can bypass these limits.
 
-**One signer, one network.** You cannot apply policies to one key on two networks. Enrollment blocks all other networks for the same signer string. For example, an Ethereum policy also blocks HyperEVM and HyperCore for that address. A Bitcoin policy covers single-key and multisig requests from the same master public key. It blocks the other Bitcoin networks. A different derived address is a different signer. Enrollment does not protect every address from one seed.
+**One file per signer and network.** Enroll a separate file for each network you want to use with the same key. For example, one address can have different limits on Ethereum and HyperCore. Once you enroll a signer, review and signing refuse networks without rules and requests without verified payment facts. A Bitcoin policy covers single-key and multisig requests from the same master public key on that network. A different derived address is a different signer. Enrollment does not protect every address from one seed.
 
 ### Enroll a signer
 
@@ -202,7 +202,9 @@ second -
 ./sigmoid policy show SIGNER
 ```
 
-Replace `SIGNER` with the copied value. Enrollment prints the SHA-256 digest of the exact file. `show` prints the file followed by its digest. Check both. Use `policy enroll my.rules --replace` to change the rules. This preserves the usage log. Review again after a change. Do not replace rules while signing.
+Replace `SIGNER` with the copied value. Enrollment prints the SHA-256 digest of the exact file. `show` prints each enrolled file followed by its digest. Check both. Use `policy enroll my.rules --replace` to change only the network named in the file. This preserves the usage log. Review again after a change. Do not enroll or replace rules while signing.
+
+If you have an old `policy/SIGNER.rules` file, run `./sigmoid policy enroll my.rules` with the exact original version 1 rules. The signer refuses requests until you do this. Enrollment installs the network file before it removes the old file. It keeps the existing usage log. Even `--replace` cannot migrate different rules.
 
 ### Write the rules
 
@@ -284,7 +286,9 @@ amount 4000
 
 ### Protect and recover the state directory
 
-Use the same `SIGMOID_HOME` (default `$HOME/.sigmoid`) for enrollment, review and signing. Missing `policy/SIGNER.rules` means **no policy**. Review says so and uses the original code format. Unreadable, invalid or mismatched rules block signing. First enrollment creates `usage/SIGNER.log`. Each LF-terminated line records Unix seconds, asset ID, payment amount, native fee and review code separated by spaces. A missing, unreadable or malformed ledger blocks signing. The signer refuses times earlier than the last entry.
+Use the same `SIGMOID_HOME` (default `$HOME/.sigmoid`) for enrollment, review and signing. Rules live in `policy/SIGNER/NETWORK.rules`. Replace `:` with `-` in the network name, for example `evm-1.rules`. Only a missing signer directory with no old file means **no policy**. Review says so and uses the original code format. Missing, unreadable, invalid or mismatched rules in an enrolled directory block signing on that network.
+
+First enrollment creates `usage/SIGNER.log`. Each LF-terminated line records Unix seconds, asset ID, payment amount, native fee and review code separated by spaces. The asset ID includes the network. Each network has separate payment and fee budgets in the shared log. A missing, unreadable or malformed ledger blocks signing. The signer refuses times earlier than the last entry.
 
 Back up the entire directory, including approvals and `quotes/HASH.quote`. `HASH` is the lowercase SHA-256 hex digest of the ASCII asset ID without a newline. Protect the live directory and backups against changes. Deleting rules, redirecting the directory or restoring an old snapshot can bypass limits or erase reservations. A seed backup does not restore policy state.
 

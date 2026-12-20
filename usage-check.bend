@@ -5,11 +5,18 @@ import ./spend/rules.bend as R
 import ./spend/state.bend as State
 import ./input.bend as Input
 
+def network(parts: List<&2, String>) -> Maybe<&2, String>:
+  match parts:
+    case family <> net <> _:
+      Some{family ++ ":" ++ net}
+    case _:
+      None{}
+
 def run(args: List<String>) -> IO(Unit):
   match args:
-    case [_, id, asset, amount, fee, code]:
+    case [_, id, +asset, amount, fee, code]:
       do IO<Unit>:
-        found : Maybe<&2, R.Rules> <- State.load(id)
+        found : Maybe<&2, R.Rules> <- State.load(id, network(String.split(asset, ':')))
         rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
         w : Word(256n) <- Input.require(Word(256n), R.limit(amount), "Invalid amount")
         cost : Word(256n) <- Input.require(Word(256n), R.limit(fee), "Invalid fee")

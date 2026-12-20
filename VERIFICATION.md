@@ -4,7 +4,7 @@
 
 ## Signing routes
 
-Run `sigmoid CHAIN review --network NETWORK` before `sigmoid CHAIN sign --network NETWORK --approve CODE`. Keep the same options and input. [Approval.authorize](approval.bend) loads rules for the derived signer. No file means no enrollment. A malformed file or a mismatched signer fails. Enrolled payment routes require verified facts. No alternate command selects a second network for the same signer.
+Run `sigmoid CHAIN review --network NETWORK` before `sigmoid CHAIN sign --network NETWORK --approve CODE`. Keep the same options and input. [Approval.authorize](approval.bend) selects rules by the derived signer and the network in verified facts. Only absence of both the signer directory and the legacy file means no enrollment. Otherwise review and signing refuse missing facts, a missing network, malformed or mismatched rules and unmigrated files. The shared log tracks payments and native fees by network-qualified asset ID.
 
 | Route | Command or input | Signed data and call site | Source of facts | Law |
 | --- | --- | --- | --- | --- |
@@ -27,6 +27,7 @@ Run `sigmoid CHAIN review --network NETWORK` before `sigmoid CHAIN sign --networ
 | Law file | **P** Proved | **T** Tested | **A** Assumed | **?** Not established |
 | --- | --- | --- | --- | --- |
 | [spend/rules-proof.bend](spend/rules-proof.bend) | Valid rules round-trip. Accepted text is canonical. Other headers fail. Lookup finds a matching ID or proves absence. | Enrollment, replacement, malformed files and signer mismatch. | Operator chooses the exact signer and network. | Decimal conversion and file integrity. |
+| [spend/network-proof.bend](spend/network-proof.bend) | Equal encoded names imply equal network strings. | One address signs on Ethereum and HyperCore under separate limits. Missing networks, missing facts and mismatched files fail. Explicit migration preserves usage. | Trusted state directory and filesystem. | File selection, migration and persistence are not proved. |
 | [spend/facts-proof.bend](spend/facts-proof.bend) | Accepted facts are canonical. Valid facts round-trip for LF-free lines and decimal fields that read back exactly. | Full-width amounts, malformed text and mixed recipients. | Explanation uses supplied facts. | Integer conversion and completeness of supplied facts. |
 | [spend/allow-proof.bend](spend/allow-proof.bend) | Permission requires and suffices for matching network, signer, asset and action and every recipient. An empty list passes the recipient check. | One forbidden recipient, alternate networks and token substitution. | Routes exclude only verified change. | IO origin of identities and addresses. |
 | [spend/quote-proof.bend](spend/quote-proof.bend) | Valid quotes round-trip. Accepted text is canonical. Windows include both endpoints. For decoded ratios, conversion rounds up or rejects a zero denominator or product ≥ 2²⁵⁶. | Rounding, expiry, mismatched quotes and overflow. | Trusted local prices and clock. | Price accuracy and decimal decoding. |

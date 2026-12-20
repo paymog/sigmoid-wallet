@@ -229,8 +229,9 @@ second {second}
         data = request.to_base64().encode()
         args = ['btc', 'sign', '--network', 'signet']
         self.assertEqual(invoke(args, data).returncode, 0)
-        self.enroll(recipient='any', network='signet')
         code = self.review(data, args)
+        self.enroll(recipient='any', network='signet')
+        self.refused(command(['btc', 'review', *args[2:]], data), b'cannot enforce')
         self.refused(command([*args, '--approve', code], data), b'cannot enforce')
 
     def test_second_approval(self):

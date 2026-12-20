@@ -38,7 +38,7 @@ def publish(errors: G.Reasons, code: String) -> IO(Unit):
     case +x <> +xs:
       do IO<Unit>:
         IO.print_err(String.join(x <> xs, "\n"))
-        Input.check(List.is_empty(&2, String, xs) && (String.eq(x, "second approval required") || String.eq(x, G.missing())), "Spending policy refused")
+        Input.check(List.is_empty(&2, String, xs) && String.eq(x, "second approval required"), "Spending policy refused")
         IO.print(code)
 
 def sign(mode: Policy.Mode, +rules: R.Rules, e: Maybe<&2, G.Evidence>, next: G.Reasons -> L.Outcome -> IO(Unit)) -> IO(Unit):
@@ -62,7 +62,14 @@ def decide(found: Maybe<&2, R.Rules>, mode: Policy.Mode, scope: String, signer: 
     case Some{+rules}:
       rules_digest(rules, +hash => enrolled(mode, G.bound(e, scope, signer, text, hash), hash, rules, e, send))
 
-def authorize(mode: Policy.Mode, scope: String, +signer: String, text: String, evidence: Maybe<&2, G.Evidence>, send: Unit -> IO(Unit)) -> IO(Unit):
+def network(e: Maybe<&2, G.Evidence>) -> Maybe<&2, String>:
+  match e:
+    case None{}:
+      None{}
+    case Some{G.Evidence{facts, _}}:
+      Some{State.network(facts)}
+
+def authorize(mode: Policy.Mode, scope: String, +signer: String, text: String, +evidence: Maybe<&2, G.Evidence>, send: Unit -> IO(Unit)) -> IO(Unit):
   do IO<Unit>:
-    found : Maybe<&2, R.Rules> <- State.load(signer)
+    found : Maybe<&2, R.Rules> <- State.load(signer, network(evidence))
     decide(found, mode, scope, signer, text, evidence, send)

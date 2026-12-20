@@ -14,11 +14,14 @@ def enroll(path: String, replace: Bool) -> IO(Unit):
     State.enroll(rules, replace)
     Approval.rules_digest(rules, IO.print)
 
-def show(id: String) -> IO(Unit):
-  do IO<Unit>:
-    found : Maybe<&2, R.Rules> <- State.load(id)
-    +rules : R.Rules <- Input.require(R.Rules, found, "No spending policy enrolled")
-    Approval.rules_digest(rules, digest => IO.print(R.show(rules) ++ digest))
+def show(xs: List<&2, R.Rules>) -> IO(Unit):
+  match xs:
+    case Nil{}:
+      IO.pure(Unit, Unit{})
+    case +rules <> rest:
+      do IO<Unit>:
+        Approval.rules_digest(rules, digest => IO.print(R.show(rules) ++ digest))
+        show(rest)
 
 def usage() -> IO(Unit):
   IO.die(Unit, 2, "Usage: sigmoid policy enroll FILE [--replace] | sigmoid policy show SIGNER | sigmoid policy usage SIGNER | sigmoid policy explain SIGNER [CODE] | sigmoid policy quote FILE | sigmoid policy approver | sigmoid policy attest CODE EXPIRY")
@@ -72,7 +75,7 @@ def command(kind: String, args: List<String>) -> IO(Unit):
     case "show":
       match args:
         case [id]:
-          show(id)
+          IO.bind(List<&2, R.Rules>, Unit, State.all(id), show)
         case _:
           usage()
     case _:

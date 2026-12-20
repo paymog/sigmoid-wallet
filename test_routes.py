@@ -189,6 +189,7 @@ class Routes(unittest.TestCase):
     def test_networks(self):
         routes = [*bitcoin(self.home), *accounts()]
         for signer, asset in sorted({(s, a) for _, s, a, *_ in routes if ':erc20:' not in a and ':spl:' not in a}):
+            os.environ['SIGMOID_HOME'] = str(self.home / asset)
             self.enroll(signer, asset, 'any')
             for args, key, other, _, data, _ in routes:
                 if key != signer or other.split(':')[:2] == asset.split(':')[:2]:
