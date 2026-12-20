@@ -1,4 +1,5 @@
 import Base
+import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 import ./intent.bend as I
 import ../amount-word.bend as Amount
 import ../bitcoin/tx.bend as Tx
@@ -24,11 +25,22 @@ def payments(outs: List<&2, Tx.TxOut>, addresses: List<&2, String>, change: List
     case _ _ _:
       None{}
 
+def outpoints(ins: List<&2, Tx.TxIn>) -> List<&2, String>:
+  match ins:
+    case Nil{}: []
+    case Tx.TxIn{Tx.OutPoint{hash, index}, _, _, _} <> rest:
+      txid = Bytes.to_hex(Tx.to_bytes(List.reverse(&2, Nat, hash)))
+      (txid ++ ":" ++ Nat.show(index)) <> outpoints(rest)
+
+def points(ins: List<&2, Tx.TxIn>) -> List<&2, String>:
+  List.sort(~String, ~String.is_le, outpoints(ins))
+
 def evidence(verified: Bool, plan: I.Plan, addresses: List<&2, String>, change: List<&2, Bool>, fee: Int.U64, +network: String, signer: String, own: String) -> Maybe<&2, G.Evidence>:
   match verified:
     case False{}:
       None{}
     case True{}:
+      I.Plan{Tx.Tx{_, ins, outs, _}, _} = plan
       do Maybe<&2, G.Evidence>:
-        xs : List<&2, F.Payment> <- payments(I.outputs(plan), addresses, change)
-        return G.Evidence{F.Facts{network, signer, R.Transfer{}, network, xs, units(fee)}, own}
+        xs : List<&2, F.Payment> <- payments(outs, addresses, change)
+        return G.Evidence{F.Facts{network, signer, R.Transfer{}, network, xs, units(fee)}, own, points(ins)}

@@ -161,8 +161,9 @@ second {second}
         self.assertTrue(reply.inputs[0].partial_sigs)
         self.assertIn(b'\x13', reply.inputs[1].unknown)
         self.assert_usage(300)
-        self.refused(command([*SIGN, '--approve', later_code], later), b'daily limit exceeded')
-        self.assert_usage(300)
+        bumped = command([*SIGN, '--approve', later_code], later)
+        self.assertEqual(bumped.returncode, 0, bumped.stderr)
+        self.assert_usage(301)
 
     def test_mixed_and_replacement(self):
         data = self.request.to_base64().encode()
@@ -170,7 +171,7 @@ second {second}
         self.assertEqual(original.returncode, 0, original.stderr)
         self.enroll()
         previous = self.review(data)
-        self.enroll(fee=400, daily=200099)
+        self.enroll(fee=400, daily=100100)
         self.refused(command([*SIGN, '--approve', previous], data), b'Approval mismatch')
         code = self.review(data)
         self.request.outputs[1].value -= 100
@@ -181,11 +182,45 @@ second {second}
         self.assertEqual(signed.returncode, 0, signed.stderr)
         self.assertEqual(signed.stdout, original.stdout)
         self.assert_usage(100000)
-        self.refused(command([*SIGN, '--approve', next_code], replacement), b'daily limit exceeded')
-        self.enroll(fee=400, daily=200100)
-        approved = command([*SIGN, '--approve', self.review(replacement)], replacement)
+        approved = command([*SIGN, '--approve', next_code], replacement)
         self.assertEqual(approved.returncode, 0, approved.stderr)
-        self.assert_usage(200100)
+        self.assert_usage(100100)
+        log = self.home / 'usage' / f'{ROOT.sec().hex()}.log'
+        first, second = log.read_text().splitlines()
+        points = ','.join(sorted(f'{i.txid.hex()}:{i.vout}' for i in self.request.inputs))
+        self.assertEqual(first.split()[4:], [code, points])
+        self.assertEqual(second.split()[4:], [next_code, points])
+        log.write_text(f'{int(time.time()) - 86400} {first.split(" ", 1)[1]}\n{second}\n')
+        self.assert_usage(100100)
+
+    def approve(self, request):
+        data = request.to_base64().encode()
+        result = command([*SIGN, '--approve', self.review(data)], data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_partial_overlap(self):
+        self.enroll(daily=200000)
+        left, _ = fixture()
+        left.inputs.pop()
+        left.outputs.pop()
+        right, _ = fixture()
+        right.inputs.pop(0)
+        right.outputs[1].value = 100000
+        for request, used in [(left, 100000), (self.request, 100000), (right, 200000)]:
+            self.approve(request)
+            self.assert_usage(used)
+
+    def test_child_pays_for_parent(self):
+        self.enroll(daily=200000)
+        self.approve(self.request)
+        parent = self.request.tx
+        child = psbt.PSBT(tx.Transaction(vin=[tx.TransactionInput(parent.txid(), 1)],
+                                         vout=[parent.vout[0], tx.TransactionOutput(100000, parent.vout[1].script_pubkey)]))
+        child.inputs[0].non_witness_utxo = parent
+        child.inputs[0].bip32_derivations = self.request.outputs[1].bip32_derivations
+        child.outputs[1].bip32_derivations = self.request.outputs[1].bip32_derivations
+        self.approve(child)
+        self.assert_usage(200000)
 
     def test_limits_and_false_change(self):
         data = self.request.to_base64().encode()
@@ -279,6 +314,8 @@ second {second}
         self.assertEqual(result.stdout, original.stdout)
         reply = psbt.PSBT.from_base64(result.stdout.decode().strip())
         self.assertEqual(len(reply.inputs[0].partial_sigs), 2)
+        log = self.home / 'usage' / f'{signer}.log'
+        self.assertEqual(log.read_text().split()[5], f'{request.inputs[0].txid.hex()}:0')
 
 
 class BitcoinMainnet(unittest.TestCase):

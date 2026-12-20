@@ -213,7 +213,7 @@ law reviewed_spend:
   for +signer: String
   for +own: String
   {P.evidence(True{}, I.Plan{Tx.Tx{v, ins, os, lock}, prevs}, ids, cs, fee, net, signer, own) ==
-    Some{G.Evidence{F.Facts{net, signer, R.Transfer{}, net, external(os, ids, cs), P.units(fee)}, own}} : Maybe<&2, G.Evidence>} &
+    Some{G.Evidence{F.Facts{net, signer, R.Transfer{}, net, external(os, ids, cs), P.units(fee)}, own, P.points(ins)}} : Maybe<&2, G.Evidence>} &
   ({Nat.add(Nat.add(paid(external(os, ids, cs)), change(os, cs)), Word.to_nat(256n, P.units(fee))) == total(prevs) : Nat} &
   ({I.preimage(I.Plan{Tx.Tx{v, ins, os, lock}, prevs}, i, key) == C.spec(v, ins, os, lock, prevs, i, x, out, key) : C.Preimage} &
    {T.message(I.Plan{Tx.Tx{v, ins, os, lock}, prevs}, i, witness) == Some{M.pieces(v, ins, x, Laws.outputs.bytes(os), lock, witness, out)} : C.Preimage}))
@@ -224,7 +224,7 @@ def reviewed_spend(v, ins, os, lock, prevs, i, x, out, key, witness, current, sp
   order = ordered(os, ids, cs, rows)
   sum = partition(os, ids, cs, rows)
   +ps = external(os, ids, cs)
-  facts = Equal.cong(Maybe<&2, Payments>, Maybe<&2, G.Evidence>, m => Maybe.bind(&2, Payments, G.Evidence, m, xs => Some{G.Evidence{F.Facts{net, signer, R.Transfer{}, net, xs, P.units(fee)}, own}}), P.payments(os, ids, cs), Some{ps}, order)
+  facts = Equal.cong(Maybe<&2, Payments>, Maybe<&2, G.Evidence>, m => Maybe.bind(&2, Payments, G.Evidence, m, xs => Some{G.Evidence{F.Facts{net, signer, R.Transfer{}, net, xs, P.units(fee)}, own, P.points(ins)}}), P.payments(os, ids, cs), Some{ps}, order)
   balance : {Nat.add(Nat.add(paid(ps), change(os, cs)), Word.to_nat(256n, P.units(fee))) == total(prevs) : Nat} = (
     %Equal.sym(Nat, Nat.add(paid(ps), change(os, cs)), total(os), sum) : {Nat.add(_, Word.to_nat(256n, P.units(fee))) == total(prevs) : Nat}
     %Equal.sym(Nat, Word.to_nat(256n, P.units(fee)), Int.U64.to_nat(fee), widen(fee)) : {Nat.add(total(os), _) == total(prevs) : Nat}

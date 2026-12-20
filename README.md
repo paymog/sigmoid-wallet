@@ -246,7 +246,11 @@ The BIP340 signature covers SHA-256 of `sigmoid-attest-v1\nCODE\nEXPIRY` with LF
 
 The window includes reservations newer than 86,400 seconds ago through the current Unix second. There is no midnight reset. A native payment and its maximum fee share one limit. Token amounts use the token limit. A nonzero token fee also needs a native rule and uses its daily budget. A self-spend with only verified change counts only the fee.
 
-The signer reserves the payment and fee together before signing. A failed signature, cancellation or abandoned payment never restores credit. Only time releases budget. A replacement or child transaction uses a new reservation. An exact retry adds nothing, even after the original entry leaves the window. A different asset, amount or fee for the same code fails.
+The signer reserves the payment and fee together before signing. A failed signature, cancellation or abandoned payment never restores credit. Only time releases budget. An exact retry adds nothing, even after the original entry leaves the window. A different asset, amount or fee for the same code fails.
+
+For Bitcoin, the signer records the spent `txid:vout` pairs in each new reservation. It recalculates usage from the entries in the window, oldest first. A replacement that spends all the same inputs and only raises the fee adds just the increase. Once the old entry expires, the replacement counts in full.
+
+Two entries conflict if they spend a common input on the same network. If the new transaction includes every input of every earlier conflict in the window, subtract the largest conflicting payment plus fee from its payment plus fee. Count at least zero. Otherwise count the full debit. A child that spends a parent output (CPFP) shares no input with the parent. Both count in full. Older log entries without outpoints always count in full.
 
 ### Review and sign under a policy
 
@@ -282,7 +286,7 @@ amount 4000
 ./sigmoid policy usage SIGNER
 ```
 
-`explain` reads up to 1 MiB. It runs the policy checks without secrets or a reservation. It shows the supplied facts, total, fee budget, rolling usage and decision on stderr. A pass prints `allowed` on stdout. A denial prints reasons on stderr and exits 1. Payment positions start at 1. Without a code it treats the request as new. With a code it checks for a duplicate and any required attestation. It cannot check self-approval, bind a supplied code to facts, verify a transaction or guarantee that signing will obtain the lock. `usage` shows the amount used and the daily limit of each enrolled asset.
+`explain` reads up to 1 MiB. It runs the policy checks without secrets or a reservation. It shows the supplied facts, total, fee budget, rolling usage and decision on stderr. A pass prints `allowed` on stdout. A denial prints reasons on stderr and exits 1. Payment positions start at 1. Without a code it treats the request as new. With a code it checks for a duplicate and any required attestation. Facts do not include Bitcoin inputs, so `explain` cannot discount a new replacement. It cannot check self-approval, bind a supplied code to facts, verify a transaction or guarantee that signing will obtain the lock. `usage` shows the amount used and the daily limit of each enrolled asset.
 
 ### Protect and recover the state directory
 

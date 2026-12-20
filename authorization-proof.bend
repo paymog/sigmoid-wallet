@@ -162,18 +162,20 @@ law facts_binding:
   for +a: F.Facts
   for +b: F.Facts
   for +own: String
+  for +ps: Ledger.Points
+  for +qs: Ledger.Points
   for +x: String
   for +y: String
   for +valid: {Bool.and(P.field(scope), P.field(signer)) == True{} : Bool}
   for +field: {P.field(hash) == True{} : Bool}
   for left: readable(F.show(a))
   for right: readable(F.show(b))
-  for same: {P.frame(G.bound(Some{G.Evidence{a, own}}, scope, signer, x, hash)) == P.frame(G.bound(Some{G.Evidence{b, own}}, scope, signer, y, hash)) : String}
+  for same: {P.frame(G.bound(Some{G.Evidence{a, own, ps}}, scope, signer, x, hash)) == P.frame(G.bound(Some{G.Evidence{b, own, qs}}, scope, signer, y, hash)) : String}
   {F.show(a) == F.show(b) : String}
 
-def facts_binding(scope, signer, hash, a, b, own, x, y, valid, field, left, right, same):
-  +u = G.bound(Some{G.Evidence{a, own}}, scope, signer, x, hash)
-  +v = G.bound(Some{G.Evidence{b, own}}, scope, signer, y, hash)
+def facts_binding(scope, signer, hash, a, b, own, ps, qs, x, y, valid, field, left, right, same):
+  +u = G.bound(Some{G.Evidence{a, own, ps}}, scope, signer, x, hash)
+  +v = G.bound(Some{G.Evidence{b, own, qs}}, scope, signer, y, hash)
   +eq = Equal.cong(P.Request, String, r => payload(first_line(r)), u, v, Proof.unique(u, v, valid, valid, same))
   Equal.trans(String, F.show(a), payload(first_line(u)), F.show(b),
     Equal.sym(String, payload(first_line(u)), F.show(a), recover(hash, F.show(a), x, field, left)),

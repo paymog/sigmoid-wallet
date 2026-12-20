@@ -46,7 +46,7 @@ def sign(mode: Policy.Mode, +rules: R.Rules, e: Maybe<&2, G.Evidence>, next: G.R
     case Policy.Review{}:
       IO.die(Unit, 1, "Review cannot reserve")
     case Policy.Sign{+code}:
-      Explain.evaluate(Unit, e, rules, code, refuse, id => w => fee => _ => Usage.reserve(rules, id, w, fee, code), next)
+      Explain.evaluate(Unit, e, rules, code, refuse, id => w => fee => _ => ps => Usage.reserve(rules, id, w, fee, code, ps), next)
 
 def enrolled(+mode: Policy.Mode, +request: Policy.Request, hash: String, +rules: R.Rules, +e: Maybe<&2, G.Evidence>, send: Unit -> IO(Unit)) -> IO(Unit):
   G.authorize(IO(Unit), request, mode, b => next => review(Policy.header(request) ++ "\nSpending policy SHA-256: " ++ hash, b, next),
@@ -66,7 +66,7 @@ def network(e: Maybe<&2, G.Evidence>) -> Maybe<&2, String>:
   match e:
     case None{}:
       None{}
-    case Some{G.Evidence{facts, _}}:
+    case Some{G.Evidence{facts, _, _}}:
       Some{State.network(facts)}
 
 def authorize(mode: Policy.Mode, scope: String, +signer: String, text: String, +evidence: Maybe<&2, G.Evidence>, send: Unit -> IO(Unit)) -> IO(Unit):

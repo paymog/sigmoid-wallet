@@ -72,17 +72,18 @@ def decide(xs: Maybe<&2, L.Entries>, +rules: R.Rules, e: L.Entry) -> L.Outcome:
     case None{}:
       L.Refuse{"missing or invalid usage ledger"}
     case Some{entries}:
-      L.Entry{t, +id, w, +fee, code} = e
+      L.Entry{t, +id, w, +fee, code, +ps} = e
       +dest = L.target(id, fee)
       +cap = limit(R.find(rules, id))
       budget = Bool.pick(Unit -> Maybe<&2, Word(256n)>, String.eq(id, dest), _ => cap, _ => limit(R.find(rules, dest)))(Unit{})
-      funded(cap, budget, entries, L.Entry{t, id, w, fee, code})
+      Bool.pick(Unit -> L.Outcome, L.points_ok(id, ps), _ => funded(cap, budget, entries, L.Entry{t, id, w, fee, code, ps}),
+        _ => L.Refuse{"invalid spent outpoints"})(Unit{})
 
-def preview(+rules: R.Rules, id: String, w: Word(256n), fee: Word(256n), code: String, t: Nat) -> IO(L.Outcome):
+def preview(+rules: R.Rules, id: String, w: Word(256n), fee: Word(256n), code: String, t: Nat, ps: L.Points) -> IO(L.Outcome):
   do IO<L.Outcome>:
     file : String <- path(rules)
     xs : Maybe<&2, L.Entries> <- load(file)
-    return decide(xs, rules, L.Entry{t, id, w, fee, code})
+    return decide(xs, rules, L.Entry{t, id, w, fee, code, ps})
 
 def acquire(result: Result<&1, &1, U32 & String, File>, lock: String) -> IO(Unit):
   match result:
@@ -108,7 +109,7 @@ def require(result: L.Outcome) -> IO(Unit):
     case _:
       IO.pure(Unit, Unit{})
 
-def reserve(+rules: R.Rules, id: String, w: Word(256n), fee: Word(256n), +code: String) -> IO(L.Outcome):
+def reserve(+rules: R.Rules, id: String, w: Word(256n), fee: Word(256n), +code: String, ps: L.Points) -> IO(L.Outcome):
   do IO<L.Outcome>:
     Input.check(R.hex(code, 64n), "Invalid review code")
     +file : String <- path(rules)
@@ -116,7 +117,7 @@ def reserve(+rules: R.Rules, id: String, w: Word(256n), fee: Word(256n), +code: 
     acquire(result, file ++ ".lock")
     xs : Maybe<&2, L.Entries> <- load(file)
     t : Nat <- Clock.now()
-    +e : L.Entry = L.Entry{t, id, w, fee, code}
+    +e : L.Entry = L.Entry{t, id, w, fee, code, ps}
     +answer : L.Outcome = decide(xs, rules, e)
     commit(answer, file, e)
     IO.try(Unit, Fs.remove(file ++ ".lock"))

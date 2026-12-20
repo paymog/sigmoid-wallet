@@ -12,7 +12,7 @@ import ../amount-word.bend as Amount
 import bend-kit-int@0.2.0.0/int.bend as Int
 import ../spend/quote.bend as Quote
 import ../spend/quote-proof.bend as Q
-import ../spend/ledger-proof.bend as L
+import ../spend/sum-proof.bend as L
 import ../spend/decimal-proof.bend as Decimal
 
 def widen(amount: Int.U64) -> Word(256n):
