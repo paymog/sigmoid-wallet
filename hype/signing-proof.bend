@@ -31,7 +31,7 @@ def parsed_action(net, dest, amount, time):
   parse(Address.destination(dest), net, amount, time)
 
 def words(-A: Type, +net: Bool, +dest: String, +amount: String, +time: Int.U64, -provider: I.Preimage -> (String -> String -> Nat -> A) -> A, -emit: String -> A) ->
-  {I.exchange(A, I.SpotSend{net, dest, amount, time}, provider, emit) ==
+  {I.exchange(A, I.SpotSend{net, dest, amount, time}, I.signing(I.SpotSend{net, dest, amount, time}), provider, emit) ==
     provider(L.signed_spec(L.message_words(net, I.ascii(dest), I.ascii(amount), time)),
       r => s => v => emit(L.exchange_spec(net, dest, amount, time, r, s, v))) : A}:
   match net:
@@ -49,13 +49,13 @@ law signed_action:
   for -provider: I.Preimage -> (String -> String -> Nat -> A) -> A
   for -emit: String -> A
   {I.review(I.SpotSend{net, dest, amount, time}) == L.display_spec(net, dest, amount, time) : String} &
-  {I.exchange(A, I.SpotSend{net, dest, amount, time}, provider, emit) ==
+  {I.exchange(A, I.SpotSend{net, dest, amount, time}, I.signing(I.SpotSend{net, dest, amount, time}), provider, emit) ==
     provider(L.signed_spec(L.message_words(net, L.codepoints(dest), L.codepoints(amount), time)),
       r => s => v => emit(L.exchange_spec(net, dest, amount, time, r, s, v))) : A}
 
 def signed_action(A, net, dest, amount, time, provider, emit):
   +a : I.Action = I.SpotSend{net, dest, amount, time}
   (Proof.displayed(net, dest, amount, time),
-   %Proof.ascii_agrees(dest) : {I.exchange(A, a, provider, emit) == provider(L.signed_spec(L.message_words(net, _, L.codepoints(amount), time)), r => s => v => emit(L.exchange_spec(net, dest, amount, time, r, s, v))) : A}
-   %Proof.ascii_agrees(amount) : {I.exchange(A, a, provider, emit) == provider(L.signed_spec(L.message_words(net, I.ascii(dest), _, time)), r => s => v => emit(L.exchange_spec(net, dest, amount, time, r, s, v))) : A}
+   %Proof.ascii_agrees(dest) : {I.exchange(A, a, I.signing(a), provider, emit) == provider(L.signed_spec(L.message_words(net, _, L.codepoints(amount), time)), r => s => v => emit(L.exchange_spec(net, dest, amount, time, r, s, v))) : A}
+   %Proof.ascii_agrees(amount) : {I.exchange(A, a, I.signing(a), provider, emit) == provider(L.signed_spec(L.message_words(net, I.ascii(dest), _, time)), r => s => v => emit(L.exchange_spec(net, dest, amount, time, r, s, v))) : A}
    words(A, net, dest, amount, time, provider, emit))

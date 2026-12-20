@@ -1,8 +1,6 @@
 import Base
 import ./preimage.bend as Typed
-import ./amount.bend as Amount
 import ./intent.bend as Intent
-import ./address.bend as Address
 import ../input.bend as Input
 import ../keys.bend as Keys
 import ../policy.bend as Policy
@@ -10,9 +8,6 @@ import ../approval.bend as Approval
 import ./policy.bend as Spot
 import ../spend/decision.bend as G
 import ../spend/facts.bend as F
-
-def field(xs: List<&2, Input.SpotField>, +name: String) -> IO(String):
-  Input.require(String, Input.spot_field(xs, name), "Missing spotSend field: " ++ name)
 
 def trim_hex(s: String) -> String:
   match s:
@@ -46,20 +41,7 @@ def authorize(mode: Policy.Mode, +a: Intent.Action, signer: String, text: String
 
 def sign(+mainnet: Bool, mode: Policy.Mode, +signer: String, key: Maybe<&2, List<&2, Nat>>, +text: String, own: String) -> IO(Unit):
   do IO<Unit>:
-    +xs : List<&2, Input.SpotField> <- Input.require(List<&2, Input.SpotField>, Input.spot_json(text), "Invalid spotSend JSON object")
-    kind : String <- field(xs, "type")
-    Input.check(String.eq(kind, Intent.action_kind()), "Expected spotSend action")
-    chain : String <- field(xs, "hyperliquidChain")
-    Input.check(String.eq(chain, Intent.chain(mainnet)), "Expected HyperCore " ++ Intent.chain(mainnet) ++ " action")
-    cid : String <- field(xs, "signatureChainId")
-    Input.check(String.eq(cid, Intent.chain_id()), "Expected signatureChainId " ++ Intent.chain_id())
-    asset : String <- field(xs, "token")
-    Input.check(String.eq(asset, Intent.token(mainnet)), "Expected the HyperCore " ++ Intent.chain(mainnet) ++ " HYPE token")
-    dest : String <- field(xs, "destination")
-    amount : String <- field(xs, "amount")
-    +time : String <- field(xs, "time")
-    Input.check(Amount.digits(time), "Expected a positive integer timestamp in milliseconds")
-    +a : Intent.Action <- IO.pass(Intent.Action, Address.prepare(mainnet, dest, amount, time))
-    Spot.route(IO(Unit), a, signer, error => IO.die(Unit, 1, error),
-      facts => send => authorize(mode, a, signer, text, own, facts, send),
+    accepted : Spot.Accepted <- Input.accepted(Spot.Accepted, Spot.decide(mainnet, signer, text))
+    Spot.route(IO(Unit), accepted,
+      a => facts => send => authorize(mode, a, signer, text, own, facts, send),
       parts => next => sign_parts(key, parts, next), output => IO.print(output))

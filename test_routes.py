@@ -89,10 +89,10 @@ class Guard(unittest.TestCase):
                     }[caller]
                     self.assertRegex(body.strip(), r'Approval\.authorize\([^\n]*, ' + re.escape(callback) + r'\)$')
                 if caller == 'hype/spot:sign':
-                    self.assertIn('facts => send => authorize(mode, a, signer, text, own, facts, send),\n'
+                    self.assertIn('a => facts => send => authorize(mode, a, signer, text, own, facts, send),\n'
                                   '      parts => next => sign_parts(key, parts, next)', body)
                 if caller == 'hype/policy:route':
-                    self.assertIn('gate(f)(_ => I.exchange(T, a, provider, emit))', body)
+                    self.assertIn('gate(a)(facts)(_ => I.exchange(T, a, parts, provider, emit))', body)
                 if module == 'keys' and name in ('point', 'edpub'):
                     self.assertIn('apply(' + ('0' if name == 'point' else '2') + ',', body)
         self.assertCountEqual(sites, [f'{caller} -> {target}' for target, callers in SITES.items() for caller in callers])
