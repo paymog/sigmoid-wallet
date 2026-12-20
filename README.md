@@ -488,7 +488,7 @@ Sigmoid signs matching BIP84 P2WPKH and BIP86 Taproot key-path inputs. It requir
 
 BIP143 does not commit to the amounts of other inputs. When Sigmoid signs a P2WPKH input, it requires the full previous transaction for each input it skips. Taproot default and ALL commit to all supplied input amounts and scripts. Neither signature type proves that a previous output exists on the network.
 
-Use each address exactly as review prints it: lowercase Bech32 or Bech32m, or case-sensitive Base58Check for P2PKH. The signer checks every recipient and adds the payments before signing, including when another cosigner has already signed. Only verified change is excluded. For BIP84 and BIP86, the signer derives the key on branch 1 and checks both the key and the output script. A missing or false origin does not exempt a payment. For multisig, a claimed local output must match the account's branch 1 script or signing stops. Review still shows every output.
+Use each address exactly as review prints it: lowercase Bech32 or Bech32m, or case-sensitive Base58Check for P2PKH. The signer checks every recipient and adds the payments before signing, including when another cosigner has already signed. The policy uses the same output scripts and amounts as review. Only verified change is excluded. For BIP84 and BIP86, the signer derives the key on branch 1 and checks both the key and the output script. A missing or false origin does not exempt a payment. For multisig, a claimed local output must match the account's branch 1 script or signing stops. Review still shows every output.
 
 ### Bitcoin recovery
 

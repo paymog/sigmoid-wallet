@@ -149,6 +149,10 @@ def summed(+cap: Nat, +e: {cap == L.pow2(64n) : Nat}, +os: Outs, +acc: Int.U64, 
       %add : {Int.U64.to_nat(Laws.sum(xs, next)) == Nat.add(_, s) : Nat}
       summed(cap, e, xs, next, room)
 
+def decided(post: G.Evidence -> Type, r: I.Reviewed, decision: S.Decision) -> Type:
+  S.Decision{returned, result} = decision
+  {returned == r : I.Reviewed} & on_some(post, result)
+
 def exact(+cap: Nat, +e: {cap == L.pow2(64n) : Nat}, +os: Outs, +w: Int.U64, got: {I.total(os) == Some{w} : Maybe<&2, Int.U64>}, fit: N.lt(total(os), cap)) ->
   {Int.U64.to_nat(w) == total(os) : Nat}:
   +z = Int.U64.from_u32(0)
@@ -159,7 +163,6 @@ def difference(+a: Int.U64, +b: Int.U64, enough: N.le(Int.U64.to_nat(b), Int.U64
   {Int.U64.to_nat(Int.U64.sub(a, b)) == Nat.sub(Int.U64.to_nat(a), Int.U64.to_nat(b)) : Nat}:
   match a b:
     case Int.U64{+x} Int.U64{+y}: L.word_sub_nat(64n, x, y, enough)
-
 def checked_fee(ok: Bool, +v: Int.U64) -> {Proof.extract(I.total.next(ok, v), v) == v : Int.U64}:
   match ok:
     case True{}: {==}

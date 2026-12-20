@@ -1,6 +1,7 @@
 import Base
 import ../input.bend as Input
 import ./intent.bend as Intent
+import ./spend.bend as Spend
 import ./path.bend as Path
 import ../bitcoin/bitcoin.bend as Btc
 import ../bitcoin/bip32.bend as Bip
@@ -162,43 +163,33 @@ def script(tap: Bool, bound: Derive.Signer) -> IO(Addr.Script):
     case False{}:
       IO.try(Addr.Script, Btc.p2wpkh.script(Derive.public(bound)))
 
-def change(choice: Intent.Choice, root: Bip.Ext, out: Tx.TxOut) -> IO(Bool):
+def change(choice: Intent.Choice, root: Bip.Ext) -> IO(Spend.Derived):
   match choice:
     case Intent.Owned{+tap, pub, [+a, +b, +c, Bip.Step{1n, False{}}, +index]}:
-      Tx.TxOut{_, raw} = out
-      do IO<Bool>:
+      do IO<Spend.Derived>:
         child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive([a, b, c, Bip.Step{1n, False{}}, index], root))
         +bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(child))
         expected : Addr.Script <- script(tap, bound)
         key : List<&2, Nat> = List.drop(&2, Nat, Derive.public(bound), Bool.pick(Nat, tap, 1n, 0n))
-        return P.same(pub, key) && P.same(raw, Addr.script(expected))
+        return Spend.Single{pub, key, Addr.script(expected)}
     case _:
-      IO.pure(Bool, False{})
+      IO.pure(Spend.Derived, Spend.External{})
 
-def outputs(outs: List<&2, Tx.TxOut>, maps: List<&2, List<&2, P.Entry>>, +root: Bip.Ext, +fp: List<&2, Nat>, +coin: Nat) -> IO(List<&2, Bool>):
-  match outs maps:
-    case Nil{} Nil{}:
-      IO.pure(List<&2, Bool>, [])
-    case Con{out, rest} Con{+m, tail}:
+def outputs(maps: List<&2, List<&2, P.Entry>>, +root: Bip.Ext, +fp: List<&2, Nat>, +coin: Nat) -> IO(Spend.Keys):
+  match maps:
+    case Nil{}:
+      IO.pure(Spend.Keys, [])
+    case Con{+m, tail}:
       choice = tap.keys(P.out.tap_bip32_derivations(m), fp, segwit.keys(P.out.bip32_derivations(m), fp, Intent.Skip{}, coin), coin)
-      do IO<List<&2, Bool>>:
-        flag : Bool <- change(choice, root, out)
-        flags : List<&2, Bool> <- outputs(rest, tail, root, fp, coin)
-        return flag <> flags
-    case _ _:
-      IO.die(List<&2, Bool>, 1, "Wrong output count")
+      do IO<Spend.Keys>:
+        key : Spend.Derived <- change(choice, root)
+        keys : Spend.Keys <- outputs(tail, root, fp, coin)
+        return key <> keys
 
-type Prepared is Type:
-  Prepared{jobs: List<Job>, change: List<&2, Bool>}
-
-def prepare(+root: Bip.Ext, +fp: List<&2, Nat>, p: P.Psbt, reviewed: Intent.Reviewed, net: Addr.Network) -> IO(Prepared):
-  P.Psbt{_, ins, outs} = p
-  Intent.Reviewed{+plan, full} = reviewed
-  +coin = Path.coin_type(net)
-  do IO<Prepared>:
-    jobs : List<Job> <- prepare.inputs(ins, full, root, fp, plan, 0n, False{}, Intent.Coverage{False{}, False{}}, coin)
-    flags : List<&2, Bool> <- outputs(Intent.outputs(plan), outs, root, fp, coin)
-    return Prepared{jobs, flags}
+def prepare(root: Bip.Ext, fp: List<&2, Nat>, p: P.Psbt, reviewed: Intent.Reviewed, net: Addr.Network) -> IO(List<Job>):
+  P.Psbt{_, ins, _} = p
+  Intent.Reviewed{plan, full} = reviewed
+  prepare.inputs(ins, full, root, fp, plan, 0n, False{}, Intent.Coverage{False{}, False{}}, Path.coin_type(net))
 
 def tap.signature(t: Nat, sig: List<&2, Nat>) -> List<&2, Nat>:
   match t:
