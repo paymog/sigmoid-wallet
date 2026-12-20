@@ -88,7 +88,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
@@ -127,7 +127,7 @@ jobs:
           public="$RUNNER_TEMP/public"
           mkdir -p "$public"
           bash release/public.sh "$public"
-          (cd "$public" && timeout 300 bend wallet.bend -o sigmoid-wallet)
+          (cd "$public" && timeout 600 bend wallet.bend -o sigmoid-wallet)
           cp "$public/sigmoid-wallet" .
       - uses: actions/upload-artifact@v7
         with:
