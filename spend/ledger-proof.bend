@@ -1,74 +1,20 @@
 import Base
 import ./rules.bend as R
 import ./rules-proof.bend as RP
+import ./decimal-proof.bend as Decimal
 import bend-mathlib@0.8.0.0/bool.bend as B
 import ./ledger.bend as D
 import ./facts.bend as F
+import ./quote.bend as Q
 import bend-kit-int@0.2.0.0/int.bend as I
 import bend-kit-lemmas@0.1.5.1/lemmas.bend as L
 import bend-mathlib@0.8.0.0/nat.bend as N
 import bend-mathlib@0.8.0.0/string.bend as S
 
-# Adapted from bend-kit int/add-proof for the pinned hub types.
-def carry_test(c: Bool, +r: Nat, +a: Nat, +b: Nat, +m: Nat,
-  hr: N.lt(r, m), hb: N.lt(b, m),
-  +e: {Nat.add(r, L.scale(c, m)) == Nat.add(a, b) : Nat}) ->
-  {Nat.is_lt(r, a) == Bool.not(Nat.is_lt(Nat.add(a, b), m)) : Bool}:
-  match c:
-    case False{}:
-      +eq = Equal.trans(Nat, r, Nat.add(r, 0n), Nat.add(a, b), N.add_zero_sym(r), e)
-      +lt = L.lt_rw(Nat.add(a, b), r, m, Equal.sym(Nat, r, Nat.add(a, b), eq), hr)
-      %Equal.sym(Bool, Nat.is_lt(Nat.add(a, b), m), True{}, lt) :
-        {Nat.is_lt(r, a) == Bool.not(_) : Bool}
-      %Equal.sym(Nat, r, Nat.add(a, b), eq) : {Nat.is_lt(_, a) == False{} : Bool}
-      N.not_lt_of_le(a, Nat.add(a, b), N.le_add_right(a, b))
-    case True{}:
-      +lt = N.lt_of_add_lt_add_right(r, a, m,
-        L.lt_rw(Nat.add(r, m), Nat.add(a, b), Nat.add(a, m), e, N.add_lt_add_left(b, m, a, hb)))
-      +le : N.le(m, Nat.add(a, b)) = (
-        %e : N.le(m, _)
-        N.le_add_left(m, r)
-      )
-      %Equal.sym(Bool, Nat.is_lt(Nat.add(a, b), m), False{}, N.not_lt_of_le(m, Nat.add(a, b), le)) :
-        {Nat.is_lt(r, a) == Bool.not(_) : Bool}
-      lt
-
-def word_add_overflow(+n: Nat, +a: Word(n), +b: Word(n)) ->
-  {Cmp.is_lt(Word.cmp(n, Word.add(n, a, b), a)) ==
-    Bool.not(Nat.is_lt(Nat.add(Word.to_nat(n, a), Word.to_nat(n, b)), L.pow2(n))) : Bool}:
-  +res = Word.add(n, a, b)
-  %Equal.sym(Cmp, Word.cmp(n, res, a), Nat.cmp(Word.to_nat(n, res), Word.to_nat(n, a)),
-    L.word_cmp_nat(n, res, a)) : {Cmp.is_lt(_) ==
-    Bool.not(Nat.is_lt(Nat.add(Word.to_nat(n, a), Word.to_nat(n, b)), L.pow2(n))) : Bool}
-  carry_test(L.carry(n, a, b, False{}), Word.to_nat(n, res), Word.to_nat(n, a), Word.to_nat(n, b),
-    L.pow2(n), L.word_to_nat_lt(n, res), L.word_to_nat_lt(n, b), L.word_adc_nat(n, a, b, False{}))
 
 def value(w: Word(256n)) -> Nat:
   Word.to_nat(256n, w)
 
-def exact(+n: Nat, m: Maybe<&2, Word(n)>, p: Nat) -> Data:
-  match m:
-    case None{}:
-      N.le(L.pow2(n), p)
-    case Some{w}:
-      {Word.to_nat(n, w) == p : Nat}
-
-def checked(fit: Bool, +n: Nat, +a: Word(n), +b: Word(n),
-  +h: {Nat.is_lt(Nat.add(Word.to_nat(n, a), Word.to_nat(n, b)), L.pow2(n)) == fit : Bool}) ->
-  exact(n, I.Int.checked(n, (Bool.not(fit), Word.add(n, a, b))), Nat.add(Word.to_nat(n, a), Word.to_nat(n, b))):
-  match fit:
-    case True{}:
-      L.word_add_nat(n, a, b, h)
-    case False{}:
-      N.le_of_not_lt(Nat.add(Word.to_nat(n, a), Word.to_nat(n, b)), L.pow2(n), h)
-
-def addition(+n: Nat, +a: Word(n), +b: Word(n)) ->
-  exact(n, I.Int.checked(n, I.Int.add_ov(n, False{}, a, b)), Nat.add(Word.to_nat(n, a), Word.to_nat(n, b))):
-  +sum = Nat.add(Word.to_nat(n, a), Word.to_nat(n, b))
-  +fit = Nat.is_lt(sum, L.pow2(n))
-  %Equal.sym(Bool, Cmp.is_lt(Word.cmp(n, Word.add(n, a, b), a)), Bool.not(fit), word_add_overflow(n, a, b)) :
-    exact(n, I.Int.checked(n, (_, Word.add(n, a, b))), sum)
-  checked(fit, n, a, b, {==})
 
 def plus(+n: Nat, w: Word(n), m: Maybe<&2, Word(n)>) -> Maybe<&2, Word(n)>:
   match m:
@@ -77,14 +23,14 @@ def plus(+n: Nat, w: Word(n), m: Maybe<&2, Word(n)>) -> Maybe<&2, Word(n)>:
     case Some{b}:
       I.Int.checked(n, I.Int.add_ov(n, False{}, w, b))
 
-def accumulate(+n: Nat, +w: Word(n), +m: Maybe<&2, Word(n)>, +p: Nat, +h: exact(n, m, p)) ->
-  exact(n, plus(n, w, m), Nat.add(Word.to_nat(n, w), p)):
+def accumulate(+n: Nat, +w: Word(n), +m: Maybe<&2, Word(n)>, +p: Nat, +h: Decimal.exact(n, m, p)) ->
+  Decimal.exact(n, plus(n, w, m), Nat.add(Word.to_nat(n, w), p)):
   match m:
     case None{}:
       N.le_trans(L.pow2(n), p, Nat.add(Word.to_nat(n, w), p), h, N.le_add_left(p, Word.to_nat(n, w)))
     case Some{+b}:
-      %h : exact(n, plus(n, w, Some{b}), Nat.add(Word.to_nat(n, w), _))
-      addition(n, w, b)
+      %h : Decimal.exact(n, plus(n, w, Some{b}), Nat.add(Word.to_nat(n, w), _))
+      Decimal.addition(n, w, b)
 
 def same_add(+w: Word(256n), +m: Maybe<&2, Word(256n)>) -> {plus(256n, w, m) == F.add(w, m) : Maybe<&2, Word(256n)>}:
   match m:
@@ -93,9 +39,9 @@ def same_add(+w: Word(256n), +m: Maybe<&2, Word(256n)>) -> {plus(256n, w, m) == 
     case Some{_}:
       {==}
 
-def add(+w: Word(256n), +m: Maybe<&2, Word(256n)>, +p: Nat, +h: exact(256n, m, p)) ->
-  exact(256n, F.add(w, m), Nat.add(value(w), p)):
-  %same_add(w, m) : exact(256n, _, Nat.add(value(w), p))
+def add(+w: Word(256n), +m: Maybe<&2, Word(256n)>, +p: Nat, +h: Decimal.exact(256n, m, p)) ->
+  Decimal.exact(256n, F.add(w, m), Nat.add(value(w), p)):
+  %same_add(w, m) : Decimal.exact(256n, _, Nat.add(value(w), p))
   accumulate(256n, w, m, p, h)
 
 def contribution(yes: Bool, w: Word(256n), rest: Nat) -> Nat:
@@ -113,15 +59,15 @@ def total(xs: D.Entries, +id: String, +now: Nat) -> Nat:
       contribution(Bool.and(String.eq(D.target(name, fee), id), D.active(t, now)), fee,
         contribution(Bool.and(String.eq(name, id), D.active(t, now)), w, total(rest, id, now)))
 
-def include(+yes: Bool, +w: Word(256n), +m: Maybe<&2, Word(256n)>, +p: Nat, +h: exact(256n, m, p)) ->
-  exact(256n, D.include(yes, w, m), contribution(yes, w, p)):
+def include(+yes: Bool, +w: Word(256n), +m: Maybe<&2, Word(256n)>, +p: Nat, +h: Decimal.exact(256n, m, p)) ->
+  Decimal.exact(256n, D.include(yes, w, m), contribution(yes, w, p)):
   match yes:
     case True{}:
       add(w, m, p, h)
     case False{}:
       h
 
-def used(+xs: D.Entries, +id: String, +t: Nat) -> exact(256n, D.used(xs, id, t), total(xs, id, t)):
+def used(+xs: D.Entries, +id: String, +t: Nat) -> Decimal.exact(256n, D.used(xs, id, t), total(xs, id, t)):
   match xs:
     case Nil{}:
       L.word_zero_nat(256n)
@@ -148,12 +94,12 @@ def compare(+ok: Bool) -> {appended(D.compare(ok)) == ok : Bool}:
     case False{}:
       {==}
 
-def overflow(+n: Nat, +p: Nat, +cap: Word(n), +h: exact(n, None{}, p)) ->
+def overflow(+n: Nat, +p: Nat, +cap: Word(n), +h: Decimal.exact(n, None{}, p)) ->
   {False{} == Nat.is_le(p, Word.to_nat(n, cap)) : Bool}:
   Equal.sym(Bool, Nat.is_le(p, Word.to_nat(n, cap)), False{}, N.not_le_of_lt(Word.to_nat(n, cap), p,
     N.lt_of_lt_of_le(Word.to_nat(n, cap), L.pow2(n), p, L.word_to_nat_lt(n, cap), h)))
 
-def check(+m: Maybe<&2, Word(256n)>, +p: Nat, +cap: Word(256n), +h: exact(256n, m, p)) ->
+def check(+m: Maybe<&2, Word(256n)>, +p: Nat, +cap: Word(256n), +h: Decimal.exact(256n, m, p)) ->
   {appended(D.check(m, cap)) == Nat.is_le(p, value(cap)) : Bool}:
   match m:
     case None{}:
@@ -552,13 +498,17 @@ def final_word(+s: String, +ok: {word(s) == True{} : Bool}) -> {String.split(s, 
 def readable(e: D.Entry) -> Type:
   D.Entry{+t, id, +w, +fee, code} = e
   ({word(Nat.show(t)) == True{} : Bool} & {word(id) == True{} : Bool}) &
-  (({word(F.decimal(w)) == True{} : Bool} & {word(F.decimal(fee)) == True{} : Bool} & {word(code) == True{} : Bool}) &
-  ({Nat.read(Nat.show(t)) == Some{t} : Maybe<&2, Nat>} & {R.limit(F.decimal(w)) == Some{w} : Maybe<&2, Word(256n)>} & {R.limit(F.decimal(fee)) == Some{fee} : Maybe<&2, Word(256n)>}))
+  {word(F.decimal(w)) == True{} : Bool} & {word(F.decimal(fee)) == True{} : Bool} & {word(code) == True{} : Bool}
 
-def entry(+e: D.Entry, h: readable(e)) -> {D.entry(String.split(D.line(e), ' ')) == Some{e} : Maybe<&2, D.Entry>}:
+def short_time(e: D.Entry) -> Data:
+  D.Entry{t, _, _, _, _} = e
+  N.le(String.length(Nat.show(t)), 10n)
+
+def entry(+e: D.Entry, h: readable(e), size: short_time(e)) -> {D.entry(String.split(D.line(e), ' ')) == Some{e} : Maybe<&2, D.Entry>}:
   match e:
     case D.Entry{+t, +id, +w, +fee, +code}:
-      ((ht, hi), ((hw, hf, hc), (rt, rw, rf))) = h
+      ((ht, hi), hw, hf, hc) = h
+      +rt = Decimal.timestamp(t, size)
       +a = Nat.show(t)
       +b = F.decimal(w)
       +c = F.decimal(fee)
@@ -569,8 +519,8 @@ def entry(+e: D.Entry, h: readable(e)) -> {D.entry(String.split(D.line(e), ' '))
       +x : D.Entry = D.Entry{t, id, w, fee, code}
       %Equal.sym(RP.Lines, String.split(D.line(x), ' '), [a, id, b, c, code], r) : {D.entry(_) == Some{x} : Maybe<&2, D.Entry>}
       %Equal.sym(Maybe<&2, Nat>, Nat.read(a), Some{t}, rt) : {D.fields(_, id, R.limit(b), R.limit(c), code) == Some{x} : Maybe<&2, D.Entry>}
-      %Equal.sym(Maybe<&2, Word(256n)>, R.limit(b), Some{w}, rw) : {D.fields(Some{t}, id, _, R.limit(c), code) == Some{x} : Maybe<&2, D.Entry>}
-      %Equal.sym(Maybe<&2, Word(256n)>, R.limit(c), Some{fee}, rf) : {D.fields(Some{t}, id, Some{w}, _, code) == Some{x} : Maybe<&2, D.Entry>}
+      %Equal.sym(Maybe<&2, Word(256n)>, R.limit(b), Some{w}, Decimal.roundtrip(w)) : {D.fields(Some{t}, id, _, R.limit(c), code) == Some{x} : Maybe<&2, D.Entry>}
+      %Equal.sym(Maybe<&2, Word(256n)>, R.limit(c), Some{fee}, Decimal.roundtrip(fee)) : {D.fields(Some{t}, id, Some{w}, _, code) == Some{x} : Maybe<&2, D.Entry>}
       {==}
 
 def numbers(xs: D.Entries) -> Type:
@@ -587,19 +537,30 @@ def full(+xs: D.Entries, +s: String, +ss: RP.Lines) -> {List.is_empty(&2, String
     case +e <> +rest:
       full(rest, D.line(e), s <> ss)
 
-def decode(+xs: D.Entries, +s: String, +ss: RP.Lines, h: numbers(xs)) ->
+def decode(+xs: D.Entries, +s: String, +ss: RP.Lines, h: numbers(xs), +seen: Map<&2, Unit>, +ok: {D.valid(xs, seen) == True{} : Bool}) ->
   {D.decode(D.lines(xs, s <> ss), Some{[]}) == D.decode(s <> ss, Some{xs}) : Maybe<&2, D.Entries>}:
   match xs:
     case Nil{}:
       {==}
-    case +e <> +rest:
+    case D.Entry{+t, +id, +w, +fee, +code} <> +rest:
       (head, tail) = h
+      +e : D.Entry = D.Entry{t, id, w, fee, code}
+      +next = Map.put(&2, Unit, seen, code, Unit{})
+      +left = R.hex(code, 64n) && Q.identified(String.split(id, ':'))
+      +short = Nat.is_le(String.length(Nat.show(t)), 10n)
+      +ordered = Nat.is_le(D.last(rest), t)
+      +fresh = D.unseen(Map.has(&2, Unit, seen, code))
+      +valid = D.valid(rest, next)
+      +prefix = B.eq_true_of_and_left(((left && short) && ordered) && fresh, valid, ok)
+      +bound = B.eq_true_of_and_right(left, short, B.eq_true_of_and_left(left && short, ordered,
+        B.eq_true_of_and_left((left && short) && ordered, fresh, prefix)))
+      +remaining = B.eq_true_of_and_right(((left && short) && ordered) && fresh, valid, ok)
       +line = D.line(e)
       +before = D.lines(rest, line <> s <> ss)
       +read = D.entry(String.split(line, ' '))
       Equal.trans(Maybe<&2, D.Entries>, D.decode(before, Some{[]}), D.decode(line <> s <> ss, Some{rest}),
-        D.decode(s <> ss, Some{e <> rest}), decode(rest, line, s <> ss, tail),
-        Equal.cong(Maybe<&2, D.Entry>, Maybe<&2, D.Entries>, m => D.decode(s <> ss, D.push(m, Some{rest})), read, Some{e}, entry(e, head)))
+        D.decode(s <> ss, Some{e <> rest}), decode(rest, line, s <> ss, tail, next, remaining),
+        Equal.cong(Maybe<&2, D.Entry>, Maybe<&2, D.Entries>, m => D.decode(s <> ss, D.push(m, Some{rest})), read, Some{e}, entry(e, head, bound)))
 
 law roundtrip:
   for +xs: D.Entries
@@ -613,7 +574,7 @@ def roundtrip(xs, ok, safe, proof):
   +ls = D.lines(xs, [""])
   +joined = RP.nonempty(ls, safe, full(xs, "", []))
   %Equal.sym(RP.Lines, String.lines(s), ls, joined) : {D.verify(D.decode(_, Some{[]}), s) == Some{xs} : Maybe<&2, D.Entries>}
-  %Equal.sym(Maybe<&2, D.Entries>, D.decode(ls, Some{[]}), Some{xs}, decode(xs, "", [], proof)) : {D.verify(_, s) == Some{xs} : Maybe<&2, D.Entries>}
+  %Equal.sym(Maybe<&2, D.Entries>, D.decode(ls, Some{[]}), Some{xs}, decode(xs, "", [], proof, MTip{}, ok)) : {D.verify(_, s) == Some{xs} : Maybe<&2, D.Entries>}
   %Equal.sym(Bool, D.valid(xs, MTip{}), True{}, ok) : {D.accept(Bool.and(_, String.eq(s, s)), xs) == Some{xs} : Maybe<&2, D.Entries>}
   %S.eq_refl_sym(s) : {D.accept(_, xs) == Some{xs} : Maybe<&2, D.Entries>}
   {==}

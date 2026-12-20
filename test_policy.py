@@ -269,10 +269,21 @@ class Policy(unittest.TestCase):
         self.assertNotEqual(self.enroll(RULES).returncode, 0)
         self.assertEqual(self.path.read_bytes(), text.encode())
 
+    def test_decimal_boundary(self):
+        for value in ('01', str(2**256), '1' * 79, '1' * 257):
+            with self.subTest(value=value):
+                self.assertNotEqual(self.enroll(RULES.replace('5000', value), '--replace').returncode, 0)
+        self.assertFalse(self.path.exists())
+        text = RULES.replace('5000', str(2**256 - 1))
+        result = self.enroll(text)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, hashlib.sha256(text.encode()).hexdigest().encode() + b'\n')
+        self.assertEqual(self.path.read_bytes(), text.encode())
+
     def test_invalid(self):
         for old, new in [('fee 5000', 'fee 5000\nfee 1'), ('transfer', 'swap'),
                          ('second -', 'second -\n' + RULES[RULES.index('asset '):].strip().replace('100000', '1')),
-                         ('5000', '-1'), ('5000', '01'), ('5000', str(2**256)), ('5000', '0.5'),
+                         ('5000', '-1'), ('5000', '0.5'),
                          ('version 1', 'version 0'), ('version 1', 'version 2'), ('fee ', 'fee  '),
                          ('fee ', 'tax '), ('\n', '\r\n'), ('any', 'bob,bob'), ('any', 'bob,alice'),
                          ('any', 'any,bob'), ('second -', 'second 5'), ('btc:signet', 'BTC'),

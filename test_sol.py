@@ -6,7 +6,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from solders.compute_budget import set_compute_unit_price
+from solders.compute_budget import request_heap_frame, set_compute_unit_limit, set_compute_unit_price
 from solders.hash import Hash
 from solders.message import Message
 from solders.pubkey import Pubkey
@@ -101,7 +101,87 @@ second 99999
         denied(command(review, later), b'daily limit exceeded')
 
 
+def check_cost(test, args, data, fee, invalid, mint=None, variant=None):
+    with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SIGMOID_HOME=tmp + '/state'):
+        review = ['sol', 'review', *args[2:]]
+        source = Path(tmp) / 'rules'
+        daily = fee if mint else fee + 1
+        rules = f'''version 1
+network sol:devnet
+signer {PAYER.decode()}
+fee {fee}
+currency -
+fiat-payment -
+fiat-fee -
+approver -
+asset sol:devnet:native
+action transfer
+recipients any
+payment 1
+daily {daily}
+second -
+'''
+        if mint:
+            rules += f'''asset sol:devnet:spl:{mint}
+action transfer
+recipients any
+payment 1
+daily 10
+second -
+'''
+
+        def enroll(cap):
+            source.write_text(rules.replace(f'fee {fee}', f'fee {cap}'))
+            result = command(['policy', 'enroll', str(source), '--replace'])
+            test.assertEqual(result.returncode, 0, result.stderr)
+
+        def refused(packet, reason=b''):
+            result = command(review, packet)
+            test.assertNotEqual(result.returncode, 0, result.stderr)
+            test.assertFalse(result.stdout)
+            test.assertIn(reason, result.stderr)
+
+        refused(data)
+        enroll(fee - 1)
+        refused(data, b'fee exceeds cap')
+        enroll(fee)
+        for packet in invalid:
+            refused(packet)
+        if variant:
+            result = command(review, variant)
+            test.assertEqual(result.returncode, 0, result.stderr)
+        preview = command(review, data)
+        test.assertEqual(preview.returncode, 0, preview.stderr)
+        result = command([*args, '--approve', preview.stdout.decode().strip()], data)
+        test.assertEqual(result.returncode, 0, result.stderr)
+        test.assertEqual(preview.stderr, result.stderr + b'Spending policy: allowed\n')
+        signed = Transaction.from_bytes(base64.b64decode(result.stdout))
+        signed.verify()
+        test.assertEqual(bytes(signed.message), base64.b64decode(data.removeprefix(b'spl:'))[65:])
+        log = Path(tmp) / 'state' / 'usage' / f'{PAYER.decode()}.log'
+        test.assertEqual(log.read_text().split()[2:4], ['1', str(fee)])
+        if variant:
+            refused(variant, b'daily limit exceeded')
+
+
 class Solana(unittest.TestCase):
+    def test_priority_fee(self):
+        payer = Pubkey.from_string(PAYER.decode())
+        ix = transfer(TransferParams(from_pubkey=payer, to_pubkey=Pubkey.from_string(BLOCKHASH), lamports=1))
+
+        def packet(*prefix):
+            msg = Message.new_with_blockhash([*prefix, ix], payer, Hash.from_string(BLOCKHASH))
+            return base64.b64encode(bytes(Transaction.new_unsigned(msg)))
+
+        limit = set_compute_unit_limit(200000)
+        price = set_compute_unit_price(6)
+        data = packet(limit, price)
+        check_cost(self, SIGN, data, 5002, [
+            packet(price), packet(limit, limit), packet(limit, price, price),
+            packet(limit, request_heap_frame(32768)), packet(limit, set_compute_unit_price(11)),
+            packet(limit, set_compute_unit_price(2**64 - 1)),
+        ], variant=packet(limit, set_compute_unit_price(5)))
+
     def test_policy(self):
         def packet(second, dest=1, version=False):
             msg = bytearray(MESSAGE)

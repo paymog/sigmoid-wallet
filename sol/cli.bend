@@ -5,6 +5,8 @@ import ./policy.bend as Spend
 import ../spend/attest.bend as Attest
 import ../spend/decision.bend as G
 import ../spend/facts.bend as F
+import ../spend/state.bend as State
+import ../spend/rules.bend as Rules
 import ./build.bend as Build
 import ./wire.bend as Wire
 import ./message.bend as Message
@@ -74,18 +76,63 @@ def review.request(+mode: Policy.Mode, scope: String, +hash: String, text: Strin
   Message.bind_hash(IO(Unit), request, hash, _ => IO.die(Unit, 1, "Recent blockhash does not match --blockhash"),
     message => payer => lines => approve(mode, scope, hash, text, Keys.for_sign(Build.Bytes, mode, secret), message, payer, lines, seed, facts))
 
-def review.dispatch(token: Bool, mode: Policy.Mode, +scope: String, hash: String, text: String, +message: Build.Bytes, seed: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
-  match token bound:
-    case True{} Derive.Signer{secret, pub}:
-      do IO<Unit>:
-        +t : T.Transfer <- Checked.candidate(message, pub)
-        request : Message.Request <- Input.require(Message.Request, T.request(message, t), "Invalid SPL program, accounts or instruction")
-        review.request(mode, scope ++ ":spl", hash, text, seed, secret, request, payer => Spend.spl(scope, payer, t))
-    case False{} Derive.Signer{secret, +pub}:
+def extra(network: String, +payer: Build.Bytes, +create: Bool, budget: Spend.Budget) -> IO(Word(256n)):
+  do IO<Word(256n)>:
+    rules : Maybe<&2, Rules.Rules> <- State.load(Message.address(payer), Some{network})
+    _: Rules.Rules <- Input.require(Rules.Rules, rules, "Extra Solana instructions require a spending policy")
+    +tip : Word(256n) <- Input.require(Word(256n), Spend.surcharge(budget), "Solana priority fee overflow")
+    +rent : Word(256n) = Spend.rent(create)
+    +cost : Word(256n) <- Input.require(Word(256n), F.add(Spend.fee(), F.add(rent, Some{tip})), "Solana fee overflow")
+    IO.print_err("Priority fee: " ++ F.decimal(tip) ++ " lamports")
+    IO.print_err("Account rent bound: " ++ F.decimal(rent) ++ " lamports")
+    IO.print_err("Total fee bound: " ++ F.decimal(cost) ++ " lamports")
+    return cost
+
+def review.native(layout: Maybe<&2, Spend.Native>, mode: Policy.Mode, +scope: String, hash: String, text: String, +message: Build.Bytes, seed: Build.Bytes, secret: Build.Bytes, +pub: Build.Bytes) -> IO(Unit):
+  match layout:
+    case None{}:
       do IO<Unit>:
         +rows : List<&2, Message.Transfer> <- Input.accepted(List<&2, Message.Transfer>, Message.parse(message, pub))
         request : Message.Request <- Input.accepted(Message.Request, Message.request(message, pub, rows))
-        review.request(mode, scope, hash, text, seed, secret, request, payer => Spend.native(scope, payer, rows))
+        review.request(mode, scope, hash, text, seed, secret, request, payer => Spend.native(scope, payer, rows, Spend.fee()))
+    case Some{+x}:
+      Spend.Layout{_, _, _, _, _, budget, _, _} = x
+      do IO<Unit>:
+        Input.check(Message.same(message, Spend.extended(x)), "Invalid Solana compute budget")
+        +rows : List<&2, Message.Transfer> <- Input.accepted(List<&2, Message.Transfer>, Message.parse(Spend.plain(x), pub))
+        request : Message.Request <- Input.accepted(Message.Request, Message.request(message, pub, rows))
+        cost : Word(256n) <- extra(scope, pub, False{}, budget)
+        review.request(mode, scope, hash, text, seed, secret, request, payer => Spend.native(scope, payer, rows, cost))
+
+def review.token(extended: Bool, mode: Policy.Mode, +scope: String, hash: String, text: String, +message: Build.Bytes, seed: Build.Bytes, secret: Build.Bytes, +pub: Build.Bytes) -> IO(Unit):
+  match extended:
+    case False{}:
+      do IO<Unit>:
+        +t : T.Transfer <- Checked.candidate(message, pub)
+        request : Message.Request <- Input.require(Message.Request, T.request(message, t), "Invalid SPL program, accounts or instruction")
+        review.request(mode, scope ++ ":spl", hash, text, seed, secret, request, payer => Spend.spl(scope, payer, t, Spend.fee()))
+    case True{}:
+      do IO<Unit>:
+        +n : Nat <- Input.require(Nat, List.get(&2, Nat, message, 3n), "Missing SPL accounts")
+        Input.check(Nat.is_le(7n, n) && Nat.is_le(n, 9n), "Expected a single SPL TransferChecked")
+        +block : Nat = Nat.add(4n, Nat.mul(n, 32n))
+        +end : Nat = List.length(&2, Nat, message)
+        decimals : Nat <- Input.require(Nat, List.get(&2, Nat, message, Nat.sub(end, 1n)), "Missing decimals")
+        units : Build.Bytes = List.take(&2, Nat, List.drop(&2, Nat, message, Nat.sub(end, 9n)), 8n)
+        +t : T.Transfer <- Checked.transfer(pub, T.key(message, 100n), T.key(message, 132n), T.key(message, block), units, decimals)
+        +b : Spend.Budget = Spend.budget(List.drop(&2, Nat, message, 33n+block))
+        +c : Spend.Creation = Spend.token_creation(n, end, Spend.count(b))
+        Input.check(Message.same(message, Spend.token_message(t, c, b)), "Invalid SPL program, accounts or instruction")
+        cost : Word(256n) <- extra(scope, pub, Spend.creates(c), b)
+        request : Message.Request = Message.Request{message, Message.address(pub), T.lines(t)}
+        review.request(mode, scope ++ ":spl", hash, text, seed, secret, request, payer => Spend.spl(scope, payer, t, cost))
+
+def review.dispatch(token: Bool, mode: Policy.Mode, scope: String, hash: String, text: String, +message: Build.Bytes, seed: Build.Bytes, bound: Derive.Signer) -> IO(Unit):
+  match token bound:
+    case True{} Derive.Signer{secret, pub}:
+      review.token(Nat.is_lt(246n, List.length(&2, Nat, message)), mode, scope, hash, text, message, seed, secret, pub)
+    case False{} Derive.Signer{secret, pub}:
+      review.native(Spend.layout(message), mode, scope, hash, text, message, seed, secret, pub)
 
 def run(mode: Maybe<&2, Policy.Mode>, mainnet: Bool, +hash: String, path: String) -> IO(Unit):
   match mode:

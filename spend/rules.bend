@@ -76,10 +76,8 @@ def identity(+s: String) -> Bool:
 def hex(+s: String, n: Nat) -> Bool:
   Nat.is_eq(String.length(s), n) && all(+c => Char.is_digit(c) || String.contains("abcdef", SCon{c, ""}), s)
 
-def uint(+s: String) -> Bool:
-  +n = String.length(s)
-  Bool.not(String.is_empty(s)) && (String.eq(s, "0") || Bool.not(String.starts_with(s, "0"))) && all(Char.is_digit, s) &&
-    (Nat.is_lt(n, 78n) || (Nat.is_eq(n, 78n) && String.is_le(s, "115792089237316195423570985008687907853269984665640564039457584007913129639935")))
+def decimal_text(+s: String) -> Bool:
+  Bool.not(String.is_empty(s)) && (String.eq(s, "0") || Bool.not(String.starts_with(s, "0"))) && all(Char.is_digit, s)
 
 def read_units(ok: Bool, s: String) -> Maybe<&2, Word(256n)>:
   match ok:
@@ -89,7 +87,10 @@ def read_units(ok: Bool, s: String) -> Maybe<&2, Word(256n)>:
       Int.Int.read(256n, False{}, 10, s)
 
 def limit(+s: String) -> Maybe<&2, Word(256n)>:
-  read_units(uint(s), s)
+  read_units(Bool.and(decimal_text(s), Nat.is_le(String.length(s), 256n)), s)
+
+def uint(s: String) -> Bool:
+  Maybe.is_some(&2, Word(256n), limit(s))
 
 def amount(u: Units) -> Maybe<&2, Word(256n)>:
   Units{s} = u
