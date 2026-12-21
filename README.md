@@ -25,7 +25,7 @@ You can also use the signer alone with a supported request from another tool. Th
 
 ## Backend capabilities
 
-Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Only `cli-signer` signs. There is no agent interface. Show simulation, signing and confirmation separately.
+Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Use `cli-view` for [read-only JSON results](#read-wallet-results-as-json). Only `cli-signer` signs. There is no agent interface. Show simulation, signing and confirmation separately.
 
 Operations name `sigmoid-wallet` commands. For account chains, preparation also exports the request. Submission reads the signed return and can send it. Recovery needs a public profile before sync. Read `limits` and the [verification matrix](VERIFICATION.md) before displaying a safety claim. A proof covers only the cited decision and its premises.
 
@@ -97,11 +97,11 @@ independently trusted source. Do not use the downloaded manifest to choose them.
 Install Cosign 3.1.7 before disconnecting. The Linux x86-64 binary's SHA-256 is
 `51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe`.
 
-Transfer `sigmoid`, `sigmoid-wallet`, their two `.json` manifests,
+Transfer `sigmoid`, `sigmoid-wallet`, `sigmoid-view`, their three `.json` manifests,
 `capabilities.json`, `provenance.json` and `provenance.sigstore.json` to a new directory named
 `download`. Set `TAG` and `REVISION` to the expected values. Run
-`python3 release/verify.py download "$TAG" "$REVISION"` before making either
-binary executable. Stop on any error. The signed provenance binds the five
+`python3 release/verify.py download "$TAG" "$REVISION"` before making any
+binary executable. Stop on any error. The signed provenance binds the seven
 SHA-256 checksums to the source revision and tag. The bundled proof and pinned
 Sigstore root verify the GitHub issuer, release workflow on main, manual trigger
 and commit without a network connection. An outdated root requires a reviewed
@@ -118,7 +118,7 @@ To reproduce the Linux x86-64 binaries, check out the exact revision on a clean
 Linux x86-64 host with AVX, Docker, Python 3.12, Git, curl and tar. From the
 repository root, run `python3 -m release.reproduce dist` with a new output path.
 The command downloads and checks the pinned inputs twice. It compiles in fresh
-containers without network access and compares both binaries and their JSON
+containers without network access and compares all three binaries and their JSON
 manifests in `dist/first` and `dist/second`. On mismatch, inspect the reported
 byte offset and digests. This comparison does not cover other targets or the
 shared libraries loaded at runtime.
@@ -630,6 +630,7 @@ CI also runs the native CLI through a pseudo-terminal with public test phrases. 
 ```sh
 bend sigmoid.bend -o sigmoid && \
   bend wallet.bend -o sigmoid-wallet && \
+  bend view.bend -o sigmoid-view && \
   bend usage-check.bend -o usage-check && \
   bend gate-check.bend -o gate-check && \
   python3.12 -m venv /tmp/sigmoid-tests && \

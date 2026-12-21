@@ -1,0 +1,208 @@
+import json
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+
+from check import BINARY, PHRASE
+from test_profiles import ETH, PATH
+from test_wallet import wallet
+
+
+BIG = '9007199254740993'
+ODD = 'a"\\\nλ'
+
+
+def view(*args):
+    return subprocess.run([BINARY.with_name('sigmoid-view'), *args], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=5)
+
+
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('duplicate field')
+    return obj
+
+
+def reject(number):
+    raise ValueError(number)
+
+
+class Results(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.db = Path(tmp.name) / 'wallet.db'
+        self.args = ('--db', str(self.db))
+        self.assertEqual(wallet(*self.args, 'list').returncode, 0)
+
+    def result(self, command, *args, error=None):
+        before = self.db.read_bytes()
+        proc = view(*self.args, command, *args)
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertEqual(proc.returncode == 0, error is None, proc)
+        self.assertTrue(proc.stdout.endswith(b'\n'), proc)
+        self.assertEqual(proc.stdout.count(b'\n'), 1)
+        self.assertEqual(proc.stderr, b'')
+        doc = json.loads(proc.stdout, object_pairs_hook=unique, parse_float=reject, parse_constant=reject)
+        version = doc.pop('version')
+        self.assertIs(type(version), int)
+        self.assertEqual(version, 1)
+        self.assertIs(doc.pop('ok'), error is None)
+        self.assertEqual(doc.pop('command'), command)
+        body = doc.pop('error' if error else 'result')
+        self.assertFalse(doc)
+        self.assertIsInstance(body, dict)
+        # Version is the only numeric field on the wire.
+        json.loads(json.dumps(body), parse_int=reject)
+        if error:
+            self.assertEqual(set(body), {'code', 'message'})
+            self.assertEqual(body['code'], error)
+            self.assertTrue(body['message'])
+        return body
+
+    def test_isolated_reader(self):
+        root = BINARY.parent
+        allowed = {'view.bend', 'wallet/result.bend', 'wallet/results.bend', 'wallet/queries.bend'}
+        todo = [root / 'view.bend']
+        seen = set()
+        while todo:
+            path = todo.pop()
+            if path in seen:
+                continue
+            seen.add(path)
+            self.assertIn(str(path.relative_to(root)), allowed)
+            for module in re.findall(r'^\s*import\s+(\S+)', path.read_text(), re.MULTILINE):
+                if module.startswith('.'):
+                    todo.append((path.parent / module).resolve())
+                else:
+                    self.assertIn(module.split('@')[0], {'Base', 'bend-kit-bytes', 'bend-kit-json', 'bend-kit-sqlite'})
+
+    def test_help(self):
+        before = self.db.read_bytes()
+        proc = view('--help')
+        self.assertEqual(proc.returncode, 0, proc)
+        doc = json.loads(proc.stdout, object_pairs_hook=unique, parse_float=reject, parse_constant=reject)
+        self.assertEqual(doc, {'version': 1, 'ok': True, 'command': 'help', 'result': doc['result']})
+        self.assertIn('sigmoid-view --db FILE', doc['result']['usage'])
+        self.assertCountEqual(doc['result']['commands'], ['list', 'balance', 'history', 'utxos', 'status',
+                              'evm-show', 'evm-token-show', 'sol-show', 'sol-token-show', 'hyper-show'])
+        self.assertEqual(self.db.read_bytes(), before)
+
+    def test_profiles(self):
+        self.assertEqual(self.result('list'), {'profiles': []})
+        self.assertEqual(wallet(*self.args, 'create', 'alice', 'eth', '--network', 'sepolia', ETH,
+                                '--path', PATH).stdout, f'v1:eth:sepolia:{ETH}:{PATH}\n'.encode())
+        self.assertEqual(wallet(*self.args, 'select', 'alice', 'eth', '--network', 'sepolia').returncode, 0)
+        self.assertEqual(wallet(*self.args, 'list').stdout, f'* alice v1:eth:sepolia:{ETH}:{PATH}\n'.encode())
+        self.assertEqual(self.result('list')['profiles'], [dict(name='alice', chain='eth', network='sepolia',
+                         asset='evm:11155111:native', address=ETH, path=PATH, selected=True)])
+        self.result('evm-show', 'alice', error='not_found')
+        with sqlite3.connect(self.db) as db:
+            db.execute('UPDATE profiles SET name=?', (ODD,))
+        self.assertEqual(self.result('list')['profiles'][0]['name'], ODD)
+
+    def test_reject_before_storage(self):
+        for cmd in ('prepare', 'evm-submit', 'select', 'receive', 'import', 'btc', 'sol-sync', 'hyper-status'):
+            self.result(cmd, 'alice', error='unsupported')
+        for secret in (PHRASE, 'xprv' + 'a'*107, 'tprv' + 'b'*107):
+            self.assertNotIn(secret, str(self.result('balance', secret, error='usage')))
+            self.assertNotIn(secret, str(self.result('evm-token-show', 'alice', secret, error='usage')))
+        self.result('list', 'extra', error='usage')
+        self.db.unlink()
+        proc = view(*self.args, 'create', 'alice', 'eth', '--network', 'sepolia', ETH, '--path', PATH)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(json.loads(proc.stdout)['error']['code'], 'unsupported')
+        self.assertFalse(self.db.exists())
+
+    def test_storage_error(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute('PRAGMA writable_schema=ON')
+            db.execute("INSERT INTO sqlite_master(type,name,tbl_name,rootpage,sql) VALUES('table',?,?,0,'bad sql')", (ODD, ODD))
+        self.assertIn(ODD, self.result('list', error='storage')['message'])
+
+    def test_bitcoin(self):
+        with sqlite3.connect(self.db) as db:
+            db.executescript('''
+                INSERT INTO profiles VALUES('alice','btc','signet','address','path');
+                CREATE TABLE checkpoints(name,tip);
+                INSERT INTO checkpoints VALUES('alice','tip');
+                CREATE TABLE ledger(name,txid,vout,sats,address,depth,status,spender);
+                INSERT INTO ledger VALUES('alice','a',0,15,'addr',4,'confirmed',NULL),
+                    ('alice','b',1,20,'addr',3,'confirmed',NULL),('alice','c',2,7,'addr',2,'spent','d');
+                CREATE TABLE reservations(network,txid,vout,plan);
+                INSERT INTO reservations VALUES('signet','b',1,'plan');
+                CREATE TABLE tracked(name,txid,inputs,prior,depth,pool,rival,confirmed);
+                INSERT INTO tracked VALUES('alice','a','[]',0,4,0,NULL,0);
+            ''')
+        balance = self.result('balance', 'alice')
+        self.assertEqual(balance, dict(name='alice', chain='btc', network='signet', asset='btc:signet',
+                                      observation={'hash': 'tip'}, complete=True, reason=None, spendable='15'))
+        with sqlite3.connect(self.db) as db:
+            db.executescript("CREATE TABLE frozen(name,point); INSERT INTO frozen VALUES('alice','a:0');")
+        self.assertEqual(self.result('balance', 'alice')['spendable'], '0')
+        outputs = self.result('history', 'alice')['outputs']
+        self.assertEqual([row['state'] for row in outputs], ['frozen', 'reserved', 'spent'])
+        self.assertIsNone(outputs[0]['spender'])
+        self.assertEqual(outputs[2]['spender'], 'd')
+        self.assertEqual(self.result('utxos', 'alice')['outputs'], outputs[:2])
+        self.assertEqual(self.result('status', 'alice', 'a')['state'], 'mined')
+        self.result('status', 'alice', 'unknown', error='not_found')
+        self.assertEqual(wallet(*self.args, 'balance', 'alice').stdout, b'Snapshot: tip\nSpendable: 0 sat\n')
+        self.assertEqual(wallet(*self.args, 'status', 'alice', 'a').stdout, b'Snapshot: tip\na mined 4\n')
+
+    def test_accounts(self):
+        with sqlite3.connect(self.db) as db:
+            db.executescript(f'''
+                INSERT INTO profiles VALUES('alice','eth','sepolia','a','p'),('bob','sol','devnet','b','p'),('cat','hype','testnet','c','p');
+                CREATE TABLE evm_accounts(name,genesis,tip,balance,nonce,base,coverage);
+                INSERT INTO evm_accounts VALUES('alice','root','tip','{BIG}','7','8','incomplete');
+                CREATE TABLE evm_blocks(name,height,hash);
+                INSERT INTO evm_blocks VALUES('alice',{BIG},'tip');
+                CREATE TABLE evm_transfers(name,height,idx,txid,sender,recipient,wei);
+                INSERT INTO evm_transfers VALUES('alice',{BIG},1,'hash','a',NULL,'{BIG}');
+                CREATE TABLE erc20(name,id,domain,genesis,contract,scale,units,block);
+                INSERT INTO erc20 VALUES('alice','coin','eth:sepolia','root','0x{'ab'*20}','-','{BIG}','older');
+                CREATE TABLE sol_accounts(name,balance,hash,expiry,coverage);
+                INSERT INTO sol_accounts VALUES('bob','{BIG}','block','{BIG}','complete');
+                CREATE TABLE sol_history(name,idx,signature,slot,status);
+                INSERT INTO sol_history VALUES('bob',1,'sig',{BIG},'ok');
+                CREATE TABLE spl(name,id,network,mint,account,scale,units);
+                INSERT INTO spl VALUES('bob','coin','devnet','MINT','acct','6','{BIG}');
+                CREATE TABLE hyper_accounts(name,token,idx,units,coverage);
+                INSERT INTO hyper_accounts VALUES('cat','HYPE:0x7317beb7cceed72ef0b346074cc8e7ab','1','{BIG}','incomplete');
+                CREATE TABLE hyper_history(name,time,hash,sender,destination,amount);
+                INSERT INTO hyper_history VALUES('cat',{BIG},'tx','a','b','90071992.54740993');
+            ''')
+        evm = self.result('evm-show', 'alice')
+        self.assertEqual(evm['observation'], {'height': BIG, 'hash': 'tip'})
+        self.assertEqual(evm['balance'], BIG)
+        self.assertIs(evm['complete'], False)
+        self.assertEqual(evm['reason'], 'Genesis not reached')
+        self.assertEqual(evm['history'][0]['wei'], BIG)
+        self.assertIsNone(evm['history'][0]['recipient'])
+        erc = self.result('evm-token-show', 'alice', 'coin')
+        self.assertEqual(erc['asset'], 'evm:11155111:erc20:'+'ab'*20)
+        self.assertEqual(erc['observation'], {'hash': 'older'})
+        self.assertIsNone(erc['decimals'])
+        self.assertEqual(erc['balance'], BIG)
+        sol = self.result('sol-show', 'bob')
+        self.assertEqual(sol['asset'], 'sol:devnet:native')
+        self.assertEqual(sol['history'][0]['slot'], BIG)
+        self.assertIs(sol['complete'], True)
+        self.assertIsNone(sol['reason'])
+        spl = self.result('sol-token-show', 'bob', 'coin')
+        self.assertEqual(spl['asset'], 'sol:devnet:spl:MINT')
+        self.assertIsNone(spl['observation'])
+        self.assertEqual(spl['balance'], BIG)
+        hyper = self.result('hyper-show', 'cat')
+        self.assertEqual(hyper['asset'], 'hype:testnet:spot:7317beb7cceed72ef0b346074cc8e7ab')
+        self.assertEqual(hyper['available'], BIG)
+        self.assertEqual(hyper['history'][0]['amount'], BIG)
+        self.assertEqual(hyper['history'][0]['time'], BIG)
+        self.assertIsNone(hyper['observation'])
+        self.assertIs(hyper['complete'], False)
+        self.assertTrue(hyper['reason'])

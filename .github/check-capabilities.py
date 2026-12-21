@@ -1,4 +1,4 @@
-"""Check the released capability inventory against the two CLIs and their evidence."""
+"""Check the released capability inventory against the CLIs and their evidence."""
 import ast
 from functools import cache
 import json
@@ -38,6 +38,9 @@ def source(path):
 
 
 def commands(entry):
+    if entry == 'view':
+        dispatch = source('wallet/results.bend').split('def arity(', 1)[1].split('\ndef ', 1)[0]
+        return set(re.findall(r'String\.eq\(command, "([a-z-]+)"\)', dispatch))
     text = source(entry + '.bend')
     return set(re.findall(r'(?m)(?:^\s*case (?:\[|Con\{(?:_, Con\{)?)?|String\.eq\((?:cmd|kind), )"([a-z-]+)"', text))
 
@@ -117,12 +120,12 @@ def check(data):
         strings([f[chain] for f in facts.values()], 'facts.' + chain)
 
     interfaces = data['interfaces']
-    keys(interfaces, ('agent', 'cli-wallet', 'cli-signer'), 'interfaces')
+    keys(interfaces, ('agent', 'cli-wallet', 'cli-signer', 'cli-view'), 'interfaces')
     require(interfaces['agent'] is False, 'agent', 'no agent interface is shipped')
     targets = runpy.run_path(ROOT / 'release/build.py')['TARGETS']
     binaries = runpy.run_path(ROOT / 'release/verify.py')['BINARIES']
     require(set(targets) == set(binaries), 'release', 'build and verification targets differ')
-    for interface, entry in [('cli-wallet', 'wallet'), ('cli-signer', 'sigmoid')]:
+    for interface, entry in [('cli-wallet', 'wallet'), ('cli-signer', 'sigmoid'), ('cli-view', 'view')]:
         item = interfaces[interface]
         keys(item, ('asset', 'signs', 'commands'), interface)
         require(item['signs'] is (interface == 'cli-signer'), interface, 'only cli-signer signs')
@@ -132,6 +135,8 @@ def check(data):
         require(listed <= available, interface, f'not dispatched: {listed - available}')
         if entry == 'wallet':
             wallet, offered = available, listed
+        elif entry == 'view':
+            require(listed == available, interface, f'missing commands: {available - listed}')
         else:
             require(listed == {'create', 'address', 'policy', 'review', 'sign'}, interface, 'wrong signer commands')
 

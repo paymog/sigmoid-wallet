@@ -2,6 +2,22 @@
   "version": 1,
   "interfaces": {
     "agent": false,
+    "cli-view": {
+      "asset": "sigmoid-view",
+      "signs": false,
+      "commands": [
+        "balance",
+        "evm-show",
+        "evm-token-show",
+        "history",
+        "hyper-show",
+        "list",
+        "sol-show",
+        "sol-token-show",
+        "status",
+        "utxos"
+      ]
+    },
     "cli-wallet": {
       "asset": "sigmoid-wallet",
       "signs": false,

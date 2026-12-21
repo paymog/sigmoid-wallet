@@ -51,6 +51,13 @@ class Capabilities(unittest.TestCase):
                 with patch.dict(obj, {key: value}), self.assertRaisesRegex(SystemExit, mode):
                     check(self.data)
 
+    def test_view_interface(self):
+        view = self.data['interfaces']['cli-view']
+        for change in ({'asset': 'sigmoid-wallet'}, {'signs': True},
+                       {'commands': view['commands'] + ['prepare']}, {'commands': view['commands'][1:]}):
+            with self.subTest(change=change), patch.dict(view, change), self.assertRaisesRegex(SystemExit, 'cli-view'):
+                check(self.data)
+
     def test_wrong_asset(self):
         self.data['interfaces']['cli-wallet']['asset'] = 'sigmoid'
         with self.assertRaisesRegex(SystemExit, 'cli-wallet'):
