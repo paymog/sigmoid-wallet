@@ -161,6 +161,18 @@ Use `--db FILE` to store public addresses and their derivation paths in SQLite. 
 
 `create` prints a portable `v1:chain:network:address:path` record. Use `./sigmoid-wallet --db other.db import savings "$RECORD"` to import that record under a new name. `list` marks the selected profile for each chain and network with `*`. Names are unique within a database. Use only public records, never a phrase or private key.
 
+## Public test networks
+
+Check the HTTPS endpoint directly before starting the forwarder. Compare `eth_chainId` with `0xaa36a7` for Sepolia and block zero with the [Geth Sepolia genesis hash](https://github.com/ethereum/go-ethereum/blob/master/params/config.go). For Solana devnet, compare `getGenesisHash` with `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG`. For HyperCore, check `spotMeta` at `/info` on `https://api.hyperliquid-testnet.xyz`. HYPE must have ID `0x7317beb7cceed72ef0b346074cc8e7ab` and eight decimals.
+
+Run one forwarder per verified endpoint on the online host. For example:
+
+```sh
+python3 tools/forward.py 8899 https://api.devnet.solana.com
+```
+
+Use that port for wallet commands. The forwarder accepts JSON POSTs on `127.0.0.1` at `/`, `/info` and `/exchange`. It verifies TLS, does not follow redirects and limits each body to 4 MiB. Any local process can use it. Stop it after use. Bitcoin signet requires a local Core node instead.
+
 ## Check a local Bitcoin Core node
 
 ```sh

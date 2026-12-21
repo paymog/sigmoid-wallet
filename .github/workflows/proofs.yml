@@ -212,7 +212,7 @@ jobs:
           sudo unshare --net -- sudo -u "$(id -un)" env BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
             BEND_LIBSECP256K1="$BEND_LIBSECP256K1" BEND_LIBSODIUM="$BEND_LIBSODIUM" \
             "$RUNNER_TEMP/references/bin/python" -m unittest check test_*.py
-          python -m unittest rpc_check evm_check sol_check hyper_check
+          python -m unittest rpc_check evm_check sol_check hyper_check tools.test_forward
       - name: Install Agave validator
         if: matrix.suite == 'solana'
         shell: bash
