@@ -10,7 +10,7 @@ REPO = 'paymog/sigmoid-wallet'
 WORKFLOW = f'https://github.com/{REPO}/.github/workflows/release.yml@refs/heads/main'
 ISSUER = 'https://token.actions.githubusercontent.com'
 ROOT = Path(__file__).with_name('trusted_root.json')
-BINARIES = ('sigmoid', 'sigmoid-wallet')
+BINARIES = ('sigmoid', 'sigmoid-wallet', 'sigmoid-view')
 
 
 def provenance(directory, tag, revision):
@@ -51,4 +51,4 @@ if __name__ == '__main__':
         raise ValueError('Untrusted Sigstore root')
     subprocess.run([*policy(args.directory, args.revision), '--trusted-root', ROOT], check=True)
     check_files(args.directory, args.tag, args.revision)
-    print('Verified both Linux x86-64 binaries, build manifests and capabilities.json')
+    print('Verified all Linux x86-64 binaries, build manifests and capabilities.json')

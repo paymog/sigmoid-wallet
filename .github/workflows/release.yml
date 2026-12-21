@@ -79,5 +79,6 @@ jobs:
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
           gh release create "$TAG" --verify-tag --title "Sigmoid $TAG" --generate-notes \
-            dist/sigmoid dist/sigmoid-wallet dist/sigmoid.json dist/sigmoid-wallet.json \
+            dist/sigmoid dist/sigmoid-wallet dist/sigmoid-view \
+            dist/sigmoid.json dist/sigmoid-wallet.json dist/sigmoid-view.json \
             dist/capabilities.json dist/provenance.json dist/provenance.sigstore.json

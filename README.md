@@ -25,7 +25,7 @@ You can also use the signer alone with a supported request from another tool. Th
 
 ## Backend capabilities
 
-Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Only `cli-signer` signs. There is no agent interface. Show simulation, signing and confirmation separately.
+Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Use `cli-view` for [read-only JSON results](#read-wallet-results-as-json). Only `cli-signer` signs. There is no agent interface. Show simulation, signing and confirmation separately.
 
 Operations name `sigmoid-wallet` commands. For account chains, preparation also exports the request. Submission reads the signed return and can send it. Recovery needs a public profile before sync. Read `limits` and the [verification matrix](VERIFICATION.md) before displaying a safety claim. A proof covers only the cited decision and its premises.
 
@@ -97,11 +97,11 @@ independently trusted source. Do not use the downloaded manifest to choose them.
 Install Cosign 3.1.7 before disconnecting. The Linux x86-64 binary's SHA-256 is
 `51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe`.
 
-Transfer `sigmoid`, `sigmoid-wallet`, their two `.json` manifests,
+Transfer `sigmoid`, `sigmoid-wallet`, `sigmoid-view`, their three `.json` manifests,
 `capabilities.json`, `provenance.json` and `provenance.sigstore.json` to a new directory named
 `download`. Set `TAG` and `REVISION` to the expected values. Run
-`python3 release/verify.py download "$TAG" "$REVISION"` before making either
-binary executable. Stop on any error. The signed provenance binds the five
+`python3 release/verify.py download "$TAG" "$REVISION"` before making any
+binary executable. Stop on any error. The signed provenance binds the seven
 SHA-256 checksums to the source revision and tag. The bundled proof and pinned
 Sigstore root verify the GitHub issuer, release workflow on main, manual trigger
 and commit without a network connection. An outdated root requires a reviewed
@@ -118,7 +118,7 @@ To reproduce the Linux x86-64 binaries, check out the exact revision on a clean
 Linux x86-64 host with AVX, Docker, Python 3.12, Git, curl and tar. From the
 repository root, run `python3 -m release.reproduce dist` with a new output path.
 The command downloads and checks the pinned inputs twice. It compiles in fresh
-containers without network access and compares both binaries and their JSON
+containers without network access and compares all three binaries and their JSON
 manifests in `dist/first` and `dist/second`. On mismatch, inspect the reported
 byte offset and digests. This comparison does not cover other targets or the
 shared libraries loaded at runtime.
@@ -166,6 +166,26 @@ Use `--db FILE` to store public addresses and their derivation paths in SQLite. 
 ```
 
 `create` prints a portable `v1:chain:network:address:path` record. Use `./sigmoid-wallet --db other.db import savings "$RECORD"` to import that record under a new name. `list` marks the selected profile for each chain and network with `*`. Names are unique within a database. Use only public records, never a phrase or private key.
+
+### Read wallet results as JSON
+
+Build the reader with `bend view.bend -o sigmoid-view`. It requires SQLite 3.38 or newer with JSON support. Use `sigmoid-view --db FILE COMMAND ...` with an existing public wallet database. The reader sets SQLite to query-only mode. It has no signer, node client or payment commands. It prints one JSON document and a final LF on stdout. `sigmoid-view --help` returns `result.usage` and `result.commands`.
+
+An empty list returns `{"version":1,"ok":true,"command":"list","result":{"profiles":[]}}`. Failure exits nonzero and returns an error, for example `{"version":1,"ok":false,"command":"balance","error":{"code":"not_found","message":"No matching public profile on this chain and network"}}`. Check `code`, not `message`: `usage` means invalid arguments, `unsupported` means the command is not available, `not_found` means no matching record or snapshot, and `storage` means a file, schema or data error. The command is empty when absent or unsafe to repeat.
+
+| Command | Fields in `result` |
+| --- | --- |
+| `list` | `profiles` in name order. Each has `name`, `chain`, `network`, `address`, `path`, `selected` and the native `asset` (HyperEVM for `hype`). No snapshot is read. |
+| All snapshot commands | `name`, `chain`, `network`, policy `asset`, `observation`, `complete` and `reason`. An unknown observation is `null`. The reason is `null` for complete history. |
+| `balance NAME` | Bitcoin `spendable` in satoshis. Bitcoin observations give the checkpoint `hash`. Coverage is for the synced descriptor scan, with its birthday and gap limit. |
+| `history NAME`, `utxos NAME` | Bitcoin `outputs`: `txid`, `vout`, `sats`, `address`, `depth`, `state` and nullable `spender`. `utxos` excludes spent outputs. |
+| `status NAME TXID` | Bitcoin `txid`, `state`, `depth`, `in_pool` and nullable `rival`. |
+| `evm-show NAME` | `balance` and `base_fee` in wei, `pending_nonce`, `genesis`, observation `height` and `hash`, and top-level `history` with `height`, `txid`, `sender`, nullable `recipient` and `wei`. |
+| `sol-show NAME` | `balance` in lamports, observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
+| `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint` and `account`. SPL stores no observation. Neither records token history. |
+| `hyper-show NAME` | `available` and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. No snapshot time is stored. |
+
+All quantities in `result` are decimal strings. Amounts use base units. Coverage describes the saved history, not freshness. Use the [policy identifiers](#review-and-sign-under-a-policy), not the local token alias, to identify an asset.
 
 ## Public test networks
 
@@ -630,6 +650,7 @@ CI also runs the native CLI through a pseudo-terminal with public test phrases. 
 ```sh
 bend sigmoid.bend -o sigmoid && \
   bend wallet.bend -o sigmoid-wallet && \
+  bend view.bend -o sigmoid-view && \
   bend usage-check.bend -o usage-check && \
   bend gate-check.bend -o gate-check && \
   python3.12 -m venv /tmp/sigmoid-tests && \

@@ -3,13 +3,13 @@ import json
 from pathlib import Path
 import sys
 
-from release.build import build
+from release.build import TARGETS, build
 
 
 def compare(first, second):
     if (first / 'capabilities.json').read_bytes() != (second / 'capabilities.json').read_bytes():
         raise ValueError('capabilities.json differs between builds')
-    for binary in ('sigmoid', 'sigmoid-wallet'):
+    for binary in TARGETS:
         for name in (binary, binary + '.json'):
             a = (first / name).read_bytes()
             b = (second / name).read_bytes()

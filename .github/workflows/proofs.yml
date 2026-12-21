@@ -93,7 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        binary: [sigmoid, sigmoid-wallet]
+        binary: [sigmoid, sigmoid-wallet, sigmoid-view]
     steps:
       - *checkout
       - *bend
@@ -130,6 +130,14 @@ jobs:
           bash release/public.sh "$public"
           (cd "$public" && timeout 600 bend wallet.bend -o sigmoid-wallet)
           cp "$public/sigmoid-wallet" .
+      - name: Build the reader without wallet or signer commands
+        if: matrix.binary == 'sigmoid-view'
+        run: |
+          view="$RUNNER_TEMP/view"
+          mkdir -p "$view"
+          bash release/view.sh "$view"
+          (cd "$view" && timeout 300 bend view.bend -o sigmoid-view)
+          cp "$view/sigmoid-view" .
       - uses: actions/upload-artifact@v7
         with:
           name: test-${{ matrix.binary }}
@@ -198,7 +206,7 @@ jobs:
       - name: Install verified builds and offline dependencies
         run: |
           cd "$RUNNER_TEMP/tests"
-          install sigmoid sigmoid-wallet usage-check gate-check "$GITHUB_WORKSPACE/"
+          install sigmoid sigmoid-wallet sigmoid-view usage-check gate-check "$GITHUB_WORKSPACE/"
           python3 -m venv "$RUNNER_TEMP/references"
           "$RUNNER_TEMP/references/bin/pip" install --no-index --find-links=wheels -r "$GITHUB_WORKSPACE/requirements-test.txt"
           echo "$RUNNER_TEMP/references/bin" >> "$GITHUB_PATH"
