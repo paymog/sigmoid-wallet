@@ -13,11 +13,16 @@ class Inputs(unittest.TestCase):
             first, second = Path(root) / 'first', Path(root) / 'second'
             for tree in first, second:
                 tree.mkdir()
+                (tree / 'capabilities.json').write_bytes(b'{}')
                 for name in ('sigmoid', 'sigmoid-wallet'):
                     data = name.encode()
                     (tree / name).write_bytes(data)
                     (tree / (name + '.json')).write_text('{"sha256":"' + sha256(data).hexdigest() + '"}')
             compare(first, second)
+            (second / 'capabilities.json').write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'capabilities.json differs'):
+                compare(first, second)
+            (second / 'capabilities.json').write_bytes(b'{}')
             for name in ('sigmoid', 'sigmoid-wallet'):
                 path = second / name
                 path.write_bytes(name.encode() + b'!')

@@ -16,7 +16,7 @@ BINARIES = ('sigmoid', 'sigmoid-wallet')
 def provenance(directory, tag, revision):
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) or not re.fullmatch('[a-f0-9]{40}', revision):
         raise ValueError('Expected vMAJOR.MINOR.PATCH and the full commit SHA')
-    checksums = {}
+    checksums = {'capabilities.json': sha256((directory / 'capabilities.json').read_bytes()).hexdigest()}
     for binary in BINARIES:
         manifest = binary + '.json'
         for name in (binary, manifest):
@@ -51,4 +51,4 @@ if __name__ == '__main__':
         raise ValueError('Untrusted Sigstore root')
     subprocess.run([*policy(args.directory, args.revision), '--trusted-root', ROOT], check=True)
     check_files(args.directory, args.tag, args.revision)
-    print('Verified both Linux x86-64 binaries and build manifests')
+    print('Verified both Linux x86-64 binaries, build manifests and capabilities.json')
