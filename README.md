@@ -167,6 +167,26 @@ Use `--db FILE` to store public addresses and their derivation paths in SQLite. 
 
 `create` prints a portable `v1:chain:network:address:path` record. Use `./sigmoid-wallet --db other.db import savings "$RECORD"` to import that record under a new name. `list` marks the selected profile for each chain and network with `*`. Names are unique within a database. Use only public records, never a phrase or private key.
 
+### Read wallet results as JSON
+
+Build the reader with `bend view.bend -o sigmoid-view`. It requires SQLite 3.38 or newer with JSON support. Use `sigmoid-view --db FILE COMMAND ...` with an existing public wallet database. The reader sets SQLite to query-only mode. It has no signer, node client or payment commands. It prints one JSON document and a final LF on stdout. `sigmoid-view --help` returns `result.usage` and `result.commands`.
+
+An empty list returns `{"version":1,"ok":true,"command":"list","result":{"profiles":[]}}`. Failure exits nonzero and returns an error, for example `{"version":1,"ok":false,"command":"balance","error":{"code":"not_found","message":"No matching public profile on this chain and network"}}`. Check `code`, not `message`: `usage` means invalid arguments, `unsupported` means the command is not available, `not_found` means no matching record or snapshot, and `storage` means a file, schema or data error. The command is empty when absent or unsafe to repeat.
+
+| Command | Fields in `result` |
+| --- | --- |
+| `list` | `profiles` in name order. Each has `name`, `chain`, `network`, `address`, `path`, `selected` and the native `asset` (HyperEVM for `hype`). No snapshot is read. |
+| All snapshot commands | `name`, `chain`, `network`, policy `asset`, `observation`, `complete` and `reason`. An unknown observation is `null`. The reason is `null` for complete history. |
+| `balance NAME` | Bitcoin `spendable` in satoshis. Bitcoin observations give the checkpoint `hash`. Coverage is for the synced descriptor scan, with its birthday and gap limit. |
+| `history NAME`, `utxos NAME` | Bitcoin `outputs`: `txid`, `vout`, `sats`, `address`, `depth`, `state` and nullable `spender`. `utxos` excludes spent outputs. |
+| `status NAME TXID` | Bitcoin `txid`, `state`, `depth`, `in_pool` and nullable `rival`. |
+| `evm-show NAME` | `balance` and `base_fee` in wei, `pending_nonce`, `genesis`, observation `height` and `hash`, and top-level `history` with `height`, `txid`, `sender`, nullable `recipient` and `wei`. |
+| `sol-show NAME` | `balance` in lamports, observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
+| `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint` and `account`. SPL stores no observation. Neither records token history. |
+| `hyper-show NAME` | `available` and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. No snapshot time is stored. |
+
+All quantities in `result` are decimal strings. Amounts use base units. Coverage describes the saved history, not freshness. Use the [policy identifiers](#review-and-sign-under-a-policy), not the local token alias, to identify an asset.
+
 ## Public test networks
 
 Check the HTTPS endpoint directly before starting the forwarder. Compare `eth_chainId` with `0xaa36a7` for Sepolia and block zero with the [Geth Sepolia genesis hash](https://github.com/ethereum/go-ethereum/blob/master/params/config.go). For Solana devnet, compare `getGenesisHash` with `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG`. For HyperCore, check `spotMeta` at `/info` on `https://api.hyperliquid-testnet.xyz`. HYPE must have ID `0x7317beb7cceed72ef0b346074cc8e7ab` and eight decimals.
