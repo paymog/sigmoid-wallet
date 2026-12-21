@@ -1,4 +1,5 @@
 import Base
+import ./approval.bend as A
 import ./sol-retry.bend as Retry
 import ./spl-pay.bend as Spl
 import ./rpc.bend as Rpc
@@ -20,32 +21,42 @@ def verify.words(n: U32, data: Array<U32>) -> IO(Result<&1, &1, U32 & String, U3
   import "./verify.c"
   import "./verify.js"
 
-def verify(bytes: Bytes.Bytes) -> IO(Unit):
+def verify(mode: A.Mode, bytes: Bytes.Bytes) -> IO(Unit):
   Bytes.Bytes{n, a} = bytes
   do IO<Unit>:
-    _ : U32 <- IO.try(U32, verify.words(n, a))
+    _ : U32 <- A.checked(U32, mode, verify.words(n, a))
     return Unit{}
 
-def attempt(submit: Bool, +db: U32, +id: String) -> IO(String):
-  match submit:
-    case False{}:
+def validate(+mode: A.Mode, +db: U32, +id: String, +text: String) -> IO(String):
+  do IO<String>:
+    A.check(mode, Nat.is_le(String.length(text), 1644n), "Oversize Solana transaction")
+    +raw : D.Octets <- A.require(D.Octets, mode, D.base64(text), "Invalid signed base64")
+    payer : String <- Store.scalar(db, "SELECT payer FROM sol_plans WHERE id=?", [id])
+    key : D.Octets <- S.fixed(payer, 32n)
+    +msg : String <- Store.scalar(db, "SELECT message FROM sol_plans WHERE id=?", [id])
+    saved : D.Octets <- A.require(D.Octets, mode, D.base64(String.drop(msg, Bool.pick(Nat, String.starts_with(msg, "spl:"), 4n, 0n))), "Invalid saved message")
+    +body : D.Octets = List.drop(&2, Nat, raw, 1n)
+    +sig : D.Octets = List.take(&2, Nat, body, 64n)
+    A.check(mode, Nat.is_eq(List.length(&2, Nat, sig), 64n) && R.matches(saved, sig, raw), "Modified Solana message")
+    verify(mode, Tx.to_bytes(List.append(&2, Nat, key, body)))
+    return Sol.encode(sig)
+
+def record(+db: U32, +id: String, +signature: String, text: String) -> IO(String):
+  do IO<String>:
+    Store.execute(db, "INSERT OR IGNORE INTO sol_attempts(plan,signature,raw) VALUES(?,?,?)", [id, signature, text])
+    Store.scalar(db, "SELECT signature FROM sol_attempts WHERE plan=? AND signature=?", [id, signature])
+
+def attempt(checked: Maybe<&1, String & String>, submit: Bool, +db: U32, +id: String) -> IO(String):
+  match checked submit:
+    case Some{(hash, raw)} _:
+      record(db, id, hash, raw)
+    case None{} False{}:
       Store.scalar(db, "SELECT signature FROM sol_attempts WHERE plan=?", [id])
-    case True{}:
+    case None{} True{}:
       do IO<String>:
         +text : String <- Input.stdin()
-        Input.check(Nat.is_le(String.length(text), 1644n), "Oversize Solana transaction")
-        +raw : D.Octets <- Input.require(D.Octets, D.base64(text), "Invalid signed base64")
-        payer : String <- Store.scalar(db, "SELECT payer FROM sol_plans WHERE id=?", [id])
-        key : D.Octets <- S.fixed(payer, 32n)
-        +msg : String <- Store.scalar(db, "SELECT message FROM sol_plans WHERE id=?", [id])
-        saved : D.Octets <- Input.require(D.Octets, D.base64(String.drop(msg, Bool.pick(Nat, String.starts_with(msg, "spl:"), 4n, 0n))), "Invalid saved message")
-        +body : D.Octets = List.drop(&2, Nat, raw, 1n)
-        +sig : D.Octets = List.take(&2, Nat, body, 64n)
-        Input.check(Nat.is_eq(List.length(&2, Nat, sig), 64n) && R.matches(saved, sig, raw), "Modified Solana message")
-        verify(Tx.to_bytes(List.append(&2, Nat, key, body)))
-        +signature : String = Sol.encode(sig)
-        Store.execute(db, "INSERT OR IGNORE INTO sol_attempts(plan,signature,raw) VALUES(?,?,?)", [id, signature, text])
-        Store.scalar(db, "SELECT signature FROM sol_attempts WHERE plan=? AND signature=?", [id, signature])
+        signature : String <- validate(A.Human{}, db, id, text)
+        record(db, id, signature, text)
 
 def dispatch(decision: Retry.Decision, +db: U32, +id: String, +node: Core.Node, +signature: String) -> IO(String):
   match decision:
@@ -78,13 +89,12 @@ def reconcile(missing: Bool, state: String, submit: Bool, +db: U32, +id: String,
         last : Int.U64 <- S.amount(expiry)
         dispatch(Retry.decide(True{}, submit, Retry.current(now, last), state), db, id, node, signature)
 
-def run(+submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
+def process(mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +db: U32, +file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
-    +db : U32 <- Store.open(file)
     network : String <- Store.scalar(db, "SELECT network FROM sol_plans WHERE id=?", [id])
     +node : Core.Node <- S.connect(network, port)
     Store.execute(db, "CREATE TABLE IF NOT EXISTS sol_attempts(plan TEXT PRIMARY KEY,signature TEXT UNIQUE,raw TEXT,state TEXT)", [])
-    +signature : String <- attempt(submit, db, id)
+    +signature : String <- attempt(checked, submit, db, id)
     Store.finish(db)
     +write : U32 <- Store.open(file)
     result : Json.Val <- Rpc.get(node, "getSignatureStatuses", [Json.Arr{[W.string(signature)]}, Json.Obj{[(Json.utf8("searchTransactionHistory"), Json.Flag{True{}})]}])
@@ -92,4 +102,9 @@ def run(+submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
     +status : String <- reconcile(String.eq(state, "missing"), state, submit, write, id, node, signature)
     Store.execute(write, "UPDATE sol_attempts SET state=? WHERE plan=?", [status, id])
     Store.finish(write)
-    IO.print(signature ++ " " ++ status)
+    A.done(mode, signature, status, signature ++ " " ++ status)
+
+def run(submit: Bool, +file: String, id: String, port: String) -> IO(Unit):
+  do IO<Unit>:
+    db : U32 <- Store.open(file)
+    process(A.Human{}, None{}, submit, db, file, id, port)

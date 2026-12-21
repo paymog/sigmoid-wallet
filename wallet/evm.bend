@@ -1,4 +1,5 @@
 import Base
+import ./approval.bend as A
 import ./rpc.bend as Rpc
 import ./core.bend as Core
 import ./watch.bend as W
@@ -37,12 +38,15 @@ def hash(+s: String) -> IO(String):
     _ : Decode.Octets <- Input.require(Decode.Octets, Decode.hex(String.drop(s, 2n)), "Invalid block hash")
     return Decode.hex_text(s)
 
-def quantity(+s: String) -> IO(Decode.Octets):
+def parse_quantity(+mode: A.Mode, +s: String) -> IO(Decode.Octets):
   +digits = String.drop(s, 2n)
   +len = String.length(digits)
   do IO<Decode.Octets>:
-    Input.check(String.starts_with(s, "0x") && Nat.is_lt(0n, len) && Nat.is_le(len, 64n) && (Nat.is_eq(len, 1n) || Bool.not(String.starts_with(digits, "0"))), "Invalid EVM quantity")
-    Input.require(Decode.Octets, Decode.hex(Bool.pick(String, Nat.is_eq(Nat.mod(len, 2n), 1n), "0", "") ++ digits), "Invalid EVM quantity")
+    A.check(mode, String.starts_with(s, "0x") && Nat.is_lt(0n, len) && Nat.is_le(len, 64n) && (Nat.is_eq(len, 1n) || Bool.not(String.starts_with(digits, "0"))), "Invalid EVM quantity")
+    A.require(Decode.Octets, mode, Decode.hex(Bool.pick(String, Nat.is_eq(Nat.mod(len, 2n), 1n), "0", "") ++ digits), "Invalid EVM quantity")
+
+def quantity(s: String) -> IO(Decode.Octets):
+  parse_quantity(A.Human{}, s)
 
 def decimal(s: String) -> IO(String):
   do IO<String>:

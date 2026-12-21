@@ -25,7 +25,7 @@ You can also use the signer alone with a supported request from another tool. Th
 
 ## Backend capabilities
 
-Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Use `cli-view` for [read-only JSON results](#read-wallet-results-as-json). Only `cli-signer` signs. There is no agent interface. Show simulation, signing and confirmation separately.
+Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Use `cli-view` for [read-only JSON results](#read-wallet-results-as-json). Only `cli-signer` signs. There is no agent interface. Show simulation, signing, submission and confirmation separately.
 
 Operations name `sigmoid-wallet` commands. For account chains, preparation also exports the request. Submission reads the signed return and can send it. Recovery needs a public profile before sync. Read `limits` and the [verification matrix](VERIFICATION.md) before displaying a safety claim. A proof covers only the cited decision and its premises.
 
@@ -169,7 +169,7 @@ Use `--db FILE` to store public addresses and their derivation paths in SQLite. 
 
 ### Read wallet results as JSON
 
-Build the reader with `bend view.bend -o sigmoid-view`. It requires SQLite 3.38 or newer with JSON support. Use `sigmoid-view --db FILE COMMAND ...` with an existing public wallet database. The reader sets SQLite to query-only mode. It has no signer, node client or payment commands. It prints one JSON document and a final LF on stdout. `sigmoid-view --help` returns `result.usage` and `result.commands`.
+Build the reader with `bend view.bend -o sigmoid-view`. It requires SQLite 3.38 or newer with JSON support. Plan export also uses OpenSSL for SHA-256. Use `sigmoid-view --db FILE COMMAND ...` with an existing public wallet database. The reader sets SQLite to query-only mode. It cannot sign, contact a node or submit a payment. It prints one JSON document and a final LF on stdout. `sigmoid-view --help` returns `result.usage` and `result.commands`.
 
 An empty list returns `{"version":1,"ok":true,"command":"list","result":{"profiles":[]}}`. Failure exits nonzero and returns an error, for example `{"version":1,"ok":false,"command":"balance","error":{"code":"not_found","message":"No matching public profile on this chain and network"}}`. Check `code`, not `message`: `usage` means invalid arguments, `unsupported` means the command is not available, `not_found` means no matching record or snapshot, and `storage` means a file, schema or data error. The command is empty when absent or unsafe to repeat.
 
@@ -184,8 +184,30 @@ An empty list returns `{"version":1,"ok":true,"command":"list","result":{"profil
 | `sol-show NAME` | `balance` in lamports, observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
 | `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint` and `account`. SPL stores no observation. Neither records token history. |
 | `hyper-show NAME` | `available` and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. No snapshot time is stored. |
+| `plan NAME` | Saved payment `name`, `identity`, `chain`, `network`, `profile`, `address`, `state`, `submitted`, `confirmed`, `payload` and `signer`. |
 
 All quantities in `result` are decimal strings. Amounts use base units. Coverage describes the saved history, not freshness. Use the [policy identifiers](#review-and-sign-under-a-policy), not the local token alias, to identify an asset.
+
+### Exchange a saved plan
+
+A desktop client needs no keys. Use these local commands separately. Neither signed return operation is available through the reader or MCP.
+
+```text
+sigmoid-view --db FILE plan NAME
+sigmoid-wallet --db FILE validate-return 1 NAME IDENTITY PROFILE NETWORK
+sigmoid-wallet --db FILE submit-plan 1 NAME IDENTITY PROFILE NETWORK PORT [COOKIE]
+```
+
+1. Export the plan. Use its profile name, network and identity for both wallet calls. A name must identify one plan across all chains. HyperCore requires one profile for the saved address and network. Export includes inactive plans. Offer signing only for `prepared`.
+2. Transfer `payload` unchanged to the offline signer. It is a base64 PSBT, EVM hex, a base64 Solana transaction with an empty signature slot, or a HyperCore action as JSON text. Keep any `erc20:` or `spl:` prefix. Use `signer.review` and `signer.sign` as argument arrays, not shell commands. Supply the payload on stdin for both. Check the review on the offline computer. Replace the literal `CODE` there with the review code. For multisig, replace `FILE` with the local enrolled descriptor file and combine enough signatures before validation.
+3. Give the signed result on stdin to `validate-return`. It checks the saved fields and signatures, including Bitcoin quorum. It does not contact a node or change the database. Validation is not approval to send.
+4. Only after a person requests submission of this plan, give the same signed result to `submit-plan`. Supply the loopback port. Only Bitcoin requires the extra cookie file path. Submission runs the chain checks, including Bitcoin finalization and mempool preflight. Only prepared plans qualify. Use the human chain commands for retries.
+
+Both wallet calls use the version 1 envelope. Success returns `identity`, `state`, `txid` (empty when unavailable), `signed`, `submitted` and `confirmed`. `signed` means the local checks passed. `submitted` is `true` for node acceptance or observation, `false` for no recorded send or an explicit rejection, and `null` for an unresolved attempt. `confirmed` requires separate chain evidence. See [the capability inventory](capabilities.json) for each chain.
+
+Refusals return an error envelope. A nonzero exit with empty stdout is a failure outside the contract. The outcome of a submission is then unknown to the caller. Read `plan NAME` again. Do not send again unless the saved state shows that nothing was sent. Check chain status for an unresolved attempt.
+
+The identity is lowercase SHA-256 hex over UTF-8 text. Start with `sigmoid:1:`. For each of `chain`, `network`, `address` and `name` in order, prefix each character with `+` and end the field with `;`. Append the exact `payload` without a newline. State changes do not change the identity. It is not an approval code.
 
 ## Public test networks
 

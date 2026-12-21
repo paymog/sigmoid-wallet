@@ -1,44 +1,8 @@
 import Base
+import ./plan.bend as Plan
 import ./queries.bend as Q
 import ./result.bend as R
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
-
-def fail(-A: Type, command: String, code: String, message: String) -> IO(A):
-  do IO<A>:
-    IO.print(R.encode(R.Failure{command, code, message}))
-    R => k => Exit{1}
-
-def missing(-A: Type, command: String) -> IO(A):
-  fail(A, command, "not_found", "No matching public profile on this chain and network")
-
-def checked(-A: Type, +command: String, result: Result<&1, &1, U32 & String, A>) -> IO(A):
-  match result:
-    case Done{value}:
-      IO.pure(A, value)
-    case Fail{(_, +message)}:
-      Bool.pick(Unit -> IO(A), String.starts_with(message, "no such table:"), _ => missing(A, command), _ => fail(A, command, "storage", message))(Unit{})
-
-def sql(-A: Type, command: String, action: IO(Result<&1, &1, U32 & String, A>)) -> IO(A):
-  IO.bind(Result<&1, &1, U32 & String, A>, A, action, checked(A, command))
-
-def bind(values: List<&2, String>, +command: String, +stmt: U32, +index: U32) -> IO(Unit):
-  match values:
-    case Nil{}:
-      IO.pure(Unit, Unit{})
-    case Con{value, rest}:
-      do IO<Unit>:
-        sql(Unit, command, SQL.stmt.bind.text(stmt, index, value))
-        bind(rest, command, stmt, U32.add(index, 1))
-
-def scalar(db: U32, +command: String, query: String, values: List<&2, String>) -> IO(String):
-  do IO<String>:
-    +stmt : U32 <- sql(U32, command, SQL.stmt.prepare(db, query))
-    bind(values, command, stmt, 1)
-    found : Bool <- sql(Bool, command, SQL.stmt.step(stmt))
-    Bool.pick(Unit -> IO(Unit), found, _ => IO.pure(Unit, Unit{}), _ => missing(Unit, command))(Unit{})
-    value : String <- sql(String, command, SQL.stmt.column.text(stmt, 0))
-    sql(Unit, command, SQL.stmt.finalize(stmt))
-    return value
 
 def query(command: String, frozen: Bool) -> String:
   match command:
@@ -59,42 +23,43 @@ def query(command: String, frozen: Bool) -> String:
     case btc:
       Q.ledger(frozen) ++ Q.btc(btc)
 
+def select(plan: Bool, frozen: Bool, db: U32, +command: String, values: List<&2, String>) -> IO(String):
+  match plan values:
+    case True{} Con{id, Nil{}}:
+      Plan.export(db, id)
+    case _ args:
+      R.scalar(db, command, query(command, frozen), args)
+
 def snapshot(version: String, db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match version:
     case "1":
-      scalar(db, command, query(command, False{}), values)
+      select(String.eq(command, "plan"), False{}, db, command, values)
     case "1f":
-      scalar(db, command, query(command, True{}), values)
+      select(String.eq(command, "plan"), True{}, db, command, values)
     case "0":
-      Bool.pick(Unit -> IO(String), String.eq(command, "list"), _ => IO.pure(String, "{\"profiles\":[]}"), _ => missing(String, command))(Unit{})
+      Bool.pick(Unit -> IO(String), String.eq(command, "list"), _ => IO.pure(String, "{\"profiles\":[]}"), _ => R.missing(String, command))(Unit{})
     case _:
-      fail(String, command, "storage", "Unsupported wallet database version")
+      R.fail(String, command, "storage", "Unsupported wallet database version")
 
 def emit(value: String, command: String) -> IO(Unit):
   match value:
     case "overflow":
-      fail(Unit, command, "storage", "Balance exceeds Bitcoin supply")
+      R.fail(Unit, command, "storage", "Balance exceeds Bitcoin supply")
     case "invalid":
-      fail(Unit, command, "storage", "Invalid HYPE amount")
+      R.fail(Unit, command, "storage", "Invalid HYPE amount")
     case object:
       IO.print(R.encode(R.Success{command, object}))
 
-def execute(+db: U32, +command: String, statement: String) -> IO(Unit):
-  do IO<Unit>:
-    +stmt : U32 <- sql(U32, command, SQL.stmt.prepare(db, statement))
-    _ : Bool <- sql(Bool, command, SQL.stmt.step(stmt))
-    sql(Unit, command, SQL.stmt.finalize(stmt))
-
 def read(+file: String, +command: String, values: List<&2, String>) -> IO(Unit):
   do IO<Unit>:
-    f : File <- sql(File, command, File.open(file, "r"))
+    f : File <- R.sql(File, command, File.open(file, "r"))
     File.close(f)
-    +db : U32 <- sql(U32, command, SQL.db.open(file))
-    execute(db, command, "PRAGMA query_only=ON")
-    execute(db, command, "BEGIN")
-    version : String <- scalar(db, command, "SELECT user_version||CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='frozen') THEN 'f' ELSE '' END FROM pragma_user_version", [])
+    +db : U32 <- R.sql(U32, command, SQL.db.open(file))
+    R.execute(db, command, "PRAGMA query_only=ON")
+    R.execute(db, command, "BEGIN")
+    version : String <- R.scalar(db, command, "SELECT user_version||CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='frozen') THEN 'f' ELSE '' END FROM pragma_user_version", [])
     value : String <- snapshot(version, db, command, values)
-    sql(Unit, command, SQL.db.close(db))
+    R.sql(Unit, command, SQL.db.close(db))
     emit(value, command)
 
 def identifier(text: String) -> Bool:
@@ -122,18 +87,23 @@ def valid(args: List<&2, String>, arity: U32) -> Bool:
       False{}
 
 def arity(+command: String) -> U32:
-  single = String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
+  single = String.eq(command, "plan") || String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
            String.eq(command, "evm-show") || String.eq(command, "sol-show") || String.eq(command, "hyper-show")
   pair = String.eq(command, "status") || String.eq(command, "evm-token-show") || String.eq(command, "sol-token-show")
   Bool.pick(U32, String.eq(command, "list"), 0, Bool.pick(U32, single, 1, Bool.pick(U32, pair, 2, 3)))
 
+def plan_name(args: List<&2, String>) -> Bool:
+  match args:
+    case [id]: public(id, 64n)
+    case _: False{}
+
 def dispatch(count: U32, +file: String, +command: String, +args: List<&2, String>) -> IO(Unit):
   match count:
     case 3:
-      fail(Unit, Bool.pick(String, public(command, 32n), command, ""), "unsupported", "Unsupported view command")
+      R.fail(Unit, Bool.pick(String, public(command, 32n), command, ""), "unsupported", "Unsupported view command")
     case n:
-      ok = valid(args, n) && Bool.not(String.eq(file, "") || String.eq(file, ":memory:"))
-      Bool.pick(Unit -> IO(Unit), ok, _ => read(file, command, args), _ => fail(Unit, command, "usage", "Invalid wallet account command or arguments"))(Unit{})
+      ok = (valid(args, n) || (String.eq(command, "plan") && plan_name(args))) && Bool.not(String.eq(file, "") || String.eq(file, ":memory:"))
+      Bool.pick(Unit -> IO(Unit), ok, _ => read(file, command, args), _ => R.fail(Unit, command, "usage", "Invalid wallet account command or arguments"))(Unit{})
 
 def arguments(args: List<String>) -> List<&2, String>:
   match args:
@@ -147,4 +117,4 @@ def run(args: List<String>) -> IO(Unit):
     case "--db" <> file <> +command <> rest:
       dispatch(arity(command), file, command, arguments(rest))
     case _:
-      fail(Unit, "", "usage", "Expected --db FILE COMMAND")
+      R.fail(Unit, "", "usage", "Expected --db FILE COMMAND")

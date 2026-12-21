@@ -113,7 +113,7 @@ def check(data):
     keys(data, ('version', 'interfaces', 'facts', 'modes'), 'inventory')
     require(type(data['version']) is int and data['version'] == 1, 'version', 'expected 1')
     facts = data['facts']
-    keys(facts, ('simulated', 'signed', 'confirmed'), 'facts')
+    keys(facts, ('simulated', 'signed', 'submitted', 'confirmed'), 'facts')
     for fact, meanings in facts.items():
         keys(meanings, CHAINS, fact)
     for chain in CHAINS:
@@ -125,15 +125,19 @@ def check(data):
     targets = runpy.run_path(ROOT / 'release/build.py')['TARGETS']
     binaries = runpy.run_path(ROOT / 'release/verify.py')['BINARIES']
     require(set(targets) == set(binaries), 'release', 'build and verification targets differ')
+    guarded = {'validate-return', 'submit-plan'}
     for interface, entry in [('cli-wallet', 'wallet'), ('cli-signer', 'sigmoid'), ('cli-view', 'view')]:
         item = interfaces[interface]
-        keys(item, ('asset', 'signs', 'commands'), interface)
+        keys(item, ['asset', 'signs', 'commands'] + (['limits'] if entry == 'wallet' else []), interface)
         require(item['signs'] is (interface == 'cli-signer'), interface, 'only cli-signer signs')
         require(isinstance(item['asset'], str) and targets.get(item['asset']) == entry, interface, 'wrong release asset')
         available = commands(entry)
         listed = strings(item['commands'], interface)
         require(listed <= available, interface, f'not dispatched: {listed - available}')
+        require(guarded & listed == (guarded if entry == 'wallet' else set()), interface,
+                'only cli-wallet can validate or submit a signed return')
         if entry == 'wallet':
+            strings(item['limits'], interface + '.limits')
             wallet, offered = available, listed
         elif entry == 'view':
             require(listed == available, interface, f'missing commands: {available - listed}')
@@ -145,7 +149,7 @@ def check(data):
     documented = {(cmd, network) for cmd, cell in rows for network in re.findall(r'`(\w+)`', cell)}
     modes = data['modes']
     keys(modes, [f'{chain}-{kind}' for chain in CHAINS for kind in KINDS[chain]], 'modes')
-    used = set()
+    used = guarded.copy()
     covered = set()
     for mode, item in modes.items():
         keys(item, ('chain', 'kind', 'networks', 'operations', 'safety', 'limits'), mode)
