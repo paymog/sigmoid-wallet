@@ -1,0 +1,57 @@
+import json
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+
+
+check = runpy.run_path('.github/check-capabilities.py')['check']
+
+
+class Capabilities(unittest.TestCase):
+    def setUp(self):
+        self.data = json.loads(Path('capabilities.json').read_text())
+        self.modes = self.data['modes']
+
+    def test_released_inventory(self):
+        check(self.data)
+
+    def test_unknown_mode(self):
+        self.modes['solana-token2022'] = self.modes['solana-spl']
+        with self.assertRaisesRegex(SystemExit, 'solana-token2022'):
+            check(self.data)
+
+    def test_missing_mode(self):
+        del self.modes['bitcoin-hardware']
+        with self.assertRaisesRegex(SystemExit, 'bitcoin-hardware'):
+            check(self.data)
+
+    def test_agent_cannot_sign(self):
+        self.data['interfaces']['agent'] = {'signs': True}
+        with self.assertRaisesRegex(SystemExit, 'agent'):
+            check(self.data)
+
+    def test_unsupported_claims(self):
+        for path, value in [
+            ('ethereum-native.safety.offline-review.evidence', 'evm/policy-proof.bend:removed'),
+            ('ethereum-native.safety.offline-review.evidence', 'test_eth.py:test_sign'),
+            ('ethereum-native.safety.spending-policy.evidence', 'test_routes.py:test_missing'),
+            ('bitcoin-hardware.safety.spending-policy.level', 'tested'),
+            ('bitcoin-hardware.safety.offline-review.evidence', 'VERIFICATION.md:Missing'),
+            ('hypercore-spot.safety.simulation.level', 'proved'),
+            ('solana-spl.operations.prepare', 'sol-prepare'),
+            ('solana-spl.operations.replace', 'bump'),
+            ('hyperevm-native.networks', ['sepolia']),
+        ]:
+            with self.subTest(path=path, value=value):
+                mode, *fields, key = path.split('.')
+                obj = self.modes[mode]
+                for field in fields:
+                    obj = obj[field]
+                with patch.dict(obj, {key: value}), self.assertRaisesRegex(SystemExit, mode):
+                    check(self.data)
+
+    def test_wrong_asset(self):
+        self.data['interfaces']['cli-wallet']['asset'] = 'sigmoid'
+        with self.assertRaisesRegex(SystemExit, 'cli-wallet'):
+            check(self.data)

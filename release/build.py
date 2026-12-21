@@ -12,6 +12,7 @@ IMAGE = 'silkeh/clang@sha256:f1d693e7af5ee954370e1f3605830d8cabc05f9731226fc99aa
 BEND = 'https://github.com/bendlang/bend/releases/download/v2.0.40/bend-2.0.40-linux-x64.tar.gz'
 BEND_SHA = 'c9ff8d67bd903fb6ad9a26b43d8a62c01021de82a44d55ce4a3dcd4732113d6b'
 FLAGS = ['-std=c11', '-O3', '-march=x86-64', '-Wl,--build-id=none', '-pthread', '-lm', '-ldl']
+TARGETS = {'sigmoid': 'sigmoid', 'sigmoid-wallet': 'wallet'}
 
 
 def fetch(url, expected):
@@ -49,6 +50,7 @@ def build(out):
     subprocess.run(['git', 'diff', '--exit-code', 'HEAD', '--', 'release'], check=True)
     packages = dict(line.split() for line in Path('release/packages.lock').read_text().splitlines())
     out.mkdir()
+    (out / 'capabilities.json').write_bytes(subprocess.check_output(['git', 'show', revision + ':capabilities.json']))
     with TemporaryDirectory() as work:
         root = Path(work).resolve()
         deps = root / 'inputs'
@@ -61,7 +63,8 @@ def build(out):
         public = root / 'public'
         public.mkdir()
         subprocess.run(['bash', Path('release/public.sh').resolve(), public], cwd=src, check=True)
-        for binary, entry, tree in [('sigmoid', 'sigmoid', src), ('sigmoid-wallet', 'wallet', public)]:
+        for binary, entry in TARGETS.items():
+            tree = public if entry == 'wallet' else src
             subprocess.run(['docker', 'run', '--platform', 'linux/amd64', '--rm', '--network=none',
                             '--user', f'{os.getuid()}:{os.getgid()}', '-e', 'HOME=/tmp', '-e', 'BEND_LIB=/inputs/lib',
                             '-e', 'LC_ALL=C', '-e', 'TZ=UTC', '-e', 'SOURCE_DATE_EPOCH=0',

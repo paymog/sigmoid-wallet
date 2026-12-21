@@ -7,6 +7,8 @@ from release.build import build
 
 
 def compare(first, second):
+    if (first / 'capabilities.json').read_bytes() != (second / 'capabilities.json').read_bytes():
+        raise ValueError('capabilities.json differs between builds')
     for binary in ('sigmoid', 'sigmoid-wallet'):
         for name in (binary, binary + '.json'):
             a = (first / name).read_bytes()

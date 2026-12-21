@@ -23,6 +23,12 @@ You can also use the signer alone with a supported request from another tool. Th
 
 **Recovery:** Keep the phrase, passphrase, network and derivation paths offline. For Bitcoin, also save the account fingerprint, scan birthday, gap limit and next unused receive and change indices. [Restore the descriptors and rescan](#bitcoin-recovery) before issuing new addresses. For other networks, import a public profile, sync again and add tracked tokens again. A chain scan cannot recover local plan names, reservations or unused addresses. Protect the database backup: it links your accounts and can contain signed payments.
 
+## Backend capabilities
+
+Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Only `cli-signer` signs. There is no agent interface. Show simulation, signing and confirmation separately.
+
+Operations name `sigmoid-wallet` commands. For account chains, preparation also exports the request. Submission reads the signed return and can send it. Recovery needs a public profile before sync. Read `limits` and the [verification matrix](VERIFICATION.md) before displaying a safety claim. A proof covers only the cited decision and its premises.
+
 ## How it compares
 
 ### Features at a glance
@@ -92,10 +98,10 @@ Install Cosign 3.1.7 before disconnecting. The Linux x86-64 binary's SHA-256 is
 `51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe`.
 
 Transfer `sigmoid`, `sigmoid-wallet`, their two `.json` manifests,
-`provenance.json` and `provenance.sigstore.json` to a new directory named
+`capabilities.json`, `provenance.json` and `provenance.sigstore.json` to a new directory named
 `download`. Set `TAG` and `REVISION` to the expected values. Run
 `python3 release/verify.py download "$TAG" "$REVISION"` before making either
-binary executable. Stop on any error. The signed provenance binds the four
+binary executable. Stop on any error. The signed provenance binds the five
 SHA-256 checksums to the source revision and tag. The bundled proof and pinned
 Sigstore root verify the GitHub issuer, release workflow on main, manual trigger
 and commit without a network connection. An outdated root requires a reviewed

@@ -34,6 +34,7 @@ jobs:
         run: |
           python3 -m pip install --target "$RUNNER_TEMP/markdown" markdown-it-py==4.0.0
           PYTHONPATH="$RUNNER_TEMP/markdown" python3 .github/check-readme.py
+          python3 .github/check-capabilities.py
 
   proofs:
     needs: changes

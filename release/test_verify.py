@@ -15,18 +15,33 @@ def b64(data):
 
 
 class Verification(unittest.TestCase):
+    def fixture(self, root, tag, rev):
+        for binary in verify.BINARIES:
+            data = binary.encode()
+            (root / binary).write_bytes(data)
+            (root / (binary + '.json')).write_text(json.dumps(dict(binary=binary, revision=rev,
+                target='linux-x86_64', sha256=sha256(data).hexdigest())))
+        (root / 'capabilities.json').write_bytes(b'{}')
+        statement = verify.provenance(root, tag, rev)
+        (root / 'provenance.json').write_bytes(statement)
+        return statement
+
+    def test_capabilities(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tag, rev = 'v0.0.1', 'a' * 40
+            self.fixture(root, tag, rev)
+            verify.check_files(root, tag, rev)
+            (root / 'capabilities.json').write_bytes(b'changed')
+            with self.assertRaises(ValueError):
+                verify.check_files(root, tag, rev)
+
     def test_offline(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             rev = 'a' * 40
             tag = 'v0.0.1'
-            for binary in verify.BINARIES:
-                data = binary.encode()
-                (root / binary).write_bytes(data)
-                (root / (binary + '.json')).write_text(json.dumps(dict(binary=binary, revision=rev,
-                    target='linux-x86_64', sha256=sha256(data).hexdigest())))
-            statement = verify.provenance(root, tag, rev)
-            (root / 'provenance.json').write_bytes(statement)
+            statement = self.fixture(root, tag, rev)
 
             def run(*args):
                 return subprocess.check_output(args, cwd=root, stderr=subprocess.DEVNULL)
