@@ -1,4 +1,5 @@
 import Base
+import ./wallet/handoff.bend as Handoff
 import ./wallet/account.bend as Account
 import ./wallet/profile.bend as Profile
 import ./wallet/core.bend as Core
@@ -171,13 +172,20 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
     case False{}:
       local(String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "import-signed") || String.eq(cmd, "combine") || String.eq(cmd, "status"), args, file)
 
+def route(machine: Bool, +cmd: String, args: List<String>, file: String) -> IO(Unit):
+  match machine:
+    case True{}:
+      Handoff.run(cmd, file, args)
+    case False{}:
+      account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), cmd <> args, file, cmd)
+
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
-      account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), args, file, cmd)
+      route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan"), cmd, args, file)
     case True{}:
       match args:
-        case cmd <> name <> "--network" <> network <> "--port" <> port <> "--cookie" <> cookie <> rest:
+        case name <> "--network" <> network <> "--port" <> port <> "--cookie" <> cookie <> rest:
           bitcoin(cmd, rest, file, name, network, port, cookie)
         case _:
           IO.die(Unit, 2, "Expected NAME --network NETWORK --port PORT --cookie FILE")
@@ -202,7 +210,7 @@ def run(args: List<String>) -> IO(Unit):
     case Con{_, Con{"btc", rest}}:
       node(rest)
     case Con{_, Con{"--db", Con{file, Con{+cmd, rest}}}}:
-      database(String.eq(cmd, "import-btc") || String.eq(cmd, "import-hardware") || String.eq(cmd, "import-multisig") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight") || String.eq(cmd, "broadcast") || String.eq(cmd, "restore") || String.eq(cmd, "bump") || String.eq(cmd, "cpfp"), cmd <> rest, file, cmd)
+      database(String.eq(cmd, "import-btc") || String.eq(cmd, "import-hardware") || String.eq(cmd, "import-multisig") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight") || String.eq(cmd, "broadcast") || String.eq(cmd, "restore") || String.eq(cmd, "bump") || String.eq(cmd, "cpfp"), rest, file, cmd)
     case Con{_, Con{"--help", Nil{}}}:
       IO.print(usage())
     case Con{_, Con{"inspect", Con{chain, Con{"--network", Con{net, Con{address, Nil{}}}}}}}:

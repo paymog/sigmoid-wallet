@@ -1,4 +1,5 @@
 import base64
+import json
 import subprocess
 from http.server import HTTPServer
 from pathlib import Path
@@ -18,6 +19,7 @@ from solders.signature import Signature
 
 from evm_check import Replay
 from test_profiles import SOL
+from test_results import view
 from test_wallet import wallet
 
 DEV = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -238,6 +240,19 @@ class Solana(unittest.TestCase):
         self.fee = 5000
         existing = wallet(*self.args, *token[:3], 'again', *token[4:], '5000', BLOCK)
         self.assertEqual(existing.stdout.strip(), packet(amount=1), existing.stderr)
+        plan = json.loads(view(*self.args, 'plan', 'again').stdout)['result']
+        self.assertEqual(plan['payload'].encode(), existing.stdout.strip())
+        signed = invoke(args, existing.stdout)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        submit = subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'submit-plan', '1', 'again',
+                                 plan['identity'], 'payer', 'devnet', self.port],
+                                input=signed.stdout, capture_output=True, timeout=10)
+        self.assertEqual(submit.returncode, 0, submit.stderr)
+        result = json.loads(submit.stdout)['result']
+        self.assertEqual(result['identity'], plan['identity'])
+        self.assertIs(result['submitted'], True)
+        self.assertIs(result['confirmed'], False)
+        self.assertEqual(sent[-1], signed.stdout.decode().strip())
 
     def test_payment_errors(self):
         self.create('invalid')

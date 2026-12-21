@@ -66,7 +66,10 @@ class Results(unittest.TestCase):
 
     def test_isolated_reader(self):
         root = BINARY.parent
-        allowed = {'view.bend', 'wallet/result.bend', 'wallet/results.bend', 'wallet/queries.bend'}
+        allowed = {'view.bend', 'wallet/result.bend', 'wallet/results.bend', 'wallet/queries.bend',
+                   'wallet/plan.bend', 'wallet/identity.bend', 'decoding.bend', 'bitcoin/tx.bend',
+                   'sol/build.bend', 'sol/intent.bend', 'sol/message.bend', 'sol/address.bend',
+                   'address.bend', 'amount.bend', 'amount-word.bend', 'bitcoin/address.bend'}
         todo = [root / 'view.bend']
         seen = set()
         while todo:
@@ -79,7 +82,9 @@ class Results(unittest.TestCase):
                 if module.startswith('.'):
                     todo.append((path.parent / module).resolve())
                 else:
-                    self.assertIn(module.split('@')[0], {'Base', 'bend-kit-bytes', 'bend-kit-json', 'bend-kit-sqlite'})
+                    self.assertIn(module.split('@')[0], {'Base', 'bend-kit-bytes', 'bend-kit-json', 'bend-kit-sqlite',
+                                                        'bend-kit-crypto', 'bend-kit-int', 'bend-kit-base58',
+                                                        'bend-kit-bech32'})
 
     def test_help(self):
         before = self.db.read_bytes()
@@ -88,7 +93,7 @@ class Results(unittest.TestCase):
         doc = json.loads(proc.stdout, object_pairs_hook=unique, parse_float=reject, parse_constant=reject)
         self.assertEqual(doc, {'version': 1, 'ok': True, 'command': 'help', 'result': doc['result']})
         self.assertIn('sigmoid-view --db FILE', doc['result']['usage'])
-        self.assertCountEqual(doc['result']['commands'], ['list', 'balance', 'history', 'utxos', 'status',
+        self.assertCountEqual(doc['result']['commands'], ['list', 'plan', 'balance', 'history', 'utxos', 'status',
                               'evm-show', 'evm-token-show', 'sol-show', 'sol-token-show', 'hyper-show'])
         self.assertEqual(self.db.read_bytes(), before)
 

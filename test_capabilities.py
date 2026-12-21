@@ -58,6 +58,18 @@ class Capabilities(unittest.TestCase):
             with self.subTest(change=change), patch.dict(view, change), self.assertRaisesRegex(SystemExit, 'cli-view'):
                 check(self.data)
 
+    def test_guarded_operations_are_wallet_only(self):
+        for interface in ('cli-signer', 'cli-view', 'cli-wallet'):
+            item = self.data['interfaces'][interface]
+            for word in ('validate-return', 'submit-plan'):
+                words = item['commands'].copy()
+                if interface == 'cli-wallet':
+                    words.remove(word)
+                else:
+                    words.append(word)
+                with patch.dict(item, commands=words), self.assertRaisesRegex(SystemExit, interface):
+                    check(self.data)
+
     def test_wrong_asset(self):
         self.data['interfaces']['cli-wallet']['asset'] = 'sigmoid'
         with self.assertRaisesRegex(SystemExit, 'cli-wallet'):

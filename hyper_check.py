@@ -14,6 +14,7 @@ from check import PHRASE, check_substitution, invoke
 
 from test_hype import ACTION, MAINNET_ACTION
 from test_profiles import ETH, PATH
+from test_results import view
 from test_wallet import wallet
 
 
@@ -100,6 +101,41 @@ class Hyper(unittest.TestCase):
     def submit(self, data):
         return subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'hyper-submit', 'rent', self.port],
                               input=data, capture_output=True, timeout=15)
+
+    def test_guarded_handoff(self):
+        for name, reply in [('lost', None), ('accepted', dict(status='ok', response=dict(type='default')))]:
+            with self.subTest(name=name):
+                self.root = self.root / name
+                self.root.mkdir()
+                self.reply = reply
+                signed = self.payment('testnet')
+
+                def plan():
+                    return json.loads(view(*self.args, 'plan', 'rent').stdout)['result']
+
+                before = plan()
+                args = [BINARY.with_name('sigmoid-wallet'), *self.args, 'submit-plan', '1', 'rent',
+                        before['identity'], 'alice', 'testnet', self.port]
+                result = subprocess.run(args, input=signed, capture_output=True, timeout=5)
+                after = plan()
+                self.assertEqual(after['identity'], before['identity'])
+                self.assertFalse(after['confirmed'])
+                if reply is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(result.stdout)
+                    self.assertEqual(after['state'], 'ambiguous')
+                    self.assertIsNone(after['submitted'])
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(after['state'], 'accepted')
+                    self.assertTrue(after['submitted'])
+                    self.assertEqual(json.loads(result.stdout)['result'],
+                                     dict(identity=before['identity'], signed=True, submitted=True,
+                                          confirmed=False, state='accepted', txid=''))
+                retry = subprocess.run(args, input=signed, capture_output=True, timeout=5)
+                self.assertEqual(json.loads(retry.stdout)['error']['code'], 'usage')
+                self.assertEqual(self.posts, [json.loads(signed)])
+                self.posts.clear()
 
     def test_lost(self):
         signed = self.payment('testnet')

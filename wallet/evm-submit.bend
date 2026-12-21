@@ -1,4 +1,5 @@
 import Base
+import ./approval.bend as A
 import ./token-pay.bend as Token
 import ./evm.bend as E
 import ./rpc.bend as Rpc
@@ -12,17 +13,27 @@ import bend-kit-json@0.7.3.3/json.bend as Json
 
 import ./evm-retry.bend as R
 
-def attempt(submit: Bool, +db: U32, +id: String, sender: String) -> IO(String):
-  match submit:
-    case False{}:
+def validate(+mode: A.Mode, +db: U32, +id: String, sender: String, +signed: String) -> IO(String):
+  do IO<String>:
+    saved : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
+    Recover.check(mode, sender, saved, signed)
+
+def record(+db: U32, +id: String, +hash: String, signed: String) -> IO(String):
+  do IO<String>:
+    Store.execute(db, "INSERT OR IGNORE INTO evm_attempts(plan,txid,signed) VALUES(?,?,?)", [id, hash, signed])
+    Store.scalar(db, "SELECT txid FROM evm_attempts WHERE plan=? AND txid=?", [id, hash])
+
+def attempt(checked: Maybe<&1, String & String>, submit: Bool, +db: U32, +id: String, sender: String) -> IO(String):
+  match checked submit:
+    case Some{(hash, raw)} _:
+      record(db, id, hash, raw)
+    case None{} False{}:
       Store.scalar(db, "SELECT txid FROM evm_attempts WHERE plan=?", [id])
-    case True{}:
+    case None{} True{}:
       do IO<String>:
         +signed : String <- Input.stdin()
-        saved : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
-        +hash : String <- Recover.check(sender, saved, signed)
-        Store.execute(db, "INSERT OR IGNORE INTO evm_attempts(plan,txid,signed) VALUES(?,?,?)", [id, hash, signed])
-        Store.scalar(db, "SELECT txid FROM evm_attempts WHERE plan=? AND txid=?", [id, hash])
+        hash : String <- validate(A.Human{}, db, id, sender, signed)
+        record(db, id, hash, signed)
 
 def send(decision: R.Decision, +db: U32, +id: String, +node: Core.Node) -> IO(String):
   match decision:
@@ -60,9 +71,8 @@ def reconcile(missing: Bool, +db: U32, +node: Core.Node, +sender: String, +hash:
         status : String <- Store.scalar(db, "SELECT (CASE r->>'status' WHEN '0x1' THEN 'confirmed' ELSE 'failed' END)||' at '||?2||' '||?3 FROM (SELECT ?1 AS r) WHERE r->>'blockHash'=?3", [doc, decimal, canonical])
         return R.Known{status}
 
-def run(+submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
+def process(mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +db: U32, +file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
-    +db : U32 <- Store.open(file)
     Store.execute(db, "CREATE TABLE IF NOT EXISTS evm_attempts(plan TEXT PRIMARY KEY,txid TEXT UNIQUE,signed TEXT)", [])
     domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM evm_plans e JOIN profiles p ON p.name=e.name WHERE e.id=? AND lower(p.address)=e.sender", [id])
     net : I.Network <- E.network(domain)
@@ -70,7 +80,7 @@ def run(+submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
     +sender : String <- Store.scalar(db, "SELECT sender FROM evm_plans WHERE id=?", [id])
     nonce : String <- Store.scalar(db, "SELECT nonce FROM evm_plans WHERE id=?", [id])
     +node : Core.Node <- E.connect(net, port, root)
-    +hash : String <- attempt(submit, db, id, sender)
+    +hash : String <- attempt(checked, submit, db, id, sender)
     Store.finish(db)
     +write : U32 <- Store.open(file)
     receipt : Json.Val <- Rpc.get(node, "eth_getTransactionReceipt", [W.string(hash)])
@@ -80,4 +90,9 @@ def run(+submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
     +status : String <- send(R.decide(observation, submit, R.Saved{sender, nonce, hash, raw}), write, id, node)
     Store.execute(write, "UPDATE evm_plans SET state=? WHERE id=?", [status, id])
     Store.finish(write)
-    IO.print(hash ++ " " ++ status)
+    A.done(mode, hash, status, hash ++ " " ++ status)
+
+def run(submit: Bool, +file: String, id: String, port: String) -> IO(Unit):
+  do IO<Unit>:
+    db : U32 <- Store.open(file)
+    process(A.Human{}, None{}, submit, db, file, id, port)

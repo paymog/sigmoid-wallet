@@ -1,4 +1,5 @@
 import Base
+import ./approval.bend as A
 import ./returned.bend as R
 import ./sigcheck.bend as Sigcheck
 import ./store.bend as Store
@@ -35,7 +36,7 @@ def finish(saved: P.Psbt, merged: M.Maps) -> IO(Unit):
   +out : P.Psbt = P.Psbt{g, merged, outs}
   do IO<Unit>:
     Input.check(R.accept(P.Psbt{g, ins, outs}, out), "Not enough signatures of distinct cosigners for an input")
-    Sigcheck.verify(P.Psbt{g, ins, outs}, out)
+    Sigcheck.verify(A.Human{}, P.Psbt{g, ins, outs}, out)
     IO.print(P.serialize.base64(out))
 
 # Reads one partial PSBT for each line and prints the saved plan with every listed signature.

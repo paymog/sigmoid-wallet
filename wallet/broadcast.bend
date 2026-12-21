@@ -1,4 +1,5 @@
 import Base
+import ./approval.bend as A
 import ./submission.bend as S
 import ./store.bend as Store
 import ./tracking.bend as Tracking
@@ -56,7 +57,7 @@ def send(found: Bool, node: Core.Node, wallet: Core.Node, hash: String, raw: Str
         reply : Core.Reply <- Core.call(node, "sendrawtransaction", [Watch.string(raw)])
         receipt(reply, wallet, hash)
 
-def submit(+file: String, +id: String, +node: Core.Node, +hash: String, +raw: String) -> IO(Unit):
+def submit(mode: A.Mode, +file: String, +id: String, +node: Core.Node, +hash: String, +raw: String) -> IO(Unit):
   do IO<Unit>:
     +db : U32 <- Store.open(file)
     +wallet : Core.Node <- account(db, node, id)
@@ -65,13 +66,10 @@ def submit(+file: String, +id: String, +node: Core.Node, +hash: String, +raw: St
     send(String.eq(state, "submitted") || found, node, wallet, hash, raw)
     Store.execute(db, "UPDATE plans SET state='submitted' WHERE id=?", [id])
     Store.finish(db)
-    IO.print(hash)
+    A.done(mode, hash, "submitted", hash)
 
-def run(+file: String, +id: String, +network: String, port: String, cookie: String) -> IO(Unit):
+def authorized(mode: A.Mode, +db: U32, file: String, +id: String, network: String, node: Core.Node, supplied: String) -> IO(Unit):
   do IO<Unit>:
-    supplied : String <- Input.stdin()
-    node : Core.Node <- Core.connect(network, port, cookie)
-    +db : U32 <- Store.open(file)
     Tracking.schema(db)
     saved : String <- Store.scalar(db, "SELECT network FROM plans WHERE id=? AND state IN ('prepared','attempting','submitted')", [id])
     +raw : String <- Store.scalar(db, "SELECT raw FROM checked WHERE plan=?", [id])
@@ -85,4 +83,11 @@ def run(+file: String, +id: String, +network: String, port: String, cookie: Stri
     Input.check(String.eq(expected, txid), "Submission ID mismatch")
     Store.execute(db, "UPDATE plans SET state='attempting' WHERE id=? AND state='prepared'", [id])
     Store.finish(db)
-    submit(file, id, node, txid, raw)
+    submit(mode, file, id, node, txid, raw)
+
+def run(+file: String, +id: String, +network: String, port: String, cookie: String) -> IO(Unit):
+  do IO<Unit>:
+    supplied : String <- Input.stdin()
+    node : Core.Node <- Core.connect(network, port, cookie)
+    +db : U32 <- Store.open(file)
+    authorized(A.Human{}, db, file, id, network, node, supplied)
