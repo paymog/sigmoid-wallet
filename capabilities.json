@@ -1,0 +1,405 @@
+{
+  "version": 1,
+  "interfaces": {
+    "agent": false,
+    "cli-wallet": {
+      "asset": "sigmoid-wallet",
+      "signs": false,
+      "commands": [
+        "broadcast",
+        "bump",
+        "combine",
+        "cpfp",
+        "evm-prepare",
+        "evm-status",
+        "evm-submit",
+        "evm-sync",
+        "evm-token",
+        "evm-token-prepare",
+        "export-device",
+        "export-psbt",
+        "hyper-prepare",
+        "hyper-status",
+        "hyper-submit",
+        "hyper-sync",
+        "import-btc",
+        "import-hardware",
+        "import-multisig",
+        "import-signed",
+        "preflight",
+        "prepare",
+        "receive",
+        "restore",
+        "sol-prepare",
+        "sol-status",
+        "sol-submit",
+        "sol-sync",
+        "sol-token",
+        "sol-token-prepare",
+        "status",
+        "sync"
+      ]
+    },
+    "cli-signer": {
+      "asset": "sigmoid",
+      "signs": true,
+      "commands": [
+        "create",
+        "policy",
+        "address",
+        "review",
+        "sign"
+      ]
+    }
+  },
+  "facts": {
+    "simulated": {
+      "bitcoin": "Core accepted the finalized transaction in testmempoolaccept. It did not broadcast it.",
+      "ethereum": "The node accepted a call at the saved block. Execution can change.",
+      "hyperevm": "The node accepted a call at the saved block. Execution can change.",
+      "solana": "The RPC simulation accepted the message at the supplied blockhash. The hash can expire.",
+      "hypercore": "No simulation. Balance and nonce checks do not predict execution."
+    },
+    "signed": {
+      "bitcoin": "The PSBT carries signatures. A partial PSBT may still need cosigners.",
+      "ethereum": "A signed type 2 envelope is available. Submission checks its fields and recovered sender.",
+      "hyperevm": "A signed type 2 envelope is available. Submission checks its fields and recovered sender.",
+      "solana": "A packet carries the payer signature. Submission checks the signature and saved message.",
+      "hypercore": "A signed spotSend request is available. Submission checks the action and recovered signer."
+    },
+    "confirmed": {
+      "bitcoin": "After sync, Core reports the transaction in the active chain with positive depth. A reorg can remove it.",
+      "ethereum": "The node reported a successful receipt in a canonical block. Reorgs remain possible. Check token balances separately.",
+      "hyperevm": "The node reported a successful receipt in a canonical block. Reorgs remain possible. Check token balances separately.",
+      "solana": "The RPC reports confirmed or finalized without an error for this signature. Only finalized means finality.",
+      "hypercore": "One ledger transfer matches the network, HYPE asset, sender, destination, nonce and exact units. An acknowledgment does not suffice."
+    }
+  },
+  "modes": {
+    "bitcoin-bip84": {
+      "chain": "bitcoin",
+      "kind": "bip84",
+      "networks": ["mainnet", "signet", "regtest"],
+      "operations": {
+        "watch": "import-btc",
+        "receive": "receive",
+        "sync": "sync",
+        "prepare": "prepare",
+        "export": "export-psbt",
+        "hardware-export": "export-device",
+        "import-signed": "import-signed",
+        "preflight": "preflight",
+        "submit": "broadcast",
+        "status": "status",
+        "replace": "bump",
+        "child-pays": "cpfp",
+        "recover": "restore"
+      },
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "btc/commitment-proof.bend:reviewed_input"},
+        "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
+        "local-signature": {"level": "tested", "evidence": "test_btc.py:test_device_package"},
+        "simulation": {"level": "tested", "evidence": "preflight_check.py:check"},
+        "settlement": {"level": "tested", "evidence": "broadcast_check.py:check"},
+        "recovery": {"level": "tested", "evidence": "restore_check.py:check"}
+      },
+      "limits": [
+        "Mainnet requires full previous transactions. On signet and regtest, verify any witness-only amounts independently.",
+        "Spending rules require enrollment and full previous transactions.",
+        "BIP143 does not commit to other input amounts.",
+        "Restore needs descriptors, a suitable birthday and gap, and saved indices for unused addresses."
+      ]
+    },
+    "bitcoin-bip86": {
+      "chain": "bitcoin",
+      "kind": "bip86",
+      "networks": ["mainnet", "signet", "regtest"],
+      "operations": {
+        "watch": "import-btc",
+        "receive": "receive",
+        "sync": "sync",
+        "prepare": "prepare",
+        "export": "export-psbt",
+        "hardware-export": "export-device",
+        "import-signed": "import-signed",
+        "preflight": "preflight",
+        "submit": "broadcast",
+        "status": "status",
+        "replace": "bump",
+        "child-pays": "cpfp",
+        "recover": "restore"
+      },
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "btc/commitment-proof.bend:reviewed_input"},
+        "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
+        "local-signature": {"level": "tested", "evidence": "test_btc.py:test_device_package"},
+        "simulation": {"level": "tested", "evidence": "preflight_check.py:check"},
+        "settlement": {"level": "tested", "evidence": "broadcast_check.py:check"},
+        "recovery": {"level": "tested", "evidence": "restore_check.py:check"}
+      },
+      "limits": [
+        "Mainnet requires full previous transactions. On signet and regtest, verify any witness-only amounts independently.",
+        "Spending rules require enrollment and full previous transactions.",
+        "Restore needs descriptors, a suitable birthday and gap, and saved indices for unused addresses."
+      ]
+    },
+    "bitcoin-hardware": {
+      "chain": "bitcoin",
+      "kind": "hardware",
+      "networks": ["mainnet", "signet", "regtest"],
+      "operations": {
+        "watch": "import-hardware",
+        "receive": "receive",
+        "sync": "sync",
+        "prepare": "prepare",
+        "hardware-export": "export-device",
+        "import-signed": "import-signed",
+        "preflight": "preflight",
+        "submit": "broadcast",
+        "status": "status",
+        "replace": "bump",
+        "child-pays": "cpfp",
+        "recover": "restore"
+      },
+      "safety": {
+        "offline-review": {"level": "assumed", "evidence": "VERIFICATION.md:Other payment evidence"},
+        "spending-policy": {"level": "none", "evidence": "VERIFICATION.md:Other payment evidence"},
+        "local-signature": {"level": "tested", "evidence": "test_btc.py:test_device_package"},
+        "simulation": {"level": "tested", "evidence": "preflight_check.py:check"},
+        "settlement": {"level": "tested", "evidence": "broadcast_check.py:check"},
+        "recovery": {"level": "tested", "evidence": "restore_check.py:check"}
+      },
+      "limits": [
+        "BIP84 or BIP86 only. Check addresses and payment details on the device. No device connection or Sigmoid signing policy.",
+        "The restore test uses software descriptors, not a hardware import.",
+        "Restore needs descriptors, a suitable birthday and gap, and saved indices for unused addresses."
+      ]
+    },
+    "bitcoin-multisig": {
+      "chain": "bitcoin",
+      "kind": "multisig",
+      "networks": ["mainnet", "signet", "regtest"],
+      "operations": {
+        "watch": "import-multisig",
+        "receive": "receive",
+        "sync": "sync",
+        "prepare": "prepare",
+        "export": "export-psbt",
+        "hardware-export": "export-device",
+        "import-signed": "combine",
+        "preflight": "preflight",
+        "submit": "broadcast",
+        "status": "status",
+        "replace": "bump",
+        "child-pays": "cpfp",
+        "recover": "restore"
+      },
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "btc/threshold-proof.bend:script_all"},
+        "spending-policy": {"level": "tested", "evidence": "test_btc.py:test_multisig_partial"},
+        "local-signature": {"level": "tested", "evidence": "test_btc.py:test_combine_multisig"},
+        "simulation": {"level": "tested", "evidence": "preflight_check.py:check"},
+        "settlement": {"level": "tested", "evidence": "broadcast_check.py:check"},
+        "recovery": {"level": "tested", "evidence": "restore_check.py:check"}
+      },
+      "limits": [
+        "Multisig signing requires full previous transactions on mainnet, signet and regtest.",
+        "The shared restore test uses single-key descriptors, not multisig.",
+        "BIP48 sorted multisig only. Policy covers enrolled software cosigners only, not devices or other cosigners.",
+        "BIP143 does not commit to other input amounts.",
+        "Restore needs descriptors, a suitable birthday and gap, and saved indices for unused addresses."
+      ]
+    },
+    "ethereum-native": {
+      "chain": "ethereum",
+      "kind": "native",
+      "networks": ["mainnet", "sepolia"],
+      "operations": {
+        "watch": "evm-sync",
+        "sync": "evm-sync",
+        "prepare": "evm-prepare",
+        "export": "evm-prepare",
+        "submit": "evm-submit",
+        "status": "evm-status",
+        "recover": "evm-sync"
+      },
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_native"},
+        "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
+        "local-signature": {"level": "tested", "evidence": "anvil_check.py:test_ethereum"},
+        "simulation": {"level": "tested", "evidence": "anvil_check.py:test_ethereum"},
+        "settlement": {"level": "tested", "evidence": "anvil_check.py:test_ethereum"},
+        "recovery": {"level": "tested", "evidence": "evm_check.py:test_snapshots"}
+      },
+      "limits": [
+        "Pin an independently trusted genesis hash. Only top-level native history is available.",
+        "Only native transfers with empty calldata and a 21,000 gas limit are prepared.",
+        "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
+      ]
+    },
+    "ethereum-erc20": {
+      "chain": "ethereum",
+      "kind": "erc20",
+      "networks": ["mainnet", "sepolia"],
+      "operations": {
+        "watch": "evm-token",
+        "sync": "evm-sync",
+        "prepare": "evm-token-prepare",
+        "export": "evm-token-prepare",
+        "submit": "evm-submit",
+        "status": "evm-status",
+        "recover": "evm-sync"
+      },
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_token"},
+        "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
+        "local-signature": {"level": "tested", "evidence": "anvil_check.py:test_token_payment"},
+        "simulation": {"level": "tested", "evidence": "anvil_check.py:test_token_payment"},
+        "settlement": {"level": "tested", "evidence": "anvil_check.py:test_token_payment"},
+        "recovery": {"level": "none", "evidence": "VERIFICATION.md:Other payment evidence"}
+      },
+      "limits": [
+        "Pin an independently trusted genesis hash. Only top-level native history is available.",
+        "Only ERC-20 transfer is supported. A successful call does not prove a token transfer.",
+        "The shared ERC-20 submission tests use a local Ethereum Sepolia chain ID, not a live network.",
+        "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."
+      ]
+    },
+    "hyperevm-native": {
+      "chain": "hyperevm",
+      "kind": "native",
+      "networks": ["mainnet", "testnet"],
+      "operations": {
+        "watch": "evm-sync",
+        "sync": "evm-sync",
+        "prepare": "evm-prepare",
+        "export": "evm-prepare",
+        "submit": "evm-submit",
+        "status": "evm-status",
+        "recover": "evm-sync"
+      },
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_native"},
+        "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
+        "local-signature": {"level": "tested", "evidence": "anvil_check.py:test_hyperevm"},
+        "simulation": {"level": "tested", "evidence": "anvil_check.py:test_hyperevm"},
+        "settlement": {"level": "tested", "evidence": "anvil_check.py:test_hyperevm"},
+        "recovery": {"level": "tested", "evidence": "evm_check.py:test_snapshots"}
+      },
+      "limits": [
+        "Pin an independently trusted genesis hash. Only top-level native history is available.",
+        "Only native transfers with empty calldata and a 21,000 gas limit are prepared.",
+        "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
+      ]
+    },
+    "hyperevm-erc20": {
+      "chain": "hyperevm",
+      "kind": "erc20",
+      "networks": ["mainnet", "testnet"],
+      "operations": {
+        "watch": "evm-token",
+        "sync": "evm-sync",
+        "prepare": "evm-token-prepare",
+        "export": "evm-token-prepare",
+        "submit": "evm-submit",
+        "status": "evm-status",
+        "recover": "evm-sync"
+      },
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_token"},
+        "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
+        "local-signature": {"level": "tested", "evidence": "anvil_check.py:test_token_payment"},
+        "simulation": {"level": "tested", "evidence": "anvil_check.py:test_token_payment"},
+        "settlement": {"level": "tested", "evidence": "anvil_check.py:test_token_payment"},
+        "recovery": {"level": "none", "evidence": "VERIFICATION.md:Other payment evidence"}
+      },
+      "limits": [
+        "Pin an independently trusted genesis hash. Only top-level native history is available.",
+        "Only ERC-20 transfer is supported. A successful call does not prove a token transfer.",
+        "The shared ERC-20 submission tests use a local Ethereum Sepolia chain ID, not a live network.",
+        "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."
+      ]
+    },
+    "solana-native": {
+      "chain": "solana",
+      "kind": "native",
+      "networks": ["mainnet", "devnet"],
+      "operations": {
+        "watch": "sol-sync",
+        "sync": "sol-sync",
+        "prepare": "sol-prepare",
+        "export": "sol-prepare",
+        "submit": "sol-submit",
+        "status": "sol-status",
+        "recover": "sol-sync"
+      },
+      "safety": {
+        "offline-review": {"level": "tested", "evidence": "test_sol.py:test_solders_transactions"},
+        "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
+        "local-signature": {"level": "tested", "evidence": "validator_check.py:test_lifecycle"},
+        "simulation": {"level": "tested", "evidence": "validator_check.py:test_lifecycle"},
+        "settlement": {"level": "tested", "evidence": "validator_check.py:test_lifecycle"},
+        "recovery": {"level": "tested", "evidence": "sol_check.py:test_restore"}
+      },
+      "limits": [
+        "Check the cluster and recent blockhash independently. Sign again after expiry.",
+        "History needs a short, unpruned page.",
+        "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
+      ]
+    },
+    "solana-spl": {
+      "chain": "solana",
+      "kind": "spl",
+      "networks": ["mainnet", "devnet"],
+      "operations": {
+        "watch": "sol-token",
+        "sync": "sol-sync",
+        "prepare": "sol-token-prepare",
+        "export": "sol-token-prepare",
+        "submit": "sol-submit",
+        "status": "sol-status",
+        "recover": "sol-sync"
+      },
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "sol/policy-proof.bend:decided_token"},
+        "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
+        "local-signature": {"level": "tested", "evidence": "validator_check.py:test_spl"},
+        "simulation": {"level": "tested", "evidence": "validator_check.py:test_spl"},
+        "settlement": {"level": "tested", "evidence": "validator_check.py:test_spl"},
+        "recovery": {"level": "none", "evidence": "VERIFICATION.md:Other payment evidence"}
+      },
+      "limits": [
+        "Check the cluster and recent blockhash independently. Sign again after expiry.",
+        "Classic SPL only. Token-2022 is unsupported. Recheck associated accounts.",
+        "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."
+      ]
+    },
+    "hypercore-spot": {
+      "chain": "hypercore",
+      "kind": "spot",
+      "networks": ["mainnet", "testnet"],
+      "operations": {
+        "watch": "hyper-sync",
+        "sync": "hyper-sync",
+        "prepare": "hyper-prepare",
+        "export": "hyper-prepare",
+        "submit": "hyper-submit",
+        "status": "hyper-status",
+        "recover": "hyper-sync"
+      },
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "hype/policy-proof.bend:decided_spot"},
+        "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
+        "local-signature": {"level": "tested", "evidence": "hyper_check.py:test_lost"},
+        "simulation": {"level": "none", "evidence": "VERIFICATION.md:Other payment evidence"},
+        "settlement": {"level": "tested", "evidence": "hyper_check.py:test_lost"},
+        "recovery": {"level": "tested", "evidence": "hyper_check.py:test_restore"}
+      },
+      "limits": [
+        "HYPE spotSend only. One outstanding payment per sender and network. No repost after an ambiguous attempt.",
+        "History needs a start time of zero and fewer than 2,000 rows.",
+        "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
+      ]
+    }
+  }
+}
