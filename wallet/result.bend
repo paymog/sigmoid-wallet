@@ -102,7 +102,7 @@ def source(sync: String) -> String & String:
   match sync:
     case "evm-sync": ("'eth','hype'", "evm_accounts")
     case "sol-sync": ("'sol'", "sol_accounts")
-    case "hyper-sync": ("'hype'", "hyper_accounts")
+    case "hyper-sync": ("'hype'", "hyper_snapshots")
     case "sol-token": ("'sol'", "spl")
     case "evm-token": ("'eth','hype'", "erc20")
     case _: ("'btc'", "checkpoints")

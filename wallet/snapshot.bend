@@ -16,5 +16,5 @@ def evm(name: String, root: String, tip: String, balance: String, nonce: String,
 def sol(name: String, balance: String, hash: String, expiry: String, first: Nat, limit: Nat, signatures: List<&2, String>) -> List<&2, String>:
   [name, balance, hash, expiry, label(H.complete(first, limit, signatures))]
 
-def hyper(name: String, main: Bool, index: String, units: String, start: Nat, rows: Nat) -> List<&2, String>:
-  [name, I.token(main), index, units, label(Nat.is_eq(start, 0n) && Nat.is_lt(rows, 2000n))]
+def hyper(name: String, main: Bool, index: String, units: String, escrow: String, start: Nat, rows: Nat) -> List<&2, String>:
+  [name, I.token(main), index, units, escrow, label(Nat.is_eq(start, 0n) && Nat.is_lt(rows, 2000n))]

@@ -220,8 +220,8 @@ class Results(unittest.TestCase):
                 INSERT INTO sol_history VALUES('bob',1,'sig',{BIG},'ok');
                 CREATE TABLE spl(name,id,network,mint,account,scale,units);
                 INSERT INTO spl VALUES('bob','coin','devnet','MINT','acct','6','{BIG}');
-                CREATE TABLE hyper_accounts(name,token,idx,units,coverage);
-                INSERT INTO hyper_accounts VALUES('cat','HYPE:0x7317beb7cceed72ef0b346074cc8e7ab','1','{BIG}','incomplete');
+                CREATE TABLE hyper_snapshots(name,token,idx,units,escrow,coverage);
+                INSERT INTO hyper_snapshots VALUES('cat','HYPE:0x7317beb7cceed72ef0b346074cc8e7ab','1','{BIG}','6000','incomplete');
                 CREATE TABLE hyper_history(name,time,hash,sender,destination,amount);
                 INSERT INTO hyper_history VALUES('cat',{BIG},'tx','a','b','90071992.54740993');
             ''')
@@ -249,6 +249,7 @@ class Results(unittest.TestCase):
         hyper = self.result('hyper-show', 'cat')
         self.assertEqual(hyper['asset'], 'hype:testnet:spot:7317beb7cceed72ef0b346074cc8e7ab')
         self.assertEqual(hyper['available'], BIG)
+        self.assertEqual(hyper['escrow'], '6000')
         self.assertEqual(hyper['history'][0]['amount'], BIG)
         self.assertEqual(hyper['history'][0]['time'], BIG)
         self.assertIsNone(hyper['observation'])
