@@ -66,13 +66,16 @@ else
     trap cleanup EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
-    challenge=()
+    node_options=()
     if [ "$mode" = private-signet ]; then
         network=signet
-        challenge=(-signetchallenge=51)
+        node_options=(-signetchallenge=51)
+    else
+        mkdir "$node_dir/wallets"
+        node_options=(-prune=1 -fastprune -walletdir="$node_dir/wallets")
     fi
     rpc_args=("-$network" -datadir="$node_dir" -conf=/dev/null -rpcport="$port")
-    "$daemon" "${rpc_args[@]}" ${challenge[@]+"${challenge[@]}"} -server=1 -networkactive=0 \
+    "$daemon" "${rpc_args[@]}" "${node_options[@]}" -server=1 -networkactive=0 \
         -listen=0 -dnsseed=0 -fixedseeds=0 -printtoconsole=1 >"$node_dir/node.log" 2>&1 &
     node_pid=$!
     "$cli" "${rpc_args[@]}" -rpcwait -rpcwaittimeout=10 getblockcount >/dev/null
@@ -149,6 +152,12 @@ if [ "$mode" != signet ]; then
     mine 100 "$miner"
 fi
 
+# Newer Core releases default to PSBT v2. Older versions have no version argument.
+versions=()
+if [[ $(rpc help walletcreatefundedpsbt) == *psbt_version* ]]; then
+    versions=(2 0)
+fi
+
 check_spend() {
     local kind=$1 wallet=$2 change=$3 inputs destination outputs options psbt code signed raw result pending
     inputs=$(wallet_rpc "$wallet" listunspent 1 9999999 "[\"$change\"]" false '{"minimumAmount":0.00002}' |
@@ -164,7 +173,7 @@ check_spend() {
         change=$(signer address --path "m/84'/1'/0'/1/2")
     fi
     options=$(jq -nc --arg address "$change" '{add_inputs: false, fee_rate: 2, change_address: $address}')
-    psbt=$(wallet_rpc "$wallet" walletcreatefundedpsbt "$inputs" "$outputs" 0 "$options" true | jq -er '.psbt')
+    psbt=$(wallet_rpc "$wallet" walletcreatefundedpsbt "$inputs" "$outputs" 0 "$options" true ${versions[@]+"${versions[@]}"} | jq -er '.psbt')
     code=$(printf '%s\n' "$psbt" | signer review)
     signed=$(printf '%s\n' "$psbt" | signer sign --approve "$code")
     raw=$(printf '%s\n' "$signed" | rpc -stdin finalizepsbt |
@@ -198,4 +207,42 @@ if [ "$mode" = regtest ]; then
     done
     TMPDIR="$node_dir" python3 restore_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie"
     python3 multisig_check.py spend "$node_dir/public.db" "$network" "$port" "$node_dir/$network/.cookie" "$miner" || die "Multisig funding check failed"
+
+    public=(./sigmoid-wallet --db "$node_dir/pruned.db")
+    node=(--network regtest --port "$port" --cookie "$node_dir/regtest/.cookie")
+    watch=sigmoid-pruned
+    rpc -named createwallet wallet_name="$watch" disable_private_keys=true blank=true >/dev/null
+    pair=$(signer xpub --path "m/84'/1'/1'")
+    receive=$(sed -n '2p' <<<"$pair")
+    "${public[@]}" import-btc pruned "${node[@]}" "$receive" "$(sed -n '3p' <<<"$pair")"
+    "${public[@]}" discover pruned "${node[@]}" "$watch" 0 6
+    mine 1 "$(rpc deriveaddresses "$receive" '[0,0]' | jq -er '.[0]')"
+    funding=$(rpc getblockcount)
+    mine 550 "$miner"
+    rpc pruneblockchain "$((funding + 250))" | jq -e --argjson height "$funding" '. >= $height' >/dev/null
+    "${public[@]}" discover pruned "${node[@]}" "$watch" 0 3
+    "${public[@]}" sync pruned "${node[@]}" "$watch" 0 3
+    sats=$(wallet_rpc "$watch" listunspent 1 | jq -er 'map(.amount) | add * 100000000 | round | select(. > 0)')
+    "${public[@]}" balance pruned | grep -Fx "Spendable: $sats sat"
+    psbt=$("${public[@]}" prepare pruned "${node[@]}" prune-plan --rate 2 1000 "$miner" 0.0001)
+    code=$(signer review <<<"$psbt")
+    signed=$(signer sign --approve "$code" <<<"$psbt")
+    raw=$("${public[@]}" preflight prune-plan "${node[@]}" <<<"$signed")
+    txid=$("${public[@]}" broadcast prune-plan "${node[@]}" <<<"$raw")
+    rpc getmempoolentry "$txid" >/dev/null
+
+    refuse_pruned() {
+        local error
+        if error=$("${public[@]}" "$1" pruned "${node[@]}" "$watch" 0 "$2" 2>&1); then
+            die 'Accepted an incomplete descriptor scan'
+        fi
+        [[ $error == *'pruned blocks'*'later birthday'*'unpruned node'* ]] || die "$error"
+    }
+    refuse_pruned discover 7
+    rpc unloadwallet "$watch" >/dev/null
+    mv "$node_dir/wallets/$watch" "$node_dir/old-wallet"
+    rpc -named createwallet wallet_name="$watch" disable_private_keys=true blank=true >/dev/null
+    refuse_pruned sync 3
+    wallet_rpc "$watch" listdescriptors | jq -e '.descriptors | length > 0' >/dev/null
+    refuse_pruned discover 3
 fi

@@ -1,6 +1,7 @@
 import Base
 import ./core.bend as Core
 import ./watch.bend as Watch
+import ./receipt.bend as Receipt
 import ./descriptors.bend as Descriptor
 import ./store.bend as Store
 import ./reserve.bend as Reserve
@@ -9,7 +10,7 @@ import ./gap.bend as Gap
 import ../input.bend as Input
 
 type Scan is Data:
-  Scan{db: U32, node: Core.Node, desc: String, tip: String, birthday: Nat, gap: Nat, reserved: Nat, stamp: String}
+  Scan{db: U32, node: Core.Node, desc: String, tip: String, birthday: Nat, gap: Nat, reserved: Nat, stamp: String, scope: String}
 
 def start(+db: U32, +desc: String, +stamp: String) -> IO(Gap.Progress):
   do IO<Gap.Progress>:
@@ -28,7 +29,7 @@ def record(used: Bool, db: U32, desc: String, index: Nat, address: String) -> IO
       Store.execute(db, "INSERT INTO activity(desc,idx,address) VALUES(?,?,?)", [desc, Nat.show(index), address])
 
 def checkpoint(scan: Scan, state: Gap.Progress, done: Bool) -> IO(Unit):
-  Scan{+db, _, +desc, _, _, _, _, _} = scan
+  Scan{+db, _, +desc, _, _, _, _, _, _} = scan
   Gap.Progress{n, +last} = state
   do IO<Unit>:
     Store.execute(db, "UPDATE scans SET scanned=?,used_until=?,complete=? WHERE desc=?", [Nat.show(n), Nat.show(last), Bool.pick(String, done, "1", "0"), desc])
@@ -38,7 +39,7 @@ def checkpoint(scan: Scan, state: Gap.Progress, done: Bool) -> IO(Unit):
     Store.execute(db, "COMMIT", [])
 
 def inspect(scan: Scan, state: Gap.Progress) -> IO(Gap.Progress):
-  Scan{+db, +node, +desc, _, _, _, _, _} = scan
+  Scan{+db, +node, +desc, _, _, _, _, _, _} = scan
   Gap.Progress{+index, +last} = state
   do IO<Gap.Progress>:
     +address : String <- Descriptor.derive(node, desc, index)
@@ -61,18 +62,16 @@ def check_tip(node: Core.Node, tip: String) -> IO(Unit):
     Input.check(String.eq(current, tip), "Incomplete history: chain changed. Run discovery again")
 
 def batch(scan: Scan, state: Gap.Progress) -> IO(Gap.Progress):
-  Scan{+db, +node, +desc, +tip, +birthday, +gap, +reserved, +stamp} = scan
+  Scan{+db, +node, +desc, +tip, +birthday, +gap, +reserved, +stamp, +scope} = scan
   Gap.Progress{+n, +last} = state
   +end = Nat.add(gap, n)
-  +ctx : Scan = Scan{db, node, desc, tip, birthday, gap, reserved, stamp}
+  +ctx : Scan = Scan{db, node, desc, tip, birthday, gap, reserved, stamp, scope}
   do IO<Gap.Progress>:
     Input.check(Nat.is_le(end, 1000000n), "Incomplete history: Core descriptor range limit reached")
-    +previous : Nat <- Reserve.read(db, desc, "SELECT CAST(imported AS TEXT) FROM scans WHERE desc=?")
-    limit : Nat <- Watch.ensure(node, desc, birthday, end, Nat.is_lt(0n, n) && Nat.is_le(end, previous), previous)
+    Receipt.ensure(db, node, scope, desc, birthday, end, n)
     Store.execute(db, "BEGIN IMMEDIATE", [])
     saved : String <- Store.scalar(db, "SELECT stamp FROM scans WHERE desc=? AND scanned=? AND complete=0", [desc, Nat.show(n)])
     Input.check(String.eq(stamp, saved), "Concurrent scan. Run discovery again")
-    Store.execute(db, "UPDATE scans SET imported=? WHERE desc=?", [Nat.show(limit), desc])
     +next : Gap.Progress <- window(gap, ctx, Gap.Progress{n, last})
     check_tip(node, tip)
     checkpoint(ctx, next, Gap.complete(next, gap, reserved))
@@ -89,14 +88,14 @@ def loop(fuel: Nat, done: Bool, +scan: Scan, state: Gap.Progress, +gap: Nat, +re
         +next : Gap.Progress <- batch(scan, state)
         loop(k, Gap.complete(next, gap, reserved), scan, next, gap, reserved)
 
-def branch(+db: U32, +node: Core.Node, +tip: String, +birthday: Nat, +gap: Nat, +desc: String, +change: Bool, wallet: String) -> IO(String):
+def branch(+db: U32, +node: Core.Node, +tip: String, +birthday: Nat, +gap: Nat, +desc: String, +change: Bool, wallet: String, scope: String) -> IO(String):
   +stamp = tip ++ ":" ++ Nat.show(birthday) ++ ":" ++ Nat.show(gap) ++ ":" ++ wallet
   do IO<String>:
     key : String <- Reserve.identity(db, desc)
     cursors : Cursor.Cursors <- Reserve.cursors(db, key)
     +reserved : Nat = Cursor.get(change, cursors)
     state : Gap.Progress <- start(db, desc, stamp)
-    loop(1000000n, False{}, Scan{db, node, desc, tip, birthday, gap, reserved, stamp}, state, gap, reserved)
+    loop(1000000n, False{}, Scan{db, node, desc, tip, birthday, gap, reserved, stamp, scope}, state, gap, reserved)
     Store.execute(db, "BEGIN IMMEDIATE", [])
     Store.scalar(db, "SELECT coalesce(group_concat(idx,','),'-') FROM (SELECT idx FROM activity WHERE desc=? ORDER BY idx)", [desc])
 
@@ -112,10 +111,12 @@ def run(file: String, +name: String, +network: String, port: String, cookie: Str
     +db : U32 <- Store.open(file)
     receive : String <- Store.scalar(db, "SELECT receive FROM descriptors JOIN profiles USING(name) WHERE name=? AND network=?", [name, network])
     change : String <- Store.scalar(db, "SELECT change FROM descriptors JOIN profiles USING(name) WHERE name=? AND network=?", [name, network])
-    Store.execute(db, "CREATE TABLE IF NOT EXISTS scans(desc TEXT PRIMARY KEY,stamp TEXT NOT NULL,scanned INTEGER DEFAULT 0,used_until INTEGER DEFAULT 0,imported INTEGER DEFAULT 0,complete INTEGER DEFAULT 0)", [])
+    Store.execute(db, "CREATE TABLE IF NOT EXISTS scans(desc TEXT PRIMARY KEY,stamp TEXT NOT NULL,scanned INTEGER DEFAULT 0,used_until INTEGER DEFAULT 0,complete INTEGER DEFAULT 0)", [])
+    Store.execute(db, "CREATE TABLE IF NOT EXISTS scan_receipts(desc TEXT,wallet TEXT,address TEXT NOT NULL,label TEXT NOT NULL,birthday INTEGER NOT NULL,end_idx INTEGER NOT NULL,PRIMARY KEY(desc,wallet))", [])
     Store.execute(db, "CREATE TABLE IF NOT EXISTS activity(desc TEXT, idx INTEGER, address TEXT, PRIMARY KEY(desc,idx))", [])
-    external : String <- branch(db, node, tip, birthday, gap, receive, False{}, wallet)
-    internal : String <- branch(db, node, tip, birthday, gap, change, True{}, wallet)
+    +scope : String = network ++ ":" ++ wallet
+    external : String <- branch(db, node, tip, birthday, gap, receive, False{}, wallet, scope)
+    internal : String <- branch(db, node, tip, birthday, gap, change, True{}, wallet, scope)
     check_tip(node, tip)
     Store.finish(db)
     IO.print("Used receive indices: " ++ external ++ "\nUsed change indices: " ++ internal ++ "\nScanned through " ++ tip)
