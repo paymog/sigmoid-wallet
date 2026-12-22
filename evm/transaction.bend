@@ -53,7 +53,7 @@ def deposit(accepted: Spend.Accepted<Intent.Plan>) -> Bool:
 
 def credit(deposit: Bool, signer: String) -> IO(Unit):
   match deposit:
-    case True{}: IO.print_err("This payment credits the HyperCore spot account of the signing address: " ++ signer)
+    case True{}: IO.print_err("This payment credits the HyperCore spot account of the signing address: " ++ signer ++ "\nHyperCore holds the amount in escrow if that account is not active yet.")
     case False{}: IO.pure(Unit, Unit{})
 
 def sign(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, network: Intent.Network, +text: String, own: String) -> IO(Unit):

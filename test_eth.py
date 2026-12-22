@@ -177,7 +177,7 @@ class EvmSigner(unittest.TestCase):
                     self.assertIn(b'burn the remainder', result.stderr)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn(f'HyperCore spot account of the signing address: {ETH}'.encode(), result.stderr)
+                    self.assertIn(f'HyperCore spot account of the signing address: {ETH}\nHyperCore holds the amount in escrow'.encode(), result.stderr)
                     self.assertIn(f'{amount} wei'.encode(), result.stderr)
 
     def test_policy(self):

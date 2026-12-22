@@ -318,7 +318,7 @@
       "limits": [
         "Pin an independently trusted HyperEVM block. Only top-level native history is available.",
         "Native transfers require empty calldata. The wallet estimates gas with a minimum of 21,000.",
-        "Use hyper-deposit for positive multiples of 10000000000 wei to the signer's own HyperCore spot account. Check the credit with hyper-sync.",
+        "Use hyper-deposit for positive multiples of 10000000000 wei to the signer's own HyperCore spot account. Check the credit with hyper-sync. HyperCore holds a deposit in escrow until the account is active.",
         "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
       ]
     },

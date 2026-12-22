@@ -616,6 +616,8 @@ The wallet recovers the sender locally and checks the signed fields against the 
 
 For a deposit, use the same `evm-submit` and `evm-status` commands. After confirmation, use `hyper-sync NAME PORT 0` with the HyperCore proxy to check the spot credit.
 
+Activate a new HyperCore account before you deposit. The first transfer to it from another HyperCore account activates it and costs [one USDC or other quote token](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/activation-gas-fee). HyperCore holds a deposit to an account that is not active in escrow. The amount cannot be spent, and `hyper-sync` shows the transfer but a zero balance.
+
 After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refresh an ERC-20 balance. The local ID pins the network, trusted block, contract and decimals. Use `-` for base units without a decimals call. `evm-token-show NAME ID` prints the last snapshot. Token names and symbols are not used.
 
 Refresh the token after `evm-sync`. Ethereum requires the same block for both commands. HyperEVM uses the saved account block as the lower bound for the token read. Use `evm-token-prepare NAME PORT PLAN ASSET TO UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` with hex quantities. Take the output to the offline signer. Use `evm-submit` and `evm-status` as for native transfers. Simulation must return ABI `true` at preparation and before submission with the saved gas limit. A successful receipt confirms execution. Refresh balances to check the transfer.
