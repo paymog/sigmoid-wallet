@@ -27,6 +27,8 @@ def check(db, port, cookie):
                     assert result.returncode and error in result.stderr, result
                 else:
                     assert not result.returncode, result
+                    if cmd == 'receive':
+                        assert not result.stderr, result
                 return result.stdout
 
             run(db, 'sync', *node, scan, '0', '3')

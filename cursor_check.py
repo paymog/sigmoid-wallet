@@ -16,6 +16,8 @@ def check(db, name, network, port, cookie, receive, change):
             assert result.returncode != 0 and not result.stdout, result
             return
         assert result.returncode == 0, result.stderr
+        warning = f'Warning: The wallet has not checked {profile} for used addresses. Run discover first.\n'
+        assert result.stderr == (warning.encode() if branch == 'receive' else b''), result
         return result.stdout.decode().strip()
 
     external = descriptor.Descriptor.from_string(receive)

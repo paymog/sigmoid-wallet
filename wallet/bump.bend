@@ -64,7 +64,7 @@ def run(args: List<String>, file: String, +parent: String, +network: String, por
         next : Tx.Sats <- amount(target)
         cap : Tx.Sats <- amount(limit)
         +node : Core.Node <- Core.connect(network, port, cookie)
-        +db : U32 <- Store.open(file)
+        +db : U32 <- Store.plan(file, parent, "plans")
         txid : String <- Store.scalar(db, "SELECT txid FROM plans JOIN submissions ON plan=id WHERE id=? AND network=? AND state='submitted'", [parent, network])
         _ : Json.Val <- Watch.get(node, "getmempoolentry", [Watch.string(txid)])
         policy : Json.Val <- Watch.get(node, "getmempoolinfo", [])

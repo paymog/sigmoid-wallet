@@ -148,7 +148,7 @@ def show(+db: U32, +name: String) -> IO(Unit):
     Store.finish(db)
     IO.print(account ++ "\n" ++ history)
 
-def local(file: String, name: String) -> IO(Unit):
+def local(file: String, +name: String) -> IO(Unit):
   do IO<Unit>:
-    db : U32 <- Store.open(file)
+    db : U32 <- Store.snapshot(file, name, "evm-sync")
     show(db, name)

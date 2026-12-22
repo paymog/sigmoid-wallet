@@ -73,7 +73,8 @@ def run(args: List<String>, file: String) -> IO(Unit):
         +limit : I.Octets <- Pay.number(budget)
         +floor : Nat = 100000n
         Pay.require_budget(floor, price, amount, limit)
-        +db : U32 <- Store.open(file)
+        +db : U32 <- Store.snapshot(file, name, "evm-sync")
+        Store.token(db, name, asset, "erc20", "evm-token")
         domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
         +net : I.Network <- E.network(domain)
         +sender : String <- Store.scalar(db, "SELECT lower(address) FROM profiles WHERE name=?", [name])

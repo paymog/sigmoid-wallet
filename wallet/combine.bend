@@ -43,7 +43,7 @@ def finish(saved: P.Psbt, merged: M.Maps) -> IO(Unit):
 def run(file: String, +id: String) -> IO(Unit):
   do IO<Unit>:
     text : String <- Input.stdin()
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.plan(file, id, "plans")
     Tracking.schema(db)
     plan : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=? AND state='prepared'", [id])
     Store.finish(db)

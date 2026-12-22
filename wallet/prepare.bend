@@ -76,7 +76,7 @@ def prepare(+allowed: Maybe<&2, Control.Points>, list: String, file: String, +na
     Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
     +payment : Payment.Payment <- Input.require(Payment.Payment, Payment.parse(outputs, network, Nat.show(rate), cap, 0n, 1n), "Invalid payment intent")
     +net : Addr.Network <- Build.network(network)
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.snapshot(file, name, "sync")
     Tracking.schema(db)
     +desc : String <- Store.scalar(db, "SELECT change FROM descriptors JOIN profiles USING(name) WHERE name=? AND network=?", [name, network])
     +source : Build.Source <- Build.source(desc, net)
@@ -112,7 +112,7 @@ def finish(cancel: Bool, +db: U32, +id: String, saved: String) -> IO(Unit):
 
 def local(file: String, cancel: Bool, +id: String) -> IO(Unit):
   do IO<Unit>:
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.plan(file, id, "plans")
     Tracking.schema(db)
     saved : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=? AND state='prepared'", [id])
     finish(cancel, db, id, saved)

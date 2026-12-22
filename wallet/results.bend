@@ -6,8 +6,6 @@ import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
 
 def query(command: String, frozen: Bool) -> String:
   match command:
-    case "list":
-      Q.profiles()
     case "status":
       Q.status()
     case "evm-show":
@@ -23,12 +21,25 @@ def query(command: String, frozen: Bool) -> String:
     case btc:
       Q.ledger(frozen) ++ Q.btc(btc)
 
-def select(plan: Bool, frozen: Bool, db: U32, +command: String, values: List<&2, String>) -> IO(String):
+def sync(command: String) -> String:
+  match command:
+    case "evm-show": "evm-sync"
+    case "evm-token-show": "evm-token"
+    case "sol-show": "sol-sync"
+    case "sol-token-show": "sol-token"
+    case "hyper-show": "hyper-sync"
+    case _: "sync"
+
+def select(plan: Bool, frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match plan values:
     case True{} Con{id, Nil{}}:
       Plan.export(db, id)
-    case _ args:
-      R.scalar(db, command, query(command, frozen), args)
+    case _ Con{+name, rest}:
+      do IO<String>:
+        R.snapshot(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, command, name, sync(command))
+        R.scalar(db, command, query(command, frozen), Con{name, rest})
+    case _ Nil{}:
+      R.scalar(db, command, Q.profiles(), [])
 
 def snapshot(version: String, db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match version:
@@ -37,7 +48,10 @@ def snapshot(version: String, db: U32, +command: String, values: List<&2, String
     case "1f":
       select(String.eq(command, "plan"), True{}, db, command, values)
     case "0":
-      Bool.pick(Unit -> IO(String), String.eq(command, "list"), _ => IO.pure(String, "{\"profiles\":[]}"), _ => R.missing(String, command))(Unit{})
+      match command values:
+        case "plan" Con{id, Nil{}}: R.no_plan(String, "plan", id)
+        case cmd Con{name, _}: R.fail(String, cmd, "not_found", "No public profile named " ++ name)
+        case _ _: IO.pure(String, "{\"profiles\":[]}")
     case _:
       R.fail(String, command, "storage", "Unsupported wallet database version")
 

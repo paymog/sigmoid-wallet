@@ -53,9 +53,9 @@ def show(+db: U32, name: String, id: String) -> IO(Unit):
     Store.finish(db)
     IO.print(line)
 
-def local(file: String, name: String, id: String) -> IO(Unit):
+def local(file: String, +name: String, id: String) -> IO(Unit):
   do IO<Unit>:
-    db : U32 <- Store.open(file)
+    db : U32 <- Store.snapshot(file, name, "evm-token")
     show(db, name, id)
 
 def observation(hyper: Bool, +db: U32, +node: Core.Node, name: String) -> IO(String):
@@ -72,7 +72,7 @@ def run(file: String, +name: String, port: String, +id: String, token: String, +
   do IO<Unit>:
     Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid asset ID")
     +address : String <- contract(token)
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.snapshot(file, name, "evm-sync")
     +domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
     +net : I.Network <- E.network(domain)
     +root : String <- Store.scalar(db, "SELECT genesis FROM evm_accounts WHERE name=?", [name])

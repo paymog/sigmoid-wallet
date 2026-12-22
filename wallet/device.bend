@@ -200,7 +200,7 @@ def export(multisig: Bool, +desc: String, net: Addr.Network, saved: String, id: 
 # Prints the saved PSBT for a signing device after it checks the evidence that the device needs.
 def run(file: String, +id: String) -> IO(Unit):
   do IO<Unit>:
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.plan(file, id, "plans")
     Tracking.schema(db)
     saved : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=? AND state='prepared'", [id])
     +network : String <- Store.scalar(db, "SELECT network FROM plans WHERE id=?", [id])
