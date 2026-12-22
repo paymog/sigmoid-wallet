@@ -59,8 +59,11 @@ def operations(chain, kind):
     token = kind in ('erc20', 'spl')
     sync = prefix + '-sync'
     prepare = prefix + ('-token' if token else '') + '-prepare'
-    return {'watch': prefix + '-token' if token else sync, 'sync': sync, 'prepare': prepare,
-            'export': prepare, 'submit': prefix + '-submit', 'status': prefix + '-status', 'recover': sync}
+    ops = {'watch': prefix + '-token' if token else sync, 'sync': sync, 'prepare': prepare,
+           'export': prepare, 'submit': prefix + '-submit', 'status': prefix + '-status', 'recover': sync}
+    if chain == 'hyperevm' and kind == 'native':
+        ops['deposit'] = 'hyper-deposit'
+    return ops
 
 
 @cache

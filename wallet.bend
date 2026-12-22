@@ -159,8 +159,10 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
           EvmSync.run(file, name, port, genesis, count)
         case Con{"evm-token-prepare", rest}:
           TokenPay.run(rest, file)
+        case Con{"hyper-deposit", rest}:
+          EvmPay.deposit(rest, file)
         case Con{"evm-prepare", rest}:
-          EvmPay.run(rest, file)
+          EvmPay.run(False{}, rest, file)
         case ["evm-submit", id, port]:
           EvmSubmit.run(True{}, file, id, port)
         case ["evm-status", id, port]:

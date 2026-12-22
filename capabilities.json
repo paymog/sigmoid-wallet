@@ -36,6 +36,7 @@
         "evm-token-prepare",
         "export-device",
         "export-psbt",
+        "hyper-deposit",
         "hyper-prepare",
         "hyper-status",
         "hyper-submit",
@@ -297,6 +298,7 @@
       "kind": "native",
       "networks": ["mainnet", "testnet"],
       "operations": {
+        "deposit": "hyper-deposit",
         "watch": "evm-sync",
         "sync": "evm-sync",
         "prepare": "evm-prepare",
@@ -314,8 +316,9 @@
         "recovery": {"level": "tested", "evidence": "evm_check.py:test_snapshots"}
       },
       "limits": [
-        "Pin an independently trusted genesis hash. Only top-level native history is available.",
+        "Pin an independently trusted HyperEVM block. Only top-level native history is available.",
         "Native transfers require empty calldata. The wallet estimates gas with a minimum of 21,000.",
+        "Use hyper-deposit for positive multiples of 10000000000 wei to the signer's own HyperCore spot account. Check the credit with hyper-sync.",
         "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
       ]
     },

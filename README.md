@@ -590,6 +590,10 @@ For native and ERC-20 payments, the wallet asks the node to estimate gas. It use
 ./sigmoid-wallet --db public.db evm-prepare alice 8545 rent "$TO" 0xde0b6b3a7640000 0x77359400 0x6fc23ac00 0x23cfb4e356000
 ```
 
+For a `hype` profile, use `hyper-deposit NAME PORT PLAN VALUE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` to [move HYPE to HyperCore](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm/hypercore-less-than-greater-than-hyperevm-transfers). Use the same hex quantities. The wallet sets the destination to `0x2222222222222222222222222222222222222222` and requires contract code there. `evm-prepare` refuses this address on HyperEVM. Other native recipients must have no code.
+
+The deposit credits the signing address's own HyperCore spot balance. HyperCore uses eight decimal places, so the wallet and signer require a positive multiple of 10,000,000,000 wei. HyperCore would burn the remainder. If you use a recipient allowlist, add `recipients 0x2222222222222222222222222222222222222222` to the native HyperEVM rule. The usual HYPE payment and fee limits apply. An ERC-20 transfer to that address is not a HYPE deposit.
+
 Take the result to the offline signer for review. Preparation does not submit it. After approval, submit the signed hex explicitly. Query the outcome without resubmitting:
 
 ```sh
@@ -598,6 +602,8 @@ Take the result to the offline signer for review. Preparation does not submit it
 ```
 
 The wallet recovers the sender locally and checks the signed fields against the saved plan. If the reply is lost, check status first. Repeat submission with the same bytes only if the transaction is missing and the nonce is free. A successful receipt can change after a reorganization.
+
+For a deposit, use the same `evm-submit` and `evm-status` commands. After confirmation, use `hyper-sync NAME PORT 0` with the HyperCore proxy to check the spot credit.
 
 After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refresh an ERC-20 balance. The local ID pins the network, trusted block, contract and decimals. Use `-` for base units without a decimals call. `evm-token-show NAME ID` prints the last snapshot. Token names and symbols are not used.
 

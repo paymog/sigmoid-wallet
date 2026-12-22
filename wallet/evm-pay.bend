@@ -8,6 +8,7 @@ import ./watch.bend as W
 import ./store.bend as Store
 import ./profile.bend as Profile
 import ../evm/intent.bend as I
+import ../evm/deposit.bend as Deposit
 import ../evm/encode.bend as Encode
 import ../evm/wire.bend as Wire
 import ../input.bend as Input
@@ -92,7 +93,17 @@ def save(+db: U32, id: String, name: String, root: String, sender: String, expec
     Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw) VALUES(?,?,?,?,?,?,?)", [id, name, root, sender, expected, block, unsigned])
     Store.finish(db)
 
-def run(args: List<String>, file: String) -> IO(Unit):
+def code_check(depositing: Bool, code: Json.Val) -> IO(Unit):
+  match depositing:
+    case False{}: empty(code, "Unexpected recipient code")
+    case True{}:
+      do IO<Unit>:
+        +text : String <- E.text(Some{code})
+        Input.check(String.starts_with(text, "0x") && Nat.is_lt(2n, String.length(text)), "Missing HyperCore system contract code")
+        _ : I.Octets <- Input.require(I.Octets, Decode.hex(String.drop(text, 2n)), "Invalid system contract code")
+        return Unit{}
+
+def run(+depositing: Bool, args: List<String>, file: String) -> IO(Unit):
   match args:
     case [+name, port, +id, +to, +value, +priority, +cap, budget]:
       do IO<Unit>:
@@ -100,6 +111,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
         Input.check(Nat.is_eq(String.length(to), 42n) && String.starts_with(to, "0x"), "Expected EVM address")
         recipient : I.Octets <- Input.require(I.Octets, Decode.hex(String.drop(to, 2n)), "Invalid recipient")
         +amount : I.Octets <- number(value)
+        Input.check(Bool.not(depositing) || Deposit.valid(amount, Deposit.scale()), Deposit.warning())
         tip : I.Octets <- number(priority)
         +price : I.Octets <- number(cap)
         +limit : I.Octets <- number(budget)
@@ -108,6 +120,8 @@ def run(args: List<String>, file: String) -> IO(Unit):
         +db : U32 <- Store.open(file)
         domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
         +net : I.Network <- E.network(domain)
+        Input.check(Bool.not(depositing) || Domain.hyper(net), "hyper-deposit requires a hype profile")
+        Input.check(depositing || Bool.not(Domain.hyper(net) && String.eq(to, Deposit.address())), "Use hyper-deposit for the HyperCore system address")
         +sender : String <- Store.scalar(db, "SELECT lower(address) FROM profiles WHERE name=?", [name])
         +root : String <- Store.scalar(db, "SELECT genesis FROM evm_accounts WHERE name=?", [name])
         +block : String <- Store.scalar(db, "SELECT tip FROM evm_accounts WHERE name=?", [name])
@@ -118,7 +132,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
         raw : String <- E.text(Some{balance})
         funds : I.Octets <- number(raw)
         code : Json.Val <- Rpc.get(node, "eth_getCode", [W.string(to), E.tag(state)])
-        empty(code, "Unexpected recipient code")
+        code_check(depositing, code)
         +call : Call = Call{sender, to, "value", value, priority, cap}
         +gas : Nat <- estimate(node, state, call, floor, price, amount, limit)
         Input.check(Budget.covers(gas, price, amount, funds), "Insufficient balance for value and gas")
@@ -133,3 +147,10 @@ def run(args: List<String>, file: String) -> IO(Unit):
         IO.print(unsigned)
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN TO VALUE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")
+
+def deposit(args: List<String>, file: String) -> IO(Unit):
+  match args:
+    case [name, port, id, value, priority, cap, budget]:
+      run(True{}, [name, port, id, Deposit.address(), value, priority, cap, budget], file)
+    case _:
+      IO.die(Unit, 2, "Expected NAME PORT PLAN VALUE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")

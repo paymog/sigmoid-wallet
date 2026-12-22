@@ -97,6 +97,41 @@ class Anvil(unittest.TestCase):
         self.assertFalse(result.stdout)
         return result.stderr
 
+    def test_hyper_deposit(self):
+        self.start('hype', 'testnet', 998)
+        system = '0x' + '22' * 20
+        amount = 10**18
+        fees = (hex(TIP), hex(CAP), hex(CAP * 50000))
+        deposit = ('hyper-deposit', 'alice', self.port, 'rent')
+        for value in (0, amount + 1):
+            self.assertIn(b'burn the remainder', self.refused(*deposit, hex(value), *fees))
+        self.assertIn(b'Missing HyperCore', self.refused(*deposit, hex(amount), *fees))
+        for address in (system, TO):
+            # LOG1 with the call value as its topic and no data.
+            self.rpc('anvil_setCode', address, '0x3460006000a100')
+        self.rpc('evm_mine')
+        self.sync()
+        for address, reason in [(TO, b'Unexpected recipient code'), (system, b'Use hyper-deposit')]:
+            self.assertIn(reason, self.refused('evm-prepare', *deposit[1:], address, hex(amount), *fees))
+        unsigned = self.ok(*deposit, hex(amount), *fees)
+        signed = invoke(['hype', 'sign', '--network', 'testnet'], unsigned)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.assertIn(f'HyperCore spot account of the signing address: {ETH}'.encode(), signed.stderr)
+        sent = self.submit(signed.stdout)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        self.rpc('evm_mine')
+        txid = sent.stdout.decode().split()[0]
+        self.assertIn(txid + ' confirmed at ', self.status())
+        receipt = self.rpc('eth_getTransactionReceipt', txid)
+        self.assertGreater(int(receipt['gasUsed'], 16), 21000)
+        self.assertEqual(receipt['to'], system)
+        self.assertEqual(int(receipt['logs'][0]['topics'][0], 16), amount)
+
+    def test_eth_refuses_deposit(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.assertIn(b'requires a hype profile', self.refused(
+            'hyper-deposit', 'alice', self.port, 'rent', hex(10**10), hex(TIP), hex(CAP), hex(CAP * 50000)))
+
     def test_existing_account(self):
         self.start('eth', 'sepolia', 11155111)
         self.rpc('anvil_setBalance', TO, '0x1')
