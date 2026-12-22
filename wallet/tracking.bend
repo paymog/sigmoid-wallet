@@ -39,7 +39,7 @@ def format(parts: List<&2, String>) -> IO(String):
 
 def run(file: String, +name: String, +id: String) -> IO(Unit):
   do IO<Unit>:
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.snapshot(file, name, "sync")
     tip : String <- Store.scalar(db, "SELECT tip FROM checkpoints WHERE name=?", [name])
     result : String <- Store.scalar(db, "SELECT depth||':'||coalesce(rival,'')||':'||coalesce(confirmed,0)||':'||prior||':'||pool FROM tracked WHERE name=? AND txid=?", [name, id])
     text : String <- format(String.split(result, ':'))

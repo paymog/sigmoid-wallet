@@ -51,15 +51,15 @@ def fail(-A: Type, command: String, code: String, message: String) -> IO(A):
     IO.print(encode(Failure{command, code, message}))
     R => k => Exit{1}
 
-def missing(-A: Type, command: String) -> IO(A):
-  fail(A, command, "not_found", "No matching public profile on this chain and network")
+def no_plan(-A: Type, command: String, id: String) -> IO(A):
+  fail(A, command, "no_plan", "No plan named " ++ id)
 
 def checked(-A: Type, +command: String, result: Result<&1, &1, U32 & String, A>) -> IO(A):
   match result:
     case Done{value}:
       IO.pure(A, value)
-    case Fail{(_, +message)}:
-      Bool.pick(Unit -> IO(A), String.starts_with(message, "no such table:"), _ => missing(A, command), _ => fail(A, command, "storage", message))(Unit{})
+    case Fail{(_, message)}:
+      fail(A, command, "storage", message)
 
 def sql(-A: Type, command: String, action: IO(Result<&1, &1, U32 & String, A>)) -> IO(A):
   IO.bind(Result<&1, &1, U32 & String, A>, A, action, checked(A, command))
@@ -78,10 +78,45 @@ def scalar(db: U32, +command: String, query: String, values: List<&2, String>) -
     +stmt : U32 <- sql(U32, command, SQL.stmt.prepare(db, query))
     bind(values, command, stmt, 1)
     found : Bool <- sql(Bool, command, SQL.stmt.step(stmt))
-    Bool.pick(Unit -> IO(Unit), found, _ => IO.pure(Unit, Unit{}), _ => missing(Unit, command))(Unit{})
+    Bool.pick(Unit -> IO(Unit), found, _ => IO.pure(Unit, Unit{}), _ => fail(Unit, command, "not_found", "No matching record"))(Unit{})
     value : String <- sql(String, command, SQL.stmt.column.text(stmt, 0))
     sql(Unit, command, SQL.stmt.finalize(stmt))
     return value
+
+def require(ok: Bool, command: String, code: String, message: String) -> IO(Unit):
+  match ok command:
+    case True{} _:
+      IO.pure(Unit, Unit{})
+    case False{} "":
+      IO.die(Unit, 1, message)
+    case False{} cmd:
+      fail(Unit, cmd, code, message)
+
+def present(~get: U32 -> String -> String -> List<&2, String> -> IO(String), +db: U32, +cmd: String, +table: String, clause: String, values: List<&2, String>) -> IO(Bool):
+  do IO<Bool>:
+    exists : String <- get(db, cmd, "SELECT CAST(EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?) AS TEXT)", [table])
+    row : String <- Bool.pick(Unit -> IO(String), String.eq(exists, "1"), _ => get(db, cmd, "SELECT CAST(EXISTS(SELECT 1 FROM " ++ table ++ " WHERE " ++ clause ++ ") AS TEXT)", values), _ => IO.pure(String, "0"))(Unit{})
+    return String.eq(row, "1")
+
+def source(sync: String) -> String & String:
+  match sync:
+    case "evm-sync": ("'eth','hype'", "evm_accounts")
+    case "sol-sync": ("'sol'", "sol_accounts")
+    case "hyper-sync": ("'hype'", "hyper_accounts")
+    case "sol-token": ("'sol'", "spl")
+    case "evm-token": ("'eth','hype'", "erc20")
+    case _: ("'btc'", "checkpoints")
+
+def check_snapshot(~get: U32 -> String -> String -> List<&2, String> -> IO(String), +db: U32, +cmd: String, +name: String, sync: String, pair: String & String) -> IO(Unit):
+  (chains, table) = pair
+  do IO<Unit>:
+    profile : String <- get(db, cmd, "SELECT CAST(EXISTS(SELECT 1 FROM profiles WHERE name=? AND chain IN (" ++ chains ++ ")) AS TEXT)", [name])
+    require(String.eq(profile, "1"), cmd, "not_found", "No public profile named " ++ name)
+    saved : Bool <- present(~get, db, cmd, table, "name=?", [name])
+    require(saved, cmd, "no_snapshot", "No synced snapshot for " ++ name ++ ". Run " ++ sync ++ " first")
+
+def snapshot(~get: U32 -> String -> String -> List<&2, String> -> IO(String), db: U32, cmd: String, name: String, +sync: String) -> IO(Unit):
+  check_snapshot(~get, db, cmd, name, sync, source(sync))
 
 def execute(+db: U32, +command: String, statement: String) -> IO(Unit):
   do IO<Unit>:

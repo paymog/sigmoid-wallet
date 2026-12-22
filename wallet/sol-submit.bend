@@ -104,7 +104,7 @@ def process(mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +d
     Store.finish(write)
     A.done(mode, signature, status, signature ++ " " ++ status)
 
-def run(submit: Bool, +file: String, id: String, port: String) -> IO(Unit):
+def run(submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
-    db : U32 <- Store.open(file)
+    db : U32 <- Store.plan(file, id, "sol_plans")
     process(A.Human{}, None{}, submit, db, file, id, port)

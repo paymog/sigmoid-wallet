@@ -109,6 +109,16 @@ class Accounts(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(message, result.stderr)
 
+    def test_ethereum_identity(self):
+        args = (*self.create('identity'), 'evm-sync', 'alice', self.port, ROOT, '1')
+        for chain, root, message in [('0x3e6', {'code': -32603, 'message': 'invalid block height: 0'}, b'Wrong EVM chain ID'),
+                                     ('0xaa36a7', {'hash': TIP}, b'Wrong EVM genesis')]:
+            replies = {'eth_chainId': chain, 'eth_getBlockByNumber': root}
+            self.server.respond = lambda method, params: replies[method]
+            result = wallet(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+
     def test_hyper_moving_head(self):
         def block(height):
             return f'0x{height:064x}'

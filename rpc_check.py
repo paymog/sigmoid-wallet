@@ -2,10 +2,14 @@ import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 from threading import Event, Thread
 import unittest
 
+from embit import networks
+from check import BINARY
+from test_btc import fixture
 from test_wallet import wallet
 
 COOKIE = '__cookie__:' + 'ab' * 32
@@ -65,6 +69,26 @@ class Core(unittest.TestCase):
         self.assertEqual(self.server.calls, [('getblockchaininfo', []), ('getblockhash', [0])])
         self.assertEqual(result.stdout.strip(), b'Bitcoin Core: regtest')
 
+    def test_missing_bitcoin_data(self):
+        request, _ = fixture(1)
+        address = request.tx.vout[0].script_pubkey.address(networks.NETWORKS['regtest'])
+        args = ['--db', str(self.path.with_name('public.db'))]
+        created = wallet(*args, 'create', 'alice', 'btc', '--network', 'regtest', address,
+                         '--path', "m/84'/1'/0'/0/0")
+        self.assertEqual(created.returncode, 0, created)
+        node = ['--network', 'regtest', '--port', str(self.server.server_port), '--cookie', str(self.path)]
+        policy = (200, b'{"id":"sigmoid","jsonrpc":"2.0","result":{"mempoolminfee":0.00001000,"minrelaytxfee":0.00000100}}')
+        for command, name, tail in [('prepare', 'alice', ['pay', '--rate', '2', '1000', address, '0.0001']),
+                                    ('preflight', 'pay', []), ('bump', 'pay', ['next', '500', '1000']),
+                                    ('cpfp', 'pay', ['next', '0', '500', '1000'])]:
+            self.server.responses = [rpc({'chain': 'regtest'}), rpc(GENESIS), policy]
+            proc = subprocess.run([BINARY.with_name('sigmoid-wallet'), *args, command, name, *node, *tail],
+                                  input=request.to_base64().encode(), capture_output=True, timeout=5)
+            self.assertNotEqual(proc.returncode, 0, proc)
+            self.assertFalse(proc.stdout)
+            expected = 'No synced snapshot for alice. Run sync first' if command == 'prepare' else 'No plan named pay'
+            self.assertEqual(proc.stderr, (expected + '\n').encode(), proc)
+
     def test_fee_units(self):
         node = [rpc({'chain': 'regtest'}), rpc(GENESIS)]
         policy = (200, b'{"id":"sigmoid","jsonrpc":"2.0","result":{"mempoolminfee":0.00001000,"minrelaytxfee":0.00000100}}')
@@ -86,8 +110,10 @@ class Core(unittest.TestCase):
         self.assertIn(b'below', self.query(node + [high], 'fees', '--rate', '10').stderr)
 
     def test_incomplete_history(self):
-        for statuses, message in [([{'pruned': True}], b'pruned'),
-                                  ([{'pruned': False}, {'initialblockdownload': True}], b'syncing')]:
+        for statuses, message in [([{'pruned': True, 'initialblockdownload': True}], b'syncing'),
+                                  ([{'pruned': True, 'initialblockdownload': False},
+                                    {'private_keys_enabled': False}, {'descriptors': True},
+                                    {'scanning': True}], b'scan in progress')]:
             self.server.responses = [rpc({'chain': 'regtest'}), rpc(GENESIS), *map(rpc, statuses)]
             result = wallet('--db', ':memory:', 'discover', 'test', '--network', 'regtest',
                             '--port', str(self.server.server_port), '--cookie', str(self.path), 'watch', '0', '3')

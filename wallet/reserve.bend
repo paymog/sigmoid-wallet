@@ -67,7 +67,31 @@ def issue(reservation: C.Reservation, db: U32, key: String, node: Core.Node, +de
     commit(db, key, next)
     return text
 
-def reserve(file: String, name: String, +network: String, node: Core.Node, +change: Bool) -> IO(String):
+def migrate(tables: String, +db: U32) -> IO(Unit):
+  match tables:
+    case "ready":
+      IO.pure(Unit, Unit{})
+    case state:
+      do IO<Unit>:
+        Store.execute(db, "CREATE TABLE discovered(name TEXT PRIMARY KEY)", [])
+        Bool.pick(Unit -> IO(Unit), String.eq(state, "legacy"), _ => Store.execute(db, "INSERT INTO discovered SELECT d.name FROM descriptors d JOIN scans r ON r.desc=d.receive JOIN scans c ON c.desc=d.change WHERE r.complete=1 AND c.complete=1 AND r.stamp=c.stamp", []), _ => IO.pure(Unit, Unit{}))(Unit{})
+
+def discoveries(+db: U32) -> IO(Unit):
+  do IO<Unit>:
+    tables : String <- Store.scalar(db, "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='discovered') THEN 'ready' WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='scans') THEN 'legacy' ELSE 'new' END", [])
+    migrate(tables, db)
+
+def warn(change: Bool, +db: U32, +name: String) -> IO(Unit):
+  match change:
+    case True{}:
+      IO.pure(Unit, Unit{})
+    case False{}:
+      do IO<Unit>:
+        discoveries(db)
+        seen : String <- Store.scalar(db, "SELECT CAST(count(*) AS TEXT) FROM discovered WHERE name=?", [name])
+        Bool.pick(Unit -> IO(Unit), String.eq(seen, "0"), _ => IO.print_err("Warning: The wallet has not checked " ++ name ++ " for used addresses. Run discover first."), _ => IO.pure(Unit, Unit{}))(Unit{})
+
+def reserve(file: String, +name: String, +network: String, node: Core.Node, +change: Bool) -> IO(String):
   column = Bool.pick(String, change, "change", "receive")
   do IO<String>:
     +db : U32 <- Store.open(file)
@@ -75,6 +99,7 @@ def reserve(file: String, name: String, +network: String, node: Core.Node, +chan
     +key : String <- identity(db, desc)
     state : C.Cursors <- ready(db, key)
     picked : C.Reservation <- Input.require(C.Reservation, C.reserve(change, state), "Bitcoin branch exhausted")
+    warn(change, db, name)
     issue(picked, db, key, node, desc, network)
 
 def run(file: String, name: String, +network: String, port: String, cookie: String, change: Bool) -> IO(Unit):

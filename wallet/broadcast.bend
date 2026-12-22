@@ -89,5 +89,5 @@ def run(+file: String, +id: String, +network: String, port: String, cookie: Stri
   do IO<Unit>:
     supplied : String <- Input.stdin()
     node : Core.Node <- Core.connect(network, port, cookie)
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.plan(file, id, "plans")
     authorized(A.Human{}, db, file, id, network, node, supplied)

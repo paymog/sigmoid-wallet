@@ -117,7 +117,7 @@ def run(+depositing: Bool, args: List<String>, file: String) -> IO(Unit):
         +limit : I.Octets <- number(budget)
         +floor : Nat = 21000n
         require_budget(floor, price, amount, limit)
-        +db : U32 <- Store.open(file)
+        +db : U32 <- Store.snapshot(file, name, "evm-sync")
         domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
         +net : I.Network <- E.network(domain)
         Input.check(Bool.not(depositing) || Domain.hyper(net), "hyper-deposit requires a hype profile")
