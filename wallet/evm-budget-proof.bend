@@ -3,6 +3,36 @@ import ./evm-budget.bend as B
 import ../evm/intent.bend as I
 import bend-mathlib@0.8.0.0/nat.bend as N
 
+def selection(short: Bool, +floor: Nat, +estimate: Nat, result: Maybe<&2, Nat>) -> Type:
+  match short result:
+    case False{} None{}: Unit
+    case False{} Some{_}: Empty
+    case True{} None{}: N.lt(B.gas_cap(), Nat.max(floor, estimate))
+    case True{} Some{+gas}:
+      {gas == Nat.max(floor, estimate) : Nat} & N.le(floor, gas) & N.le(estimate, gas) & N.le(gas, B.gas_cap())
+
+def bound(ok: Bool, +floor: Nat, +estimate: Nat, h: {Nat.is_le(Nat.max(floor, estimate), B.gas_cap()) == ok : Bool}) ->
+  selection(True{}, floor, estimate, B.bounded(ok, Nat.max(floor, estimate))):
+  match ok:
+    case False{}: N.lt_of_not_le(Nat.max(floor, estimate), B.gas_cap(), h)
+    case True{}: ({==}, N.le_max_left(floor, estimate), N.le_max_right(floor, estimate), h)
+
+def choose(short: Bool, +floor: Nat, +xs: I.Octets) ->
+  selection(short, floor, B.big(xs, 0n), B.choose(short, floor, xs)):
+  match short:
+    case False{}: Unit{}
+    case True{}:
+      +estimate = B.big(xs, 0n)
+      bound(Nat.is_le(Nat.max(floor, estimate), B.gas_cap()), floor, estimate, {==})
+
+law gas_limit:
+  for +floor: Nat
+  for +xs: I.Octets
+  selection(Nat.is_le(List.length(&2, Nat, xs), 4n), floor, B.big(xs, 0n), B.gas_limit(floor, xs))
+
+def gas_limit(floor, xs):
+  choose(Nat.is_le(List.length(&2, Nat, xs), 4n), floor, xs)
+
 def quotient(+x: Nat, +k: Nat, +b: Nat) -> {Nat.is_le(Nat.div(x, 1n+k), b) == Nat.is_le(x, Nat.add(k, Nat.mul(1n+k, b))) : Bool}:
   +q = Nat.div(x, 1n+k)
   %N.lt_succ_iff(q, b) : {_ == Nat.is_le(x, Nat.add(k, Nat.mul(1n+k, b))) : Bool}

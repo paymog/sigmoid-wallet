@@ -260,7 +260,7 @@
       },
       "limits": [
         "Pin an independently trusted genesis hash. Only top-level native history is available.",
-        "Only native transfers with empty calldata and a 21,000 gas limit are prepared.",
+        "Native transfers require empty calldata. The wallet estimates gas with a minimum of 21,000.",
         "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
       ]
     },
@@ -315,7 +315,7 @@
       },
       "limits": [
         "Pin an independently trusted genesis hash. Only top-level native history is available.",
-        "Only native transfers with empty calldata and a 21,000 gas limit are prepared.",
+        "Native transfers require empty calldata. The wallet estimates gas with a minimum of 21,000.",
         "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
       ]
     },

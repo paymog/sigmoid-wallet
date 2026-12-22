@@ -39,6 +39,7 @@ class ERC20(unittest.TestCase):
             signed = bytes.fromhex(result.stdout.decode().strip()[2:])
             self.assertEqual(Account.recover_transaction(signed), ETH)
             self.assertEqual(rlp.decode(signed[1:])[:9], rlp.decode(rlp.encode(fields)))
+            self.assertIn(b'Total fee bound: 240000 wei\n', result.stderr)
             for value in (contract.hex(), recipient.hex(), str(amount), f'chain ID: {identity}'):
                 self.assertIn(value.encode(), result.stderr)
             for index, replacement in [(5, recipient), (7, data[:16] + contract + data[36:]), (7, data[:-1] + b'\x01')]:
