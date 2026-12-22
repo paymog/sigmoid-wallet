@@ -44,8 +44,6 @@ def wallet(node: Core.Node, +name: String) -> IO(Core.Node):
   Core.Node{+url, +auth} = node
   do IO<Core.Node>:
     Input.check(Profile.name_ok(name) && Nat.is_lt(0n, String.length(name)) && Nat.is_le(String.length(name), 32n), "Invalid Core wallet name")
-    info : Json.Val <- get(Core.Node{url, auth}, "getblockchaininfo", [])
-    flag(Json.get(info, "pruned"), False{}, "Incomplete history: pruned node")
     synced : Json.Val <- get(Core.Node{url, auth}, "getblockchaininfo", [])
     flag(Json.get(synced, "initialblockdownload"), False{}, "Incomplete history: node still syncing")
     +target : Core.Node = Core.Node{url ++ "wallet/" ++ name, auth}
@@ -54,10 +52,35 @@ def wallet(node: Core.Node, +name: String) -> IO(Core.Node):
     status(target, "scanning", False{}, "Incomplete history: scan in progress")
     return target
 
+def failed(message: Maybe<&1, Json.Val>) -> IO(Unit):
+  match message:
+    case Some{Json.Str{b}}:
+      do IO<Unit>:
+        Input.check(Bool.not(String.contains(Bytes.to_string(b), "pruning")), "Incomplete history: Core may have pruned blocks needed for this birthday. Use a later birthday only if correct, or use an unpruned node.")
+        IO.die(Unit, 1, "Incomplete history: descriptor scan failed")
+    case _:
+      IO.die(Unit, 1, "Incomplete history: descriptor scan failed")
+
+def field(key: String, value: Json.Val, success: Maybe<&1, Json.Val>, next: Maybe<&1, Json.Val> -> IO(Unit)) -> IO(Unit):
+  match key:
+    case "error":
+      failed(Json.get(value, "message"))
+    case "success":
+      next(Some{value})
+    case _:
+      next(success)
+
+def outcome(fields: List<&1, Bytes.Bytes & Json.Val>, success: Maybe<&1, Json.Val>) -> IO(Unit):
+  match fields:
+    case Nil{}:
+      flag(success, True{}, "Incomplete history: descriptor scan failed")
+    case Con{(key, value), rest}:
+      field(Bytes.to_string(key), value, success, result => outcome(rest, result))
+
 def imported(result: Json.Val) -> IO(Unit):
   match result:
-    case Json.Arr{[item]}:
-      flag(Json.get(item, "success"), True{}, "Incomplete history: descriptor scan failed")
+    case Json.Arr{[Json.Obj{fields}]}:
+      outcome(fields, None{})
     case _:
       IO.die(Unit, 1, "Incomplete history: invalid import result")
 
@@ -94,16 +117,12 @@ def extend(node: Core.Node, desc: String, birthday: Nat, end: Nat) -> IO(Unit):
     imported(result)
 
 # Core can extend a range during a rescan and rejects a later import that shrinks it.
-def ensure(+node: Core.Node, desc: String, birthday: Nat, +end: Nat, skip: Bool, previous: Nat) -> IO(Nat):
-  match skip:
-    case True{}:
-      IO.pure(Nat, previous)
-    case False{}:
-      do IO<Nat>:
-        listed : Json.Val <- get(node, "listdescriptors", [])
-        +high : Nat <- ranges(Json.get(listed, "descriptors"), Nat.sub(end, 1n))
-        extend(node, desc, birthday, high)
-        return 1n+high
+def ensure(+node: Core.Node, desc: String, birthday: Nat, end: Nat) -> IO(Nat):
+  do IO<Nat>:
+    listed : Json.Val <- get(node, "listdescriptors", [])
+    +high : Nat <- ranges(Json.get(listed, "descriptors"), Nat.sub(end, 1n))
+    extend(node, desc, birthday, high)
+    return 1n+high
 
 def nonzero(s: String) -> Bool:
   match s:

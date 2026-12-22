@@ -467,7 +467,11 @@ Use `receive` to reserve a fresh address. `change` reserves an internal address 
 
 The last three arguments are a dedicated, loaded, watch-only Core descriptor wallet, a birthday in Unix seconds and a gap limit (1–1000). Use `0` for full history. Discovery imports both public branches and checks historical receipts, including spent coins. It stops after at least the requested gap beyond activity and existing reservations. A later payment beyond that gap may go undetected. Use a larger gap if needed.
 
-Each descriptor rescan can take up to two hours. Run the same command after interruption to resume at the last committed window. A changed chain tip or scan configuration starts a new scan. Discovery refuses pruned or syncing nodes. Results are used indices, not balances.
+Each descriptor rescan can take up to two hours. Run the same command after interruption to resume at the last committed window. A changed chain tip or scan configuration starts a new scan. Discovery refuses a node that is still syncing. Results are used indices, not balances.
+
+A pruned node works if Core can scan from the birthday or Sigmoid already recorded a successful scan that covers the requested range and birthday. Keep both the public database and the Core wallet. On all nodes, Sigmoid saves a matching `sigmoid-scan:` label for each descriptor in the Core address book. Do not copy or edit these labels. **Never pay these addresses.** No one has the scripts to spend their outputs.
+
+A fresh wallet, an earlier birthday or a larger range can require blocks that Core has pruned. Use an unpruned node, or a later birthday only if it still predates all activity. Core includes a two-hour margin before the birthday.
 
 Replace `discover` with `sync` to update the local ledger. This requires SQLite 3.38 or newer with JSON support. Each report shows the saved block hash. Run `sync` again for current data.
 
