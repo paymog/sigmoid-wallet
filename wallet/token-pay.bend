@@ -16,25 +16,29 @@ import ../amount.bend as Amount
 import ../decoding.bend as D
 import bend-kit-json@0.7.3.3/json.bend as Json
 
-def quantity(xs: I.Octets) -> String:
-  +s = D.hex_encode(xs)
-  "0x" ++ Bool.pick(String, String.is_empty(s), "0", String.drop(s, Bool.pick(Nat, String.starts_with(s, "0"), 1n, 0n)))
-
-def simulate(+node: Core.Node, +block: String, +sender: String, scale: String, p: T.Payment) -> IO(Unit):
-  T.Payment{_, _, tip, cap, _, contract, to, +units} = p
+def transfer(node: Core.Node, block: String, +sender: String, scale: String, contract: I.Octets, to: I.Octets, +units: I.Octets, tip: I.Octets, cap: I.Octets) -> IO(Pay.Call):
   +address = "0x" ++ D.hex_encode(contract)
-  data = "0x" ++ D.hex_encode(T.calldata(to, units))
-  do IO<Unit>:
+  do IO<Pay.Call>:
     available : I.Octets <- Asset.balance(node, block, address, scale, sender)
     Input.check(Budget.covers(0n, [], units, available), "Insufficient token balance")
-    obj : Json.Val = Json.Obj{[(Json.utf8("from"), W.string(sender)), (Json.utf8("to"), W.string(address)), (Json.utf8("data"), W.string(data)), (Json.utf8("gas"), W.string("0x186a0")), (Json.utf8("maxFeePerGas"), W.string(quantity(cap))), (Json.utf8("maxPriorityFeePerGas"), W.string(quantity(tip)))]}
-    result : Json.Val <- Rpc.get(node, "eth_call", [obj, E.pinned(block)])
-    Input.check(Core.equals(result, "0x" ++ String.repeat("0", 63n) ++ "1"), "ERC-20 simulation did not return true")
+    return Pay.Call{sender, address, "data", "0x" ++ D.hex_encode(T.calldata(to, units)), Pay.quantity(tip), Pay.quantity(cap)}
+
+def simulate(+node: Core.Node, +block: String, call: Pay.Call, +gas: I.Octets) -> IO(Unit):
+  do IO<Unit>:
+    result : Json.Val <- Pay.simulate(node, block, call, gas)
+    Input.check(Core.equals(result, "0x" ++ String.repeat("0", 63n) ++ "1"), "ERC-20 simulation did not return true at gas limit " ++ Amount.decimal(gas))
     latest : String <- E.block(node, "latest")
     Input.check(String.eq(latest, block), "Stale token simulation. Sync again")
 
 def schema(db: U32) -> IO(Unit):
   Store.execute(db, "CREATE TABLE IF NOT EXISTS token_plans(plan TEXT PRIMARY KEY,scale TEXT)", [])
+
+def saved(+node: Core.Node, sender: String, scale: String, p: T.Payment) -> IO(Unit):
+  T.Payment{_, _, tip, cap, gas, contract, to, units} = p
+  do IO<Unit>:
+    +block : String <- E.block(node, "latest")
+    call : Pay.Call <- transfer(node, block, sender, scale, contract, to, units, tip, cap)
+    simulate(node, block, call, gas)
 
 def recheck(token: Bool, +db: U32, +id: String, +node: Core.Node) -> IO(Unit):
   match token:
@@ -49,8 +53,7 @@ def recheck(token: Bool, +db: U32, +id: String, +node: Core.Node) -> IO(Unit):
         text : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
         bytes : I.Octets <- Input.require(I.Octets, D.hex(String.drop(text, 8n)), "Invalid saved transfer")
         p : T.Payment <- Input.accepted(T.Payment, T.prepare(bytes, net))
-        block : String <- E.block(node, "latest")
-        simulate(node, block, sender, scale, p)
+        saved(node, sender, scale, p)
 
 def run(args: List<String>, file: String) -> IO(Unit):
   match args:
@@ -58,12 +61,13 @@ def run(args: List<String>, file: String) -> IO(Unit):
       do IO<Unit>:
         Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
         to : String <- Asset.contract(dest)
-        recipient : I.Octets <- Input.require(I.Octets, D.hex(String.drop(to, 2n)), "Invalid recipient")
+        +recipient : I.Octets <- Input.require(I.Octets, D.hex(String.drop(to, 2n)), "Invalid recipient")
         +amount : I.Octets <- Pay.number(value)
-        tip : I.Octets <- Pay.number(priority)
+        +tip : I.Octets <- Pay.number(priority)
         +price : I.Octets <- Pay.number(cap)
-        limit : I.Octets <- Pay.number(budget)
-        Input.check(Budget.permitted(100000n, price, amount, limit), "Zero token value or gas budget exceeded")
+        +limit : I.Octets <- Pay.number(budget)
+        +floor : Nat = 100000n
+        Pay.require_budget(floor, price, amount, limit)
         +db : U32 <- Store.open(file)
         domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
         +net : I.Network <- E.network(domain)
@@ -73,17 +77,20 @@ def run(args: List<String>, file: String) -> IO(Unit):
         +expected : String <- Store.scalar(db, "SELECT nonce FROM evm_accounts WHERE name=? AND (length(base),base)<=(length(?2),?2)", [name, Amount.decimal(price)])
         address : String <- Store.scalar(db, "SELECT contract FROM erc20 WHERE name=? AND id=? AND genesis=? AND block=?", [name,asset,root,block])
         +scale : String <- Store.scalar(db, "SELECT scale FROM erc20 WHERE name=? AND id=?", [name,asset])
-        contract : I.Octets <- Input.require(I.Octets, D.hex(String.drop(address, 2n)), "Invalid token")
+        +contract : I.Octets <- Input.require(I.Octets, D.hex(String.drop(address, 2n)), "Invalid token")
         +node : Core.Node <- E.connect(net, port, root)
         balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.pinned(block)])
         raw : String <- E.text(Some{balance})
         funds : I.Octets <- Pay.number(raw)
-        Input.check(Budget.covers(100000n, price, [], funds), "Insufficient native balance for gas")
+        +units : I.Octets = Recover.pad(amount, 32n)
+        +call : Pay.Call <- transfer(node, block, sender, scale, contract, recipient, units, tip, price)
+        +gas : Nat <- Pay.estimate(node, block, call, floor, price, amount, limit)
+        Input.check(Budget.covers(gas, price, [], funds), "Insufficient native balance for gas")
         nonce : I.Octets <- Pay.pending(node, sender, expected)
-        +payment : T.Payment = T.Payment{net, nonce, tip, price, [1n,134n,160n], contract, recipient, Recover.pad(amount, 32n)}
-        +bytes : I.Octets = T.raw(payment)
+        +encoded : I.Octets = Pay.gas_bytes(gas)
+        +bytes : I.Octets = T.raw(T.Payment{net, nonce, tip, price, encoded, contract, recipient, units})
         _ : T.Payment <- Input.accepted(T.Payment, T.prepare(bytes, net))
-        simulate(node, block, sender, scale, payment)
+        simulate(node, block, call, encoded)
         +unsigned : String = "erc20:0x" ++ D.hex_encode(bytes)
         schema(db)
         Store.execute(db, "INSERT INTO token_plans VALUES(?,?)", [id,scale])

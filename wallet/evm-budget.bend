@@ -1,6 +1,29 @@
 import Base
 import ../evm/intent.bend as I
 
+def gas_cap() -> Nat:
+  16777216n
+
+def big(xs: I.Octets, acc: Nat) -> Nat:
+  match xs:
+    case Nil{}: acc
+    case Con{x, tail}: big(tail, (acc * 256n + x : Nat))
+
+def bounded(ok: Bool, gas: Nat) -> Maybe<&2, Nat>:
+  match ok:
+    case True{}: Some{gas}
+    case False{}: None{}
+
+def choose(short: Bool, floor: Nat, estimate: I.Octets) -> Maybe<&2, Nat>:
+  match short:
+    case False{}: None{}
+    case True{}:
+      +gas = Nat.max(floor, big(estimate, 0n))
+      bounded(Nat.is_le(gas, gas_cap()), gas)
+
+def gas_limit(floor: Nat, +estimate: I.Octets) -> Maybe<&2, Nat>:
+  choose(Nat.is_le(List.length(&2, Nat, estimate), 4n), floor, estimate)
+
 def digit(xs: I.Octets) -> Nat:
   match xs:
     case Nil{}:

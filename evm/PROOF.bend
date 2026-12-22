@@ -118,21 +118,22 @@ law native_payment:
   for +nonce: Wire.Octets
   for +priority: Wire.Octets
   for +maximum: Wire.Octets
+  for +gas: Wire.Octets
   for +recipient: Wire.Octets
   for +amount: Wire.Octets
   for -hex: Wire.Octets -> String
-  {Intent.preimage(Encode.native(network, nonce, priority, maximum, recipient, amount)) ==
-    Wire.packet(Encode.fields(Intent.Transfer{Laws.expected_chain(network), nonce, priority, maximum, [82n, 8n], recipient, amount})) : Wire.Octets} &
-  {Review.scope(Encode.native(network, nonce, priority, maximum, recipient, amount)) == Laws.expected_scope(network) : String} &
-  {Review.lines(hex, Encode.native(network, nonce, priority, maximum, recipient, amount)) ==
-    Laws.expected_lines(hex, network, Intent.Transfer{Intent.chain(network), nonce, priority, maximum, [82n, 8n], recipient, amount}) : List<&2, String>}
+  {Intent.preimage(Encode.native(network, nonce, priority, maximum, gas, recipient, amount)) ==
+    Wire.packet(Encode.fields(Intent.Transfer{Laws.expected_chain(network), nonce, priority, maximum, gas, recipient, amount})) : Wire.Octets} &
+  {Review.scope(Encode.native(network, nonce, priority, maximum, gas, recipient, amount)) == Laws.expected_scope(network) : String} &
+  {Review.lines(hex, Encode.native(network, nonce, priority, maximum, gas, recipient, amount)) ==
+    Laws.expected_lines(hex, network, Intent.Transfer{Intent.chain(network), nonce, priority, maximum, gas, recipient, amount}) : List<&2, String>}
 
-def native_payment(network, nonce, priority, maximum, recipient, amount, hex):
-  +t : Intent.Transfer = Intent.Transfer{Intent.chain(network), nonce, priority, maximum, [82n, 8n], recipient, amount}
+def native_payment(network, nonce, priority, maximum, gas, recipient, amount, hex):
+  +t : Intent.Transfer = Intent.Transfer{Intent.chain(network), nonce, priority, maximum, gas, recipient, amount}
   +payload = Encode.fields(t)
   +raw = Wire.packet(payload)
-  wire : {raw == Wire.packet(Encode.fields(Intent.Transfer{Laws.expected_chain(network), nonce, priority, maximum, [82n, 8n], recipient, amount})) : Wire.Octets} =
-    (%chain_matches(network) : {raw == Wire.packet(Encode.fields(Intent.Transfer{_, nonce, priority, maximum, [82n, 8n], recipient, amount})) : Wire.Octets}; {==})
+  wire : {raw == Wire.packet(Encode.fields(Intent.Transfer{Laws.expected_chain(network), nonce, priority, maximum, gas, recipient, amount})) : Wire.Octets} =
+    (%chain_matches(network) : {raw == Wire.packet(Encode.fields(Intent.Transfer{_, nonce, priority, maximum, gas, recipient, amount})) : Wire.Octets}; {==})
   (wire, (scope_matches(raw, payload, network, t), displayed(raw, payload, network, hex, t)))
 
 def agreement(+raw: Wire.Octets, +payload: Wire.Octets, +signature: Wire.Octets, +network: Intent.Network, -hex: Wire.Octets -> String, +t: Intent.Transfer, framed: Framing.Framed(raw, payload), decoded: Transfer.Decoded(payload, network, t)) -> Laws.agreement(raw, network, signature, hex, Intent.Plan{raw, payload, network, t}):

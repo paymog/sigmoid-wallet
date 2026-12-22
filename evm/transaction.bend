@@ -8,6 +8,7 @@ import ./wire.bend as Wire
 import ./intent.bend as Intent
 import ./policy.bend as Spend
 import ../spend/decision.bend as G
+import ../spend/facts.bend as F
 
 def Octets() -> Data:
   Wire.Octets
@@ -31,9 +32,11 @@ def sign_approved(key: Maybe<&2, Octets>, preimage: Octets, signed: Octets -> Oc
 
 def approve(-P: Data, mode: Policy.Mode, signer: String, key: Maybe<&2, Octets>, text: String, own: String,
   accepted: Spend.Accepted<P>, signed: P -> Octets -> Octets) -> IO(Unit):
-  Spend.Accepted{plan, scope, lines, preimage, facts} = accepted
+  Spend.Accepted{plan, scope, lines, preimage, +facts} = accepted
+  F.Facts{_, _, _, _, _, fee} = facts
   do IO<Unit>:
     display(lines)
+    IO.print_err("Total fee bound: " ++ F.decimal(fee) ++ " wei")
     Approval.authorize(mode, scope, signer, text, Some{G.Evidence{facts, own, []}}, _ => sign_approved(key, preimage, signed(plan)))
 
 def token(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, network: Intent.Network, +text: String, own: String) -> IO(Unit):
