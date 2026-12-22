@@ -7,6 +7,7 @@ import ../policy.bend as Policy
 import ./wire.bend as Wire
 import ./intent.bend as Intent
 import ./policy.bend as Spend
+import ./deposit.bend as Deposit
 import ../spend/decision.bend as G
 import ../spend/facts.bend as F
 
@@ -46,10 +47,20 @@ def token(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, network: I
     accepted : Spend.Accepted<Token.Payment> <- Input.accepted(Spend.Accepted<Token.Payment>, Spend.decide_token(raw, network, signer))
     approve(Token.Payment, mode, signer, key, text, own, accepted, Token.signed)
 
+def deposit(accepted: Spend.Accepted<Intent.Plan>) -> Bool:
+  Spend.Accepted{plan, _, _, _, _} = accepted
+  Spend.deposit(plan)
+
+def credit(deposit: Bool, signer: String) -> IO(Unit):
+  match deposit:
+    case True{}: IO.print_err("This payment credits the HyperCore spot account of the signing address: " ++ signer ++ "\nHyperCore holds the amount in escrow if that account is not active yet.")
+    case False{}: IO.pure(Unit, Unit{})
+
 def sign(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, network: Intent.Network, +text: String, own: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(String.eq(String.take(text, 2n), "0x"), "Expected 0x-prefixed transaction hex")
     Input.check(Nat.is_le(String.length(text), 354n), "EIP-1559 transaction exceeds native transfer size limit")
     raw : Octets <- Keys.unhex(String.drop(text, 2n))
-    accepted : Spend.Accepted<Intent.Plan> <- Input.accepted(Spend.Accepted<Intent.Plan>, Spend.decide(raw, network, signer))
+    +accepted : Spend.Accepted<Intent.Plan> <- Input.accepted(Spend.Accepted<Intent.Plan>, Spend.decide(raw, network, signer, Deposit.scale()))
+    credit(deposit(accepted), signer)
     approve(Intent.Plan, mode, signer, key, text, own, accepted, Intent.signed)

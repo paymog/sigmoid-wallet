@@ -18,7 +18,7 @@ class ERC20(unittest.TestCase):
 
     def test_sign(self):
         contract = b'\x12' * 20
-        recipient = b'\x34' * 20
+        recipient = b'\x22' * 20
         amount = 2**256 - 1
         data = keccak(text='transfer(address,uint256)')[:4] + encode(['address', 'uint256'], [recipient, amount])
         for chain, network, identity in [('eth', 'mainnet', 1), ('eth', 'sepolia', 11155111),
@@ -40,6 +40,7 @@ class ERC20(unittest.TestCase):
             self.assertEqual(Account.recover_transaction(signed), ETH)
             self.assertEqual(rlp.decode(signed[1:])[:9], rlp.decode(rlp.encode(fields)))
             self.assertIn(b'Total fee bound: 240000 wei\n', result.stderr)
+            self.assertNotIn(b'HyperCore', result.stderr)
             for value in (contract.hex(), recipient.hex(), str(amount), f'chain ID: {identity}'):
                 self.assertIn(value.encode(), result.stderr)
             for index, replacement in [(5, recipient), (7, data[:16] + contract + data[36:]), (7, data[:-1] + b'\x01')]:

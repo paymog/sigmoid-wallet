@@ -125,6 +125,14 @@ def check_policy(case, args, chain, contract=None):
             (packet(network=1), b'chain ID'),
         ]:
             denied(invoke(args, data), reason)
+        if chain == 998 and not contract:
+            system = b'\x22' * 20
+            denied(invoke(args, packet(to=system, units=10**10)), b'recipient not allowed')
+            path.write_text(rules.replace(recipient.hex(), system.hex()))
+            ok(command([*enroll, '--replace']))
+            denied(invoke(args, packet(to=system, units=(value // 10**10 + 1) * 10**10)), b'payment exceeds cap')
+            path.write_text(rules)
+            digest = ok(command([*enroll, '--replace']))
         if contract:
             denied(invoke(args, packet(target=TO)), b'unknown asset')
             denied(invoke(args, packet(target=b'')), b'destination')
@@ -153,6 +161,25 @@ def check_policy(case, args, chain, contract=None):
 
 
 class EvmSigner(unittest.TestCase):
+    def test_deposit(self):
+        system = b'\x22' * 20
+        maximum = (2**256 - 1) // 10**10 * 10**10
+        for args, chain in [(HYPEREVM, 998), (HYPEREVM_MAINNET, 999), (SEPOLIA, 11155111)]:
+            for amount in (0, 1, 10**10, maximum, maximum + 1):
+                packet = text(b'\x02' + rlp.encode([chain, 0, 1, 2, 22804, system, amount, b'', []]))
+                result = invoke(args, packet)
+                if chain == 11155111:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotIn(b'HyperCore', result.stderr)
+                elif amount == 0 or amount % 10**10:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(result.stdout)
+                    self.assertIn(b'burn the remainder', result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f'HyperCore spot account of the signing address: {ETH}\nHyperCore holds the amount in escrow'.encode(), result.stderr)
+                    self.assertIn(f'{amount} wei'.encode(), result.stderr)
+
     def test_policy(self):
         for args, chain in [(SEPOLIA, 11155111), (HYPEREVM, 998)]:
             with self.subTest(chain=chain):
