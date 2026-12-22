@@ -125,7 +125,7 @@ def request(node: Node, +method: String, params: List<&1, Json.Val>, seconds: U3
   post(node, request, seconds, True{}, String.eq(method, "listsinceblock"))
 
 def call(node: Node, method: String, params: List<&1, Json.Val>) -> IO(Reply):
-  request(node, method, params, 2)
+  request(node, method, params, 30)
 
 def require(reply: Reply) -> IO(Json.Val):
   match reply:

@@ -10,7 +10,7 @@ from check import BINARY, PHRASE, command
 
 def wallet(*args):
     return subprocess.run([BINARY.with_name('sigmoid-wallet'), *args], start_new_session=True,
-                          stdin=subprocess.DEVNULL, capture_output=True, timeout=5,
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=40,
                           env=dict(os.environ, SIGMOID_MNEMONIC=PHRASE))
 
 

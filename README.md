@@ -232,7 +232,7 @@ Use that port for wallet commands. The forwarder accepts JSON POSTs on `127.0.0.
 ./sigmoid-wallet btc check --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie"
 ```
 
-Use a trusted local Core node with cookie authentication. The client uses `/usr/bin/curl` on IPv4 loopback without proxies or redirects. It checks the chain name and genesis hash. Signet challenges share a genesis hash, so this does not identify a particular private signet. The node check allows two seconds and 64 KiB per request. Bitcoin history sync allows up to 4 MiB for `listsinceblock`. The check does not open a wallet or submit a transaction.
+Use a trusted local Core node with cookie authentication. The client uses `/usr/bin/curl` on IPv4 loopback without proxies or redirects. It checks the chain name and genesis hash. Signet challenges share a genesis hash, so this does not identify a particular private signet. Each request allows 30 seconds and 64 KiB. Bitcoin history sync allows up to 4 MiB for `listsinceblock`. The check does not open a wallet or submit a transaction.
 
 Use `btc fees` with the same connection flags and `--blocks 6` to request a six-block estimate. If Core has no estimate, supply `--rate 2` instead for an explicit 2 sat/vB. Sigmoid rounds estimates up to whole sat/vB, shows both policy minimums in sat/kvB and refuses rates below either. Core quotes must fit in 32-bit sat/kvB and use at most eight decimal places in BTC/kvB.
 
