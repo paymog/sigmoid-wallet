@@ -29,8 +29,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         status, body = self.server.responses.pop(0)
         if body is None:
-            self.server.done.wait(6)
+            self.server.done.wait(40)
             return
+        delay, self.server.delay = self.server.delay, 0
+        self.server.done.wait(delay)
         self.send_response(status)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -50,6 +52,7 @@ class Core(unittest.TestCase):
         server = self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         server.done = Event()
         server.calls = []
+        server.delay = 0
         Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -68,6 +71,11 @@ class Core(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.server.calls, [('getblockchaininfo', []), ('getblockhash', [0])])
         self.assertEqual(result.stdout.strip(), b'Bitcoin Core: regtest')
+
+    def test_slow_node(self):
+        self.server.delay = 5
+        result = self.query([rpc({'chain': 'regtest'}), rpc(GENESIS)])
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_missing_bitcoin_data(self):
         request, _ = fixture(1)
