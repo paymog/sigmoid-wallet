@@ -34,13 +34,13 @@ def index(+db: U32, +node: Core.Node, +name: String, +address: String, +block: S
     n : Nat <- Input.require(Nat, Nat.read(count), "Invalid transaction count")
     transfers(n, db, node, name, height, block)
 
-def walk(fuel: Nat, done: Bool, +db: U32, +node: Core.Node, +name: String, +address: String, +genesis: String, +block: String, +expected: String) -> IO(Bool):
+def walk(fuel: Nat, done: Maybe<&2, Bool>, +hyper: Bool, +db: U32, +node: Core.Node, +name: String, +address: String, +genesis: String, +block: String, +expected: String) -> IO(Bool):
   match fuel done:
-    case _ True{}:
-      IO.pure(Bool, True{})
-    case 0n False{}:
+    case _ Some{complete}:
+      IO.pure(Bool, complete)
+    case 0n None{}:
       IO.pure(Bool, False{})
-    case 1n+k False{}:
+    case 1n+k None{}:
       do IO<Bool>:
         value : Json.Val <- Rpc.get(node, "eth_getBlockByHash", [W.string(block), Json.Flag{True{}}])
         Store.execute(db, "INSERT OR REPLACE INTO current VALUES(1,?)", [Rpc.json(value)])
@@ -49,11 +49,12 @@ def walk(fuel: Nat, done: Bool, +db: U32, +node: Core.Node, +name: String, +addr
         +n : Nat <- Input.require(Nat, Nat.read(height), "Invalid block height")
         Input.check(String.eq(expected, "") || String.eq(expected, height), "Incomplete EVM block sequence")
         +end : Bool = D.complete(n, block, genesis)
-        Input.check(end || Nat.is_lt(0n, n), "Invalid EVM genesis")
+        Input.check(hyper || end || Nat.is_lt(0n, n), "Invalid EVM genesis")
         parent : String <- Store.scalar(db, "SELECT doc->>'parentHash' FROM current", [])
         prior : String <- E.hash(parent)
         index(db, node, name, address, block, height)
-        walk(k, end, db, node, name, address, genesis, prior, Nat.show(Nat.sub(n, 1n)))
+        result : Maybe<&2, Bool> = Bool.pick(Maybe<&2, Bool>, Nat.is_eq(n, 0n), Some{end}, None{})
+        walk(k, result, hyper, db, node, name, address, genesis, prior, Nat.show(Nat.sub(n, 1n)))
 
 def run(file: String, +name: String, port: String, root: String, +window: String) -> IO(Unit):
   do IO<Unit>:
@@ -63,12 +64,12 @@ def run(file: String, +name: String, port: String, root: String, +window: String
     +db : U32 <- Store.open(file)
     E.schema(db)
     domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
-    net : Intent.Network <- E.network(domain)
+    +net : Intent.Network <- E.network(domain)
     +address : String <- Store.scalar(db, "SELECT lower(address) FROM profiles WHERE name=? AND NOT EXISTS(SELECT 1 FROM evm_accounts WHERE name=? AND genesis<>?)", [name, name, genesis])
-    +node : Core.Node <- E.connect(net, port, genesis)
+    +node : Core.Node <- E.connect(db, net, port, genesis)
     +tip : String <- E.block(node, "latest")
-    balance : String <- E.read(node, "eth_getBalance", address, E.pinned(tip))
-    nonce : String <- E.read(node, "eth_getTransactionCount", address, W.string("pending"))
+    balance : String <- E.read(node, "eth_getBalance", address, E.tag(D.state_tag(net, Some{tip})))
+    nonce : String <- E.read(node, "eth_getTransactionCount", address, E.tag(D.state_tag(net, None{})))
     header : Json.Val <- Rpc.get(node, "eth_getBlockByHash", [W.string(tip), Json.Flag{False{}}])
     Store.execute(db, "CREATE TEMP TABLE current(id INTEGER PRIMARY KEY,doc TEXT)", [])
     Store.execute(db, "CREATE TEMP TABLE interested(idx INTEGER,txid TEXT PRIMARY KEY,sender TEXT,recipient TEXT,amount TEXT)", [])
@@ -78,7 +79,7 @@ def run(file: String, +name: String, port: String, root: String, +window: String
     base : String <- E.decimal(raw)
     Store.execute(db, "DELETE FROM evm_transfers WHERE name=?", [name])
     Store.execute(db, "DELETE FROM evm_blocks WHERE name=?", [name])
-    coverage : Bool <- walk(count, False{}, db, node, name, address, genesis, tip, "")
+    coverage : Bool <- walk(count, None{}, D.hyper(net), db, node, name, address, genesis, tip, "")
     canonical : String <- E.block(node, at)
     Input.check(String.eq(tip, canonical), "EVM chain changed during sync")
     Store.execute(db, "INSERT OR REPLACE INTO evm_accounts VALUES(?,?,?,?,?,?,?)", Snapshot.evm(name, genesis, tip, balance, nonce, base, coverage))

@@ -2,6 +2,7 @@ import Base
 import ./approval.bend as A
 import ./token-pay.bend as Token
 import ./evm.bend as E
+import ./evm-domain.bend as Domain
 import ./rpc.bend as Rpc
 import ./core.bend as Core
 import ./watch.bend as W
@@ -47,22 +48,22 @@ def send(decision: R.Decision, +db: U32, +id: String, +node: Core.Node) -> IO(St
         Input.check(Core.equals(ack, hash), "Unexpected submission hash")
         return "submitted"
 
-def pending(missing: Bool, node: Core.Node, sender: String) -> IO(R.Observation):
+def pending(net: I.Network, missing: Bool, node: Core.Node, sender: String) -> IO(R.Observation):
   match missing:
     case False{}:
       IO.pure(R.Observation, R.Known{"pending"})
     case True{}:
       do IO<R.Observation>:
-        current : String <- E.read(node, "eth_getTransactionCount", sender, W.string("pending"))
+        current : String <- E.read(node, "eth_getTransactionCount", sender, E.tag(Domain.state_tag(net, None{})))
         return R.Missing{current}
 
-def reconcile(missing: Bool, +db: U32, +node: Core.Node, +sender: String, +hash: String, +doc: String) -> IO(R.Observation):
+def reconcile(net: I.Network, missing: Bool, +db: U32, +node: Core.Node, +sender: String, +hash: String, +doc: String) -> IO(R.Observation):
   match missing:
     case True{}:
       do IO<R.Observation>:
         tx : Json.Val <- Rpc.get(node, "eth_getTransactionByHash", [W.string(hash)])
         found : String <- Store.scalar(db, "SELECT CASE WHEN t='null' THEN 'missing' ELSE 'pending' END FROM (SELECT ? AS t) WHERE t='null' OR (t->>'hash'=? AND lower(t->>'from')=? AND json_type(t,'$.blockHash')='null')", [Rpc.json(tx), hash, sender])
-        pending(String.eq(found, "missing"), node, sender)
+        pending(net, String.eq(found, "missing"), node, sender)
     case False{}:
       do IO<R.Observation>:
         +height : String <- Store.scalar(db, "SELECT r->>'blockNumber' FROM (SELECT ? AS r) WHERE r->>'transactionHash'=? AND lower(r->>'from')=? AND r->>'status' IN ('0x0','0x1')", [doc, hash, sender])
@@ -75,17 +76,17 @@ def process(mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +d
   do IO<Unit>:
     Store.execute(db, "CREATE TABLE IF NOT EXISTS evm_attempts(plan TEXT PRIMARY KEY,txid TEXT UNIQUE,signed TEXT)", [])
     domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM evm_plans e JOIN profiles p ON p.name=e.name WHERE e.id=? AND lower(p.address)=e.sender", [id])
-    net : I.Network <- E.network(domain)
+    +net : I.Network <- E.network(domain)
     root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [id])
     +sender : String <- Store.scalar(db, "SELECT sender FROM evm_plans WHERE id=?", [id])
     nonce : String <- Store.scalar(db, "SELECT nonce FROM evm_plans WHERE id=?", [id])
-    +node : Core.Node <- E.connect(net, port, root)
+    +node : Core.Node <- E.connect(db, net, port, root)
     +hash : String <- attempt(checked, submit, db, id, sender)
     Store.finish(db)
     +write : U32 <- Store.open(file)
     receipt : Json.Val <- Rpc.get(node, "eth_getTransactionReceipt", [W.string(hash)])
     +doc : String = Rpc.json(receipt)
-    observation : R.Observation <- reconcile(String.eq(doc, "null"), write, node, sender, hash, doc)
+    observation : R.Observation <- reconcile(net, String.eq(doc, "null"), write, node, sender, hash, doc)
     raw : String <- Store.scalar(write, "SELECT signed FROM evm_attempts WHERE plan=? AND txid=?", [id, hash])
     +status : String <- send(R.decide(observation, submit, R.Saved{sender, nonce, hash, raw}), write, id, node)
     Store.execute(write, "UPDATE evm_plans SET state=? WHERE id=?", [status, id])

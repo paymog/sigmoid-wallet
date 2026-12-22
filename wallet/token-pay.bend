@@ -3,6 +3,7 @@ import ./erc20.bend as Asset
 import ./evm-pay.bend as Pay
 import ./evm-budget.bend as Budget
 import ./evm.bend as E
+import ./evm-domain.bend as Domain
 import ./core.bend as Core
 import ./rpc.bend as Rpc
 import ./watch.bend as W
@@ -16,29 +17,33 @@ import ../amount.bend as Amount
 import ../decoding.bend as D
 import bend-kit-json@0.7.3.3/json.bend as Json
 
-def transfer(node: Core.Node, block: String, +sender: String, scale: String, contract: I.Octets, to: I.Octets, +units: I.Octets, tip: I.Octets, cap: I.Octets) -> IO(Pay.Call):
+def transfer(node: Core.Node, state: Domain.Tag, +sender: String, scale: String, contract: I.Octets, to: I.Octets, +units: I.Octets, tip: I.Octets, cap: I.Octets) -> IO(Pay.Call):
   +address = "0x" ++ D.hex_encode(contract)
   do IO<Pay.Call>:
-    available : I.Octets <- Asset.balance(node, block, address, scale, sender)
+    available : I.Octets <- Asset.balance(node, state, address, scale, sender)
     Input.check(Budget.covers(0n, [], units, available), "Insufficient token balance")
     return Pay.Call{sender, address, "data", "0x" ++ D.hex_encode(T.calldata(to, units)), Pay.quantity(tip), Pay.quantity(cap)}
 
-def simulate(+node: Core.Node, +block: String, call: Pay.Call, +gas: I.Octets) -> IO(Unit):
+def simulate(db: U32, +node: Core.Node, +net: I.Network, +block: String, call: Pay.Call, +gas: I.Octets) -> IO(Unit):
   do IO<Unit>:
-    result : Json.Val <- Pay.simulate(node, block, call, gas)
+    result : Json.Val <- Pay.simulate(node, Domain.state_tag(net, Some{block}), call, gas)
     Input.check(Core.equals(result, "0x" ++ String.repeat("0", 63n) ++ "1"), "ERC-20 simulation did not return true at gas limit " ++ Amount.decimal(gas))
-    latest : String <- E.block(node, "latest")
-    Input.check(String.eq(latest, block), "Stale token simulation. Sync again")
+    E.check_tip(Domain.hyper(net), db, node, block, "Stale token simulation. Sync again")
 
 def schema(db: U32) -> IO(Unit):
   Store.execute(db, "CREATE TABLE IF NOT EXISTS token_plans(plan TEXT PRIMARY KEY,scale TEXT)", [])
 
-def saved(+node: Core.Node, sender: String, scale: String, p: T.Payment) -> IO(Unit):
+def observation(hyper: Bool, db: U32, node: Core.Node, id: String) -> IO(String):
+  match hyper:
+    case True{}: Store.scalar(db, "SELECT block FROM evm_plans WHERE id=?", [id])
+    case False{}: E.block(node, "latest")
+
+def saved(+db: U32, id: String, +net: I.Network, +node: Core.Node, sender: String, scale: String, p: T.Payment) -> IO(Unit):
   T.Payment{_, _, tip, cap, gas, contract, to, units} = p
   do IO<Unit>:
-    +block : String <- E.block(node, "latest")
-    call : Pay.Call <- transfer(node, block, sender, scale, contract, to, units, tip, cap)
-    simulate(node, block, call, gas)
+    +block : String <- observation(Domain.hyper(net), db, node, id)
+    call : Pay.Call <- transfer(node, Domain.state_tag(net, Some{block}), sender, scale, contract, to, units, tip, cap)
+    simulate(db, node, net, block, call, gas)
 
 def recheck(token: Bool, +db: U32, +id: String, +node: Core.Node) -> IO(Unit):
   match token:
@@ -48,12 +53,12 @@ def recheck(token: Bool, +db: U32, +id: String, +node: Core.Node) -> IO(Unit):
       do IO<Unit>:
         scale : String <- Store.scalar(db, "SELECT scale FROM token_plans WHERE plan=?", [id])
         domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM evm_plans JOIN profiles USING(name) WHERE id=?", [id])
-        net : I.Network <- E.network(domain)
+        +net : I.Network <- E.network(domain)
         sender : String <- Store.scalar(db, "SELECT sender FROM evm_plans WHERE id=?", [id])
         text : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
         bytes : I.Octets <- Input.require(I.Octets, D.hex(String.drop(text, 8n)), "Invalid saved transfer")
         p : T.Payment <- Input.accepted(T.Payment, T.prepare(bytes, net))
-        saved(node, sender, scale, p)
+        saved(db, id, net, node, sender, scale, p)
 
 def run(args: List<String>, file: String) -> IO(Unit):
   match args:
@@ -79,19 +84,20 @@ def run(args: List<String>, file: String) -> IO(Unit):
         address : String <- Store.scalar(db, "SELECT contract FROM erc20 WHERE name=? AND id=? AND genesis=? AND block=?", [name,asset,root,block])
         +scale : String <- Store.scalar(db, "SELECT scale FROM erc20 WHERE name=? AND id=?", [name,asset])
         +contract : I.Octets <- Input.require(I.Octets, D.hex(String.drop(address, 2n)), "Invalid token")
-        +node : Core.Node <- E.connect(net, port, root)
-        balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.pinned(block)])
+        +node : Core.Node <- E.connect(db, net, port, root)
+        +state : Domain.Tag = Domain.state_tag(net, Some{block})
+        balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.tag(state)])
         raw : String <- E.text(Some{balance})
         funds : I.Octets <- Pay.number(raw)
         +units : I.Octets = Recover.pad(amount, 32n)
-        +call : Pay.Call <- transfer(node, block, sender, scale, contract, recipient, units, tip, price)
-        +gas : Nat <- Pay.estimate(node, block, call, floor, price, amount, limit)
+        +call : Pay.Call <- transfer(node, state, sender, scale, contract, recipient, units, tip, price)
+        +gas : Nat <- Pay.estimate(node, state, call, floor, price, amount, limit)
         Input.check(Budget.covers(gas, price, [], funds), "Insufficient native balance for gas")
-        nonce : I.Octets <- Pay.pending(node, sender, expected)
+        nonce : I.Octets <- Pay.pending(net, node, sender, expected)
         +encoded : I.Octets = Pay.gas_bytes(gas)
         +bytes : I.Octets = T.raw(T.Payment{net, nonce, tip, price, encoded, contract, recipient, units})
         _ : T.Payment <- Input.accepted(T.Payment, T.prepare(bytes, net))
-        simulate(node, block, call, encoded)
+        simulate(db, node, net, block, call, encoded)
         +unsigned : String = "erc20:0x" ++ D.hex_encode(bytes)
         schema(db)
         Store.execute(db, "INSERT INTO token_plans VALUES(?,?)", [id,scale])

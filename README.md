@@ -17,7 +17,7 @@ You can also use the signer alone with a supported request from another tool. Th
 | Network | What you can send | What the online wallet checks and tracks |
 | --- | --- | --- |
 | [Bitcoin](#bitcoin) | BTC from BIP84 SegWit or BIP86 Taproot accounts via PSBT v0 | Receive and change descriptors, address discovery, UTXOs, coin selection and freezes, fee caps, mempool acceptance, replacements (RBF), child fee bumps (CPFP), confirmations and reorganizations |
-| [Ethereum and HyperEVM](#ethereum-and-hyperevm-payments) | Native ETH or HYPE and ERC-20 `transfer` | Chain ID and genesis, balances, recent history, pending nonce, gas budget, simulation, recovered sender and receipts |
+| [Ethereum and HyperEVM](#ethereum-and-hyperevm-payments) | Native ETH or HYPE and ERC-20 `transfer` | Chain ID and trusted block, balances, recent history, nonce, gas budget, simulation, recovered sender and receipts |
 | [Solana](#solana-payments) | Native SOL and classic SPL `TransferChecked` | Cluster genesis, finalized balances and signatures, blockhash expiry, fee cap, simulation, token mint, decimals and account owners |
 | [HyperCore](#hypercore-spot-payments) | HYPE `spotSend` | Available spot balance after holds, token ID, nonce, signed action and matching ledger transfer |
 
@@ -577,18 +577,25 @@ The last two numbers are the next unissued receive and change indices. Use saved
 
 For offline ERC-20 review and signing, prefix the unsigned type 2 hex with `erc20:`. Plain `0x` requests still require empty calldata. The signer accepts only `transfer(address,uint256)` with zero native value and an empty access list. Check the chain ID, contract, recipient and integer base units. The signer cannot verify what the contract does.
 
-Use an `eth` or `hype` profile and a loopback JSON-RPC endpoint. Supply the genesis hash from an independent trusted source on the first sync. The database pins it to the profile.
+Use a loopback JSON-RPC endpoint. Set `PIN` to a trusted block hash from a source independent of that endpoint. The first sync pins it to the profile. Use the same hash on each sync.
+
+- Ethereum (`eth`): use the genesis hash.
+- HyperEVM (`hype`): choose a recent block on the correct network from an independent block explorer. The official nodes do not serve block zero. The wallet checks the chain ID, looks up the anchor by hash and checks the hash at its height. If the node drops the anchor, use a node that still serves it or create a new profile with a recent trusted anchor.
 
 ```sh
-./sigmoid-wallet --db public.db evm-sync alice 8545 "$GENESIS" 100
+./sigmoid-wallet --db public.db evm-sync alice 8545 "$PIN" 100
 ./sigmoid-wallet --db public.db evm-show alice
 ```
 
-The last argument selects the most recent 1–10000 blocks. Each sync replaces that window. History is incomplete unless the window reaches genesis. It includes successful top-level native transfers, not contract-internal movements. Balances and base fees are in wei at the displayed block. The pending nonce is a separate mempool observation.
+The last argument selects the most recent 1–10000 blocks. Each sync replaces that window. History includes successful top-level native transfers, not contract-internal movements. It is incomplete unless the window reaches block zero with the pinned hash. The base fee is in wei at the displayed block.
 
-Prepare a native payment after sync. The four numbers are canonical RPC hex quantities in wei: value, priority fee per gas, maximum fee per gas and maximum total gas cost. The wallet checks the recipient code and reserves the pending nonce before it prints the unsigned transaction.
+Ethereum reads balances, code, gas estimates and simulations at the specified block hash. Preparation requires that block to remain the latest. The pending nonce is a separate mempool observation.
 
-For native and ERC-20 payments, the wallet asks the node to estimate gas at the saved block. It uses the higher of the estimate and the minimum: 21,000 for native payments or 100,000 for ERC-20. A new account can cost more. The wallet refuses a limit above 16,777,216 or a maximum fee above your budget. It simulates the payment with the selected limit at the same block. Check the gas limit and total fee bound in wei on the offline signer.
+The [official HyperEVM RPC](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm/json-rpc) supports only `latest` for state reads, gas estimates and simulations. Native and token balances are read **at or after** the displayed block. Reads can span several blocks. The saved block must still be canonical at its height. The wallet checks the latest nonce, which can miss pending payments. In the v1 reader, `genesis` holds the anchor, the observation `hash` marks this lower bound and `pending_nonce` holds the latest nonce.
+
+Prepare a native payment after sync. The four numbers are canonical RPC hex quantities in wei: value, priority fee per gas, maximum fee per gas and maximum total gas cost. The wallet checks the recipient code and reserves the nonce before it prints the unsigned transaction.
+
+For native and ERC-20 payments, the wallet asks the node to estimate gas. It uses the higher of the estimate and the minimum: 21,000 for native payments or 100,000 for ERC-20. A new account can cost more. The wallet refuses a limit above 16,777,216 or a maximum fee above your budget. It simulates the payment with the selected limit. Check the gas limit and total fee bound in wei on the offline signer.
 
 ```sh
 ./sigmoid-wallet --db public.db evm-prepare alice 8545 rent "$TO" 0xde0b6b3a7640000 0x77359400 0x6fc23ac00 0x23cfb4e356000
@@ -603,9 +610,9 @@ Take the result to the offline signer for review. Preparation does not submit it
 
 The wallet recovers the sender locally and checks the signed fields against the saved plan. If the reply is lost, check status first. Repeat submission with the same bytes only if the transaction is missing and the nonce is free. A successful receipt can change after a reorganization.
 
-After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refresh an ERC-20 balance. The local ID pins the network, genesis, contract and decimals. Use `-` for base units without a decimals call. `evm-token-show NAME ID` prints the last snapshot. Token names and symbols are not used.
+After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refresh an ERC-20 balance. The local ID pins the network, trusted block, contract and decimals. Use `-` for base units without a decimals call. `evm-token-show NAME ID` prints the last snapshot. Token names and symbols are not used.
 
-Run `evm-sync` and refresh the token at the same block. Use `evm-token-prepare NAME PORT PLAN ASSET TO UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` with hex quantities. Take the output to the offline signer. Use `evm-submit` and `evm-status` as for native transfers. Simulation must return ABI `true` at preparation and before submission with the saved gas limit. A successful receipt confirms execution. Refresh balances to check the transfer.
+Refresh the token after `evm-sync`. Ethereum requires the same block for both commands. HyperEVM uses the saved account block as the lower bound for the token read. Use `evm-token-prepare NAME PORT PLAN ASSET TO UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` with hex quantities. Take the output to the offline signer. Use `evm-submit` and `evm-status` as for native transfers. Simulation must return ABI `true` at preparation and before submission with the saved gas limit. A successful receipt confirms execution. Refresh balances to check the transfer.
 
 ## Solana payments
 
