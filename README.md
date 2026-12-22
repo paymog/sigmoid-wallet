@@ -579,7 +579,9 @@ Use an `eth` or `hype` profile and a loopback JSON-RPC endpoint. Supply the gene
 
 The last argument selects the most recent 1–10000 blocks. Each sync replaces that window. History is incomplete unless the window reaches genesis. It includes successful top-level native transfers, not contract-internal movements. Balances and base fees are in wei at the displayed block. The pending nonce is a separate mempool observation.
 
-Prepare a native payment after sync. The four numbers are canonical RPC hex quantities in wei: value, priority fee per gas, maximum fee per gas and maximum total gas cost. The wallet checks the recipient code and simulates a 21,000-gas transfer at the saved block. It reserves the pending nonce before it prints the unsigned transaction.
+Prepare a native payment after sync. The four numbers are canonical RPC hex quantities in wei: value, priority fee per gas, maximum fee per gas and maximum total gas cost. The wallet checks the recipient code and reserves the pending nonce before it prints the unsigned transaction.
+
+For native and ERC-20 payments, the wallet asks the node to estimate gas at the saved block. It uses the higher of the estimate and the minimum: 21,000 for native payments or 100,000 for ERC-20. A new account can cost more. The wallet refuses a limit above 16,777,216 or a maximum fee above your budget. It simulates the payment with the selected limit at the same block. Check the gas limit and total fee bound in wei on the offline signer.
 
 ```sh
 ./sigmoid-wallet --db public.db evm-prepare alice 8545 rent "$TO" 0xde0b6b3a7640000 0x77359400 0x6fc23ac00 0x23cfb4e356000
@@ -596,7 +598,7 @@ The wallet recovers the sender locally and checks the signed fields against the 
 
 After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refresh an ERC-20 balance. The local ID pins the network, genesis, contract and decimals. Use `-` for base units without a decimals call. `evm-token-show NAME ID` prints the last snapshot. Token names and symbols are not used.
 
-Run `evm-sync` and refresh the token at the same block. Use `evm-token-prepare NAME PORT PLAN ASSET TO UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` with hex quantities. The gas limit is 100,000. Take the output to the offline signer. Use `evm-submit` and `evm-status` as for native transfers. Simulation must return ABI `true` at preparation and before submission. A successful receipt confirms execution. Refresh balances to check the transfer.
+Run `evm-sync` and refresh the token at the same block. Use `evm-token-prepare NAME PORT PLAN ASSET TO UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` with hex quantities. Take the output to the offline signer. Use `evm-submit` and `evm-status` as for native transfers. Simulation must return ABI `true` at preparation and before submission with the saved gas limit. A successful receipt confirms execution. Refresh balances to check the transfer.
 
 ## Solana payments
 

@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -19,6 +20,31 @@ TO = '0x' + '12' * 20
 CAP = 30_000_000_000
 TIP = 2_000_000_000
 VALUE = 2**80 + 17
+
+
+@contextmanager
+def proxy(reply):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            fields = reply(data['method'], *data['params'])
+            if fields is None:
+                return
+            body = json.dumps(dict(jsonrpc='2.0', id=data['id'], **fields)).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with HTTPServer(('127.0.0.1', 0), Handler) as server:
+        Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+        try:
+            yield str(server.server_port)
+        finally:
+            server.shutdown()
 
 
 class Anvil(unittest.TestCase):
@@ -69,6 +95,77 @@ class Anvil(unittest.TestCase):
         result = wallet(*self.args, *args)
         self.assertNotEqual(result.returncode, 0, result)
         self.assertFalse(result.stdout)
+        return result.stderr
+
+    def test_existing_account(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.rpc('anvil_setBalance', TO, '0x1')
+        self.rpc('evm_mine')
+        self.sync()
+        unsigned = self.ok(*self.prepare())
+        signed = invoke(['eth', 'sign', '--network', 'sepolia'], unsigned)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.assertIn(b'Gas limit: 21000\n', signed.stderr)
+        self.assertEqual(int.from_bytes(rlp.decode(bytes.fromhex(signed.stdout.decode()[4:]))[4]), 21000)
+
+    def test_fresh_account(self):
+        self.start('eth', 'sepolia', 11155111)
+        gas = 207391
+        budget = CAP * gas
+        self.rpc('anvil_setBalance', ETH, hex(VALUE + budget))
+        self.rpc('evm_mine')
+        self.sync()
+        block = self.rpc('eth_getBlockByNumber', 'latest', False)['hash']
+        calls = []
+
+        def replay(method, *params):
+            if method in ('eth_estimateGas', 'eth_call'):
+                calls.append((method, *params))
+                if method == reject:
+                    return {'error': {'code': -32000, 'message': 'untrusted node text'}}
+                if method == 'eth_estimateGas':
+                    return {'result': hex(estimate)}
+            return {'result': self.rpc(method, *params)}
+
+        with proxy(replay) as port:
+            def plan(limit=budget):
+                return ('evm-prepare', 'alice', port, *self.prepare(budget=limit)[3:])
+
+            reject = None
+            estimate = 2**24
+            self.assertIn(b'Insufficient balance for value and gas', self.refused(*plan(CAP * estimate)))
+            for estimate in (2**24 + 1, 2**256 - 1):
+                self.assertIn(b'cap of 16777216', self.refused(*plan()))
+            estimate, reject = 12000, 'eth_call'
+            self.assertIn(b'Simulation failed at gas limit 21000', self.refused(*plan()))
+            estimate = gas
+            for reject, msg in [('eth_estimateGas', b'Gas estimation failed at limit 16777216'),
+                                ('eth_call', b'Simulation failed at gas limit 207391')]:
+                error = self.refused(*plan())
+                self.assertIn(msg, error)
+                self.assertNotIn(b'untrusted node text', error)
+            reject = None
+            error = self.refused(*plan(budget - 1))
+            self.assertIn(f'{gas} gas needs a maximum fee of {budget} wei; budget {budget - 1} wei'.encode(), error)
+            calls.clear()
+            unsigned = self.ok(*plan())
+        pin = dict(blockHash=block, requireCanonical=True)
+        fields = {'from': ETH.lower(), 'to': TO, 'value': hex(VALUE),
+                  'maxFeePerGas': hex(CAP), 'maxPriorityFeePerGas': hex(TIP)}
+        self.assertEqual(calls, [('eth_estimateGas', dict(fields, gas=hex(2**24)), pin),
+                                 ('eth_call', dict(fields, gas=hex(gas)), pin)])
+        signed = invoke(['eth', 'sign', '--network', 'sepolia'], unsigned)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.assertIn(f'Gas limit: {gas}\n'.encode(), signed.stderr)
+        self.assertIn(f'Total fee bound: {budget} wei\n'.encode(), signed.stderr)
+        sent = self.submit(signed.stdout)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        self.rpc('evm_mine')
+        txid = sent.stdout.decode().split()[0]
+        self.assertIn(txid + ' confirmed at ', self.status())
+        receipt = self.rpc('eth_getTransactionReceipt', txid)
+        self.assertLessEqual(int(receipt['gasUsed'], 16) * int(receipt['effectiveGasPrice'], 16), budget)
+        self.assertEqual(int(self.rpc('eth_getBalance', TO, 'latest'), 16), VALUE)
 
     def payment(self, chain, net, identity):
         self.start(chain, net, identity)
@@ -113,37 +210,21 @@ class Anvil(unittest.TestCase):
         self.assertNotEqual(self.submit(b'0x' + wrong.raw_transaction.hex().encode()).returncode, 0)
         snap = self.rpc('evm_snapshot')
         calls = []
-        rpc = self.rpc
 
-        class Drop(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
+        def drop(method, *params):
+            result = self.rpc(method, *params)
+            if method == 'eth_sendRawTransaction':
+                calls.append(result)
+                return None
+            return {'result': result}
 
-            def do_POST(self):
-                data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                method = data['method']
-                result = rpc(method, *data['params'])
-                if method == 'eth_sendRawTransaction':
-                    calls.append(result)
-                    return
-                body = json.dumps(dict(jsonrpc='2.0', id=data['id'], result=result)).encode()
-                self.send_response(200)
-                self.send_header('Content-Length', str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-        with HTTPServer(('127.0.0.1', 0), Drop) as server:
-            Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
-            try:
-                port = str(server.server_port)
-                lost = self.submit(signed, port)
-                self.assertNotEqual(lost.returncode, 0, lost)
-                self.assertEqual(self.status(), txid + ' pending')
-                retry = self.submit(signed, port)
-                self.assertEqual(retry.stdout.decode().strip(), txid + ' pending', retry.stderr)
-                self.assertEqual(calls, [txid])
-            finally:
-                server.shutdown()
+        with proxy(drop) as port:
+            lost = self.submit(signed, port)
+            self.assertNotEqual(lost.returncode, 0, lost)
+            self.assertEqual(self.status(), txid + ' pending')
+            retry = self.submit(signed, port)
+            self.assertEqual(retry.stdout.decode().strip(), txid + ' pending', retry.stderr)
+            self.assertEqual(calls, [txid])
         self.rpc('evm_mine')
         self.assertTrue(self.status().startswith(txid + ' confirmed at 1 '))
         self.assertEqual(int(self.rpc('eth_getBalance', TO, 'latest'), 16), VALUE)
@@ -162,6 +243,28 @@ class Anvil(unittest.TestCase):
         self.assertEqual(self.rpc('eth_getBlockByNumber', 'pending', False)['transactions'], [])
         self.assertEqual(self.submit(signed).stdout.decode().strip(), txid + ' submitted')
         self.assertEqual(self.rpc('eth_getRawTransactionByHash', txid), '0x' + raw.hex())
+
+    def test_token_storage_gas(self):
+        self.start('eth', 'sepolia', 11155111)
+        # The transfer writes five new slots. A 100,000-gas simulation must fail.
+        code = '60016001556001600255600160035560016004556001600555'
+        self.rpc('anvil_setCode', TO, '0x60003560e01c63a9059cbb14601957600160005260206000f35b'
+                 + code + '600160005260206000f3')
+        self.rpc('anvil_setBalance', ETH, hex(CAP * 300000))
+        self.rpc('evm_mine')
+        self.sync()
+        self.ok('evm-token', 'alice', self.port, 'coin', TO, '-')
+        args = ('evm-token-prepare', 'alice', self.port, 'rent', 'coin', ETH, '0x1', hex(TIP), hex(CAP))
+        self.assertIn(b'Gas budget exceeded', self.refused(*args, hex(CAP * 100000)))
+        unsigned = self.ok(*args, hex(CAP * 300000))
+        signed = invoke(['eth', 'sign', '--network', 'sepolia'], unsigned)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        sent = self.submit(signed.stdout)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        self.rpc('evm_mine')
+        receipt = self.rpc('eth_getTransactionReceipt', sent.stdout.decode().split()[0])
+        self.assertEqual(receipt['status'], '0x1')
+        self.assertGreater(int(receipt['gasUsed'], 16), 100000)
 
     def test_token_payment(self):
         self.start('eth', 'sepolia', 11155111)

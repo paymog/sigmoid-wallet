@@ -120,6 +120,7 @@ def check_policy(case, args, chain, contract=None):
             (packet(to=TO), b'recipient not allowed'),
             (packet(units=value + 1), b'payment exceeds cap'),
             (packet(limit=gas + 1), b'fee exceeds cap'),
+            (packet(limit=207391), b'fee exceeds cap'),
             (packet(price=cap + 1), b'fee exceeds cap'),
             (packet(network=1), b'chain ID'),
         ]:
@@ -208,6 +209,7 @@ class EvmSigner(unittest.TestCase):
                 self.assertIn(f'Gas limit: {gas}\n'.encode(), result.stderr)
                 self.assertIn(f'Max priority fee: {tip} wei/gas\n'.encode(), result.stderr)
                 self.assertIn(f'Max fee: {cap} wei/gas\n'.encode(), result.stderr)
+                self.assertIn(f'Total fee bound: {gas * cap} wei\n'.encode(), result.stderr)
 
     def test_review_numeric_and_address_boundaries(self):
         recipient = bytes(18) + b'\xab\x01'
