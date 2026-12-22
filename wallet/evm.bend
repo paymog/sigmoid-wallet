@@ -106,9 +106,9 @@ def connect(db: U32, +net: Intent.Network, port: String, +pin: String) -> IO(Cor
     value : Json.Val <- Rpc.get(node, "eth_chainId", [])
     +chain : String <- text(Some{value})
     +hyper : Bool = D.hyper(net)
-    Input.check(Bool.not(hyper) || String.eq(D.quantity(Intent.chain(net)), chain), "Wrong EVM chain ID")
+    Input.check(String.eq(D.quantity(Intent.chain(net)), chain), "Wrong EVM chain ID")
     pair : String & String <- identity(hyper, db, node, pin)
-    Input.check(matches(net, pin, chain, pair), Bool.pick(String, hyper, "HyperEVM anchor is not canonical", "Wrong EVM chain ID or genesis"))
+    Input.check(matches(net, pin, chain, pair), Bool.pick(String, hyper, "HyperEVM anchor is not canonical", "Wrong EVM genesis"))
     return node
 
 def check_tip(hyper: Bool, db: U32, node: Core.Node, +tip: String, +why: String) -> IO(Unit):
