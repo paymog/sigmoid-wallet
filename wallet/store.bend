@@ -1,4 +1,5 @@
 import Base
+import ./result.bend as R
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
 import ../input.bend as Input
 
@@ -52,6 +53,27 @@ def open(+file: String) -> IO(U32):
     execute(db, "BEGIN IMMEDIATE", [])
     version : String <- scalar(db, "SELECT CAST(user_version AS TEXT) FROM pragma_user_version", [])
     schema(version, db)
+    return db
+
+def get(db: U32, command: String, sql: String, values: List<&2, String>) -> IO(String):
+  scalar(db, sql, values)
+
+def snapshot(file: String, name: String, sync: String) -> IO(U32):
+  do IO<U32>:
+    +db : U32 <- open(file)
+    R.snapshot(~get, db, "", name, sync)
+    return db
+
+def token(db: U32, +name: String, id: String, table: String, command: String) -> IO(Unit):
+  do IO<Unit>:
+    saved : Bool <- R.present(~get, db, "", table, "name=? AND id=?", [name, id])
+    Input.check(saved, "No synced snapshot for " ++ name ++ ". Run " ++ command ++ " first")
+
+def plan(file: String, +id: String, table: String) -> IO(U32):
+  do IO<U32>:
+    +db : U32 <- open(file)
+    saved : Bool <- R.present(~get, db, "", table, "id=?", [id])
+    Input.check(saved, "No plan named " ++ id)
     return db
 
 def finish(+db: U32) -> IO(Unit):

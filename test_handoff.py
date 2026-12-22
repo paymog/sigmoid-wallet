@@ -43,6 +43,13 @@ class Handoff(unittest.TestCase):
         self.assertEqual((doc['version'], doc['command'], doc['ok']), (1, cmd, not reject))
         return doc['error' if reject else 'result']
 
+    def test_missing_plan(self):
+        self.assertEqual(wallet(*self.args, 'create', 'alice', 'eth', '--network', 'sepolia', ETH,
+                                '--path', PATH).returncode, 0)
+        for cmd, options in [('validate-return', []), ('submit-plan', ['8545'])]:
+            error = self.result(cmd, '1', 'absent', '0' * 64, 'alice', 'sepolia', *options, reject=True)
+            self.assertEqual(error, {'code': 'no_plan', 'message': 'No plan named absent'})
+
     def sign(self, plan, path=None):
         self.assertEqual(plan['state'], 'prepared')
         self.assertIs(plan['submitted'], False)

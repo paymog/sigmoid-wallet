@@ -53,7 +53,7 @@ def run(args: List<String>, file: String, +parent: String, +network: String, por
         fee : Tx.Sats <- Bump.amount(cost)
         cap : Tx.Sats <- Bump.amount(limit)
         +node : Core.Node <- Core.connect(network, port, cookie)
-        +db : U32 <- Store.open(file)
+        +db : U32 <- Store.plan(file, parent, "plans")
         Coins.schema(db)
         +name : String <- Store.scalar(db, "SELECT name FROM plans WHERE id=? AND network=? AND state='submitted' AND recipients<>''", [parent, network])
         +txid : String <- Store.scalar(db, "SELECT txid FROM submissions WHERE plan=?", [parent])

@@ -73,9 +73,9 @@ def show(+db: U32, +name: String) -> IO(Unit):
     Store.finish(db)
     IO.print(account ++ "\n" ++ lines)
 
-def local(file: String, name: String) -> IO(Unit):
+def local(file: String, +name: String) -> IO(Unit):
   do IO<Unit>:
-    db : U32 <- Store.open(file)
+    db : U32 <- Store.snapshot(file, name, "sol-sync")
     show(db, name)
 
 def run(file: String, +name: String, port: String, +count: String) -> IO(Unit):

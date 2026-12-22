@@ -15,7 +15,7 @@ def rules(+db: U32, name: String, allowed: Maybe<&2, C.Points>) -> IO(C.Rules):
 
 def run(+freeze: Bool, file: String, +name: String, +point: String) -> IO(Unit):
   do IO<Unit>:
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.snapshot(file, name, "sync")
     Tracking.schema(db)
     schema(db)
     sql : String = Bool.pick(String, freeze, "INSERT OR IGNORE INTO frozen VALUES(?,?)", "DELETE FROM frozen WHERE name=? AND point=?")

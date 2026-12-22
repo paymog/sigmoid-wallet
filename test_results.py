@@ -105,10 +105,53 @@ class Results(unittest.TestCase):
         self.assertEqual(wallet(*self.args, 'list').stdout, f'* alice v1:eth:sepolia:{ETH}:{PATH}\n'.encode())
         self.assertEqual(self.result('list')['profiles'], [dict(name='alice', chain='eth', network='sepolia',
                          asset='evm:11155111:native', address=ETH, path=PATH, selected=True)])
-        self.result('evm-show', 'alice', error='not_found')
+        self.result('evm-show', 'alice', error='no_snapshot')
         with sqlite3.connect(self.db) as db:
             db.execute('UPDATE profiles SET name=?', (ODD,))
         self.assertEqual(self.result('list')['profiles'][0]['name'], ODD)
+
+    def test_missing_wallet_data(self):
+        with sqlite3.connect(self.db) as db:
+            db.executemany('INSERT INTO profiles VALUES(?,?,?,?,?)', [
+                ('btc', 'btc', 'regtest', 'a', 'p'), ('eth', 'eth', 'sepolia', ETH, PATH),
+                ('sol', 'sol', 'devnet', 'b', 'p'), ('hype', 'hype', 'testnet', ETH, PATH)])
+
+        def refused(message, *args):
+            proc = wallet(*self.args, *args)
+            self.assertNotEqual(proc.returncode, 0, (args, proc))
+            self.assertEqual(proc.stdout, b'')
+            self.assertEqual(proc.stderr, (message + '\n').encode(), args)
+
+        for args, code, message in [
+            (('balance', 'absent'), 'not_found', 'No public profile named absent'),
+            (('balance', 'btc'), 'no_snapshot', 'No synced snapshot for btc. Run sync first'),
+            (('history', 'btc'), 'no_snapshot', 'No synced snapshot for btc. Run sync first'),
+            (('utxos', 'btc'), 'no_snapshot', 'No synced snapshot for btc. Run sync first'),
+            (('status', 'btc', 'tx'), 'no_snapshot', 'No synced snapshot for btc. Run sync first'),
+            (('evm-show', 'eth'), 'no_snapshot', 'No synced snapshot for eth. Run evm-sync first'),
+            (('evm-show', 'hype'), 'no_snapshot', 'No synced snapshot for hype. Run evm-sync first'),
+            (('sol-show', 'sol'), 'no_snapshot', 'No synced snapshot for sol. Run sol-sync first'),
+            (('hyper-show', 'hype'), 'no_snapshot', 'No synced snapshot for hype. Run hyper-sync first'),
+            (('evm-token-show', 'eth', 'coin'), 'no_snapshot', 'No synced snapshot for eth. Run evm-token first'),
+            (('sol-token-show', 'sol', 'coin'), 'no_snapshot', 'No synced snapshot for sol. Run sol-token first'),
+        ]:
+            self.assertEqual(self.result(*args, error=code)['message'], message)
+            refused(message, *args)
+        refused('No synced snapshot for eth. Run evm-sync first',
+                'evm-prepare', 'eth', '8545', 'pay', ETH, '0x1', '0x1', '0x2', '0xffff')
+        refused('No synced snapshot for sol. Run sol-sync first',
+                'sol-prepare', 'sol', '8899', 'pay', 'addr', '1', '5000', 'block')
+        self.assertEqual(self.result('plan', 'pay', error='no_plan')['message'], 'No plan named pay')
+        refused('No plan named pay', 'export-psbt', 'pay')
+        for family in ('evm', 'sol', 'hyper'):
+            for action in ('submit', 'status'):
+                refused('No plan named pay', f'{family}-{action}', 'pay', '8545')
+        with sqlite3.connect(self.db) as db:
+            db.executescript("CREATE TABLE checkpoints(name,tip); CREATE TABLE plans(id);")
+        refused('No synced snapshot for btc. Run sync first', 'balance', 'btc')
+        self.result('balance', 'btc', error='no_snapshot')
+        refused('No plan named pay', 'export-psbt', 'pay')
+        self.result('plan', 'pay', error='no_plan')
 
     def test_reject_before_storage(self):
         for cmd in ('prepare', 'evm-submit', 'select', 'receive', 'import', 'btc', 'sol-sync', 'hyper-status'):
