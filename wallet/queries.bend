@@ -59,7 +59,7 @@ def spl() -> String:
 # Convert spot decimals by shifting digits, without SQLite floating-point arithmetic.
 def hyper() -> String:
   "WITH transfers AS (SELECT *,substr(amount||'.',1,instr(amount||'.','.')-1) whole,CASE WHEN instr(amount,'.') THEN substr(amount,instr(amount,'.')+1) ELSE '' END fraction FROM hyper_history WHERE name=?1 ORDER BY time DESC,hash) " ++
-  "SELECT CASE WHEN EXISTS(SELECT 1 FROM transfers WHERE whole IS NULL OR whole='' OR whole GLOB '*[^0-9]*' OR fraction GLOB '*[^0-9]*' OR length(fraction)>8) THEN 'invalid' ELSE json_object(" ++ fields() ++ "'hype:'||network||':spot:'||substr(token,8),'observation',NULL,'available',units," ++ coverage("Nonzero start time or transfer limit reached") ++
+  "SELECT CASE WHEN EXISTS(SELECT 1 FROM transfers WHERE whole IS NULL OR whole='' OR whole GLOB '*[^0-9]*' OR fraction GLOB '*[^0-9]*' OR length(fraction)>8) THEN 'invalid' ELSE json_object(" ++ fields() ++ "'hype:'||network||':spot:'||substr(token,8),'observation',NULL,'available',units,'escrow',escrow," ++ coverage("Nonzero start time or transfer limit reached") ++
   "'history',(SELECT json_group_array(json_object('time',CAST(time AS TEXT),'hash',hash,'sender',sender,'destination',destination," ++
   "'amount',coalesce(nullif(ltrim(whole||substr(fraction||'00000000',1,8),'0'),''),'0'))) FROM transfers)) END " ++
-  "FROM profiles JOIN hyper_accounts USING(name) WHERE name=?1 AND chain='hype'"
+  "FROM profiles JOIN hyper_snapshots USING(name) WHERE name=?1 AND chain='hype'"

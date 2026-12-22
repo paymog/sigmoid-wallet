@@ -188,7 +188,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `evm-show NAME` | `balance` and `base_fee` in wei, `pending_nonce`, `genesis`, observation `height` and `hash`, and top-level `history` with `height`, `txid`, `sender`, nullable `recipient` and `wei`. |
 | `sol-show NAME` | `balance` in lamports, observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
 | `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint` and `account`. SPL stores no observation. Neither records token history. |
-| `hyper-show NAME` | `available` and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. No snapshot time is stored. |
+| `hyper-show NAME` | `available`, `escrow` (held until the account is activated, never part of `available`) and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. No snapshot time is stored. |
 | `plan NAME` | Saved payment `name`, `identity`, `chain`, `network`, `profile`, `address`, `state`, `submitted`, `confirmed`, `payload` and `signer`. |
 
 All quantities in `result` are decimal strings. Amounts use base units. Coverage describes the saved history, not freshness. Use the [policy identifiers](#review-and-sign-under-a-policy), not the local token alias, to identify an asset.
@@ -616,7 +616,7 @@ The wallet recovers the sender locally and checks the signed fields against the 
 
 For a deposit, use the same `evm-submit` and `evm-status` commands. After confirmation, use `hyper-sync NAME PORT 0` with the HyperCore proxy to check the spot credit.
 
-Activate a new HyperCore account before you deposit. The first transfer to it from another HyperCore account activates it and costs [one USDC or other quote token](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/activation-gas-fee). HyperCore holds a deposit to an account that is not active in escrow. The amount cannot be spent, and `hyper-sync` shows the transfer but a zero balance.
+Activate a new HyperCore account before you deposit. The first transfer to it from another HyperCore account activates it and costs [one USDC or other quote token](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/activation-gas-fee). HyperCore holds a deposit to an account that is not active in escrow. The amount cannot be spent. `hyper-sync` and `hyper-show` report it apart from the available balance. After an upgrade from v0.2.0 or earlier, run `hyper-sync` once before `hyper-show`.
 
 After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refresh an ERC-20 balance. The local ID pins the network, trusted block, contract and decimals. Use `-` for base units without a decimals call. `evm-token-show NAME ID` prints the last snapshot. Token names and symbols are not used.
 

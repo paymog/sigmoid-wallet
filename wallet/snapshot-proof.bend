@@ -58,10 +58,11 @@ law hyper_window:
   for +main: Bool
   for +index: String
   for +units: String
+  for +escrow: String
   for +start: Nat
   for +rows: Nat
-  {fields(S.hyper(name, main, index, units, start, rows)) ==
-    [I.token(main), index, units, Bool.pick(String, Nat.is_eq(start, 0n) && Nat.is_lt(rows, 2000n), "complete", "incomplete")] : List<&2, String>}
+  {fields(S.hyper(name, main, index, units, escrow, start, rows)) ==
+    [I.token(main), index, units, escrow, Bool.pick(String, Nat.is_eq(start, 0n) && Nat.is_lt(rows, 2000n), "complete", "incomplete")] : List<&2, String>}
 
-def hyper_window(name, main, index, units, start, rows):
+def hyper_window(name, main, index, units, escrow, start, rows):
   {==}

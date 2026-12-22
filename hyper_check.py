@@ -1,5 +1,6 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import sqlite3
 from pathlib import Path
 import tempfile
 from threading import Thread
@@ -48,6 +49,7 @@ class Hyper(unittest.TestCase):
         self.action = ACTION
         self.scale = 8
         self.balance = dict(coin='HYPE', token=150, total='1000000000.12345678', hold='0.00000001')
+        self.escrow = {}
         self.posts = []
         self.reply = None
         self.rows = [dict(time=1000, hash='0x' + '12'*32, delta=dict(type='spotTransfer', token='HYPE',
@@ -62,7 +64,7 @@ class Hyper(unittest.TestCase):
             return dict(tokens=[dict(name='HYPE', index=150, tokenId=self.action['token'][5:], weiDecimals=self.scale)])
         assert data['user'] == ETH.lower()
         if data['type'] == 'spotClearinghouseState':
-            return dict(balances=[self.balance] if self.balance else [])
+            return dict(balances=[self.balance] if self.balance else [], **self.escrow)
         assert data['type'] == 'userNonFundingLedgerUpdates'
         return [row for row in self.rows if row['time'] >= data['startTime']]
 
@@ -225,6 +227,44 @@ class Hyper(unittest.TestCase):
                     'Available (10^-8 HYPE): 100000000012345677', 'Transfer history: complete',
                     f"1000 {self.rows[0]['hash']} {ETH.lower()} -> {ACTION['destination']} 1.23 HYPE"])
                 self.assertEqual(wallet(*self.args, 'hyper-show', 'alice').stdout, report.stdout)
+
+    def test_escrow(self):
+        self.create('escrow')
+        with sqlite3.connect(self.root / 'escrow') as db:
+            db.execute('CREATE TABLE hyper_accounts(name TEXT PRIMARY KEY,token TEXT,idx TEXT,units TEXT,coverage TEXT)')
+            db.execute("INSERT INTO hyper_accounts VALUES('alice','t','150','0','complete')")
+        old = wallet(*self.args, 'hyper-show', 'alice')
+        self.assertNotEqual(old.returncode, 0)
+        self.assertIn(b'Run hyper-sync first', old.stderr)
+        entry = dict(coin='HYPE', token=150, total='0.00006')
+        other = dict(coin='USDC', token=0, total='7')
+        for balance, escrow, units, held in [
+                (None, dict(evmEscrows=[other, entry]), '0', '6000'),
+                (self.balance, dict(evmEscrows=[entry]), '100000000012345677', '6000'),
+                (self.balance, dict(evmEscrows=[other]), '100000000012345677', '0'),
+                (self.balance, {}, '100000000012345677', '0')]:
+            with self.subTest(balance=balance, escrow=escrow):
+                self.balance, self.escrow = balance, escrow
+                report = self.sync()
+                self.assertEqual(report.returncode, 0, report.stderr)
+                self.assertIn(f'Available (10^-8 HYPE): {units}\n'.encode(), report.stdout)
+                line = b'In escrow until the account is activated (10^-8 HYPE): 6000\n'
+                self.assertEqual(line in report.stdout, held != '0')
+                self.assertEqual(wallet(*self.args, 'hyper-show', 'alice').stdout, report.stdout)
+                shown = json.loads(view(*self.args, 'hyper-show', 'alice').stdout)['result']
+                self.assertEqual((shown['available'], shown['escrow']), (units, held))
+                refused = self.prepare('1000000000.12345678')
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(b'insufficient available HYPE', refused.stderr)
+                self.assertEqual(b'holds 6000 (10^-8 HYPE) in escrow' in refused.stderr, held != '0')
+        for bad in [None, {}, [entry, entry], [dict(entry, token=2)], [dict(entry, coin='USDC')],
+                    [dict(entry, total=1)], [dict(entry, total='1e6')], [dict(coin='HYPE', token=150)]]:
+            with self.subTest(bad=bad):
+                self.escrow = dict(evmEscrows=bad)
+                for result in (self.sync(), self.prepare('1')):
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b'Invalid HYPE escrow', result.stderr)
+        self.assertEqual(wallet(*self.args, 'hyper-show', 'alice').stdout, report.stdout)
 
     def test_ledger_window(self):
         self.create('window')
