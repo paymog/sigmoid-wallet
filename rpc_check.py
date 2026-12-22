@@ -110,8 +110,10 @@ class Core(unittest.TestCase):
         self.assertIn(b'below', self.query(node + [high], 'fees', '--rate', '10').stderr)
 
     def test_incomplete_history(self):
-        for statuses, message in [([{'pruned': True}], b'pruned'),
-                                  ([{'pruned': False}, {'initialblockdownload': True}], b'syncing')]:
+        for statuses, message in [([{'pruned': True, 'initialblockdownload': True}], b'syncing'),
+                                  ([{'pruned': True, 'initialblockdownload': False},
+                                    {'private_keys_enabled': False}, {'descriptors': True},
+                                    {'scanning': True}], b'scan in progress')]:
             self.server.responses = [rpc({'chain': 'regtest'}), rpc(GENESIS), *map(rpc, statuses)]
             result = wallet('--db', ':memory:', 'discover', 'test', '--network', 'regtest',
                             '--port', str(self.server.server_port), '--cookie', str(self.path), 'watch', '0', '3')
