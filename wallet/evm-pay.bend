@@ -2,6 +2,7 @@ import Base
 import ./rpc.bend as Rpc
 import ./evm-budget.bend as Budget
 import ./evm.bend as E
+import ./evm-domain.bend as Domain
 import ./core.bend as Core
 import ./watch.bend as W
 import ./store.bend as Store
@@ -21,9 +22,9 @@ def number(s: String) -> IO(I.Octets):
     bytes : I.Octets <- E.quantity(s)
     return Wire.trim_zero(bytes)
 
-def pending(node: Core.Node, address: String, expected: String) -> IO(I.Octets):
+def pending(net: I.Network, node: Core.Node, address: String, expected: String) -> IO(I.Octets):
   do IO<I.Octets>:
-    reply : Json.Val <- Rpc.get(node, "eth_getTransactionCount", [W.string(address), W.string("pending")])
+    reply : Json.Val <- Rpc.get(node, "eth_getTransactionCount", [W.string(address), E.tag(Domain.state_tag(net, None{}))])
     text : String <- E.text(Some{reply})
     +nonce : I.Octets <- number(text)
     Input.check(String.eq(Amount.decimal(nonce), expected), "Stale nonce. Sync again")
@@ -61,31 +62,29 @@ def response(reply: Core.Reply, context: String) -> IO(Json.Val):
     case Fail{Core.Rejected{}}: IO.die(Json.Val, 1, context ++ ": RPC rejected request")
     case Fail{_}: IO.die(Json.Val, 1, context ++ ": missing or invalid RPC response")
 
-def request(node: Core.Node, block: String, call: Call, method: String, gas: I.Octets, context: String) -> IO(Json.Val):
+def request(node: Core.Node, state: Domain.Tag, call: Call, method: String, gas: I.Octets, context: String) -> IO(Json.Val):
   Call{sender, to, field, payload, priority, cap} = call
   obj : Json.Val = Json.Obj{[(Json.utf8("from"), W.string(sender)), (Json.utf8("to"), W.string(to)), (Json.utf8(field), W.string(payload)), (Json.utf8("gas"), W.string(quantity(gas))), (Json.utf8("maxPriorityFeePerGas"), W.string(priority)), (Json.utf8("maxFeePerGas"), W.string(cap))]}
   do IO<Json.Val>:
-    reply : Core.Reply <- Core.request(node, method, [obj, E.pinned(block)], 10)
+    reply : Core.Reply <- Core.request(node, method, [obj, E.tag(state)], 10)
     response(reply, context)
 
-def estimate(node: Core.Node, block: String, call: Call, floor: Nat, price: I.Octets, amount: I.Octets, limit: I.Octets) -> IO(Nat):
+def estimate(node: Core.Node, state: Domain.Tag, call: Call, floor: Nat, price: I.Octets, amount: I.Octets, limit: I.Octets) -> IO(Nat):
   do IO<Nat>:
-    reply : Json.Val <- request(node, block, call, "eth_estimateGas", gas_bytes(Budget.gas_cap()), "Gas estimation failed at limit " ++ Nat.show(Budget.gas_cap()))
+    reply : Json.Val <- request(node, state, call, "eth_estimateGas", gas_bytes(Budget.gas_cap()), "Gas estimation failed at limit " ++ Nat.show(Budget.gas_cap()))
     text : String <- E.text(Some{reply})
     xs : I.Octets <- number(text)
     +gas : Nat <- Input.require(Nat, Budget.gas_limit(floor, xs), "Gas estimate exceeds the transaction cap of " ++ Nat.show(Budget.gas_cap()))
     require_budget(gas, price, amount, limit)
     return gas
 
-def simulate(node: Core.Node, block: String, call: Call, +gas: I.Octets) -> IO(Json.Val):
-  request(node, block, call, "eth_call", gas, "Simulation failed at gas limit " ++ Amount.decimal(gas))
+def simulate(node: Core.Node, state: Domain.Tag, call: Call, +gas: I.Octets) -> IO(Json.Val):
+  request(node, state, call, "eth_call", gas, "Simulation failed at gas limit " ++ Amount.decimal(gas))
 
-def native(+node: Core.Node, +block: String, call: Call, +gas: I.Octets) -> IO(Unit):
+def native(node: Core.Node, state: Domain.Tag, call: Call, +gas: I.Octets) -> IO(Unit):
   do IO<Unit>:
-    reply : Json.Val <- simulate(node, block, call, gas)
+    reply : Json.Val <- simulate(node, state, call, gas)
     empty(reply, "Unexpected simulation output at gas limit " ++ Amount.decimal(gas))
-    latest : String <- E.block(node, "latest")
-    Input.check(String.eq(block, latest), "Stale EVM snapshot. Sync again")
 
 def save(+db: U32, id: String, name: String, root: String, sender: String, expected: String, block: String, unsigned: String) -> IO(Unit):
   do IO<Unit>:
@@ -113,18 +112,20 @@ def run(args: List<String>, file: String) -> IO(Unit):
         +root : String <- Store.scalar(db, "SELECT genesis FROM evm_accounts WHERE name=?", [name])
         +block : String <- Store.scalar(db, "SELECT tip FROM evm_accounts WHERE name=?", [name])
         +expected : String <- Store.scalar(db, "SELECT nonce FROM evm_accounts WHERE name=? AND (length(base),base)<=(length(?2),?2)", [name, Amount.decimal(price)])
-        +node : Core.Node <- E.connect(net, port, root)
-        balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.pinned(block)])
+        +node : Core.Node <- E.connect(db, net, port, root)
+        +state : Domain.Tag = Domain.state_tag(net, Some{block})
+        balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.tag(state)])
         raw : String <- E.text(Some{balance})
         funds : I.Octets <- number(raw)
-        code : Json.Val <- Rpc.get(node, "eth_getCode", [W.string(to), E.pinned(block)])
+        code : Json.Val <- Rpc.get(node, "eth_getCode", [W.string(to), E.tag(state)])
         empty(code, "Unexpected recipient code")
         +call : Call = Call{sender, to, "value", value, priority, cap}
-        +gas : Nat <- estimate(node, block, call, floor, price, amount, limit)
+        +gas : Nat <- estimate(node, state, call, floor, price, amount, limit)
         Input.check(Budget.covers(gas, price, amount, funds), "Insufficient balance for value and gas")
         +encoded : I.Octets = gas_bytes(gas)
-        native(node, block, call, encoded)
-        nonce : I.Octets <- pending(node, sender, expected)
+        native(node, state, call, encoded)
+        E.check_tip(Domain.hyper(net), db, node, block, "Stale EVM snapshot. Sync again")
+        nonce : I.Octets <- pending(net, node, sender, expected)
         +payload : I.Octets = I.preimage(Encode.native(net, nonce, tip, price, encoded, recipient, amount))
         _ : I.Plan <- Input.accepted(I.Plan, I.prepare(payload, net))
         +unsigned : String = "0x" ++ Decode.hex_encode(payload)
