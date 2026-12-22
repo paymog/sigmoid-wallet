@@ -344,7 +344,7 @@
         "recovery": {"level": "none", "evidence": "VERIFICATION.md:Other payment evidence"}
       },
       "limits": [
-        "Pin an independently trusted genesis hash. Only top-level native history is available.",
+        "Pin an independently trusted HyperEVM block. Only top-level native history is available.",
         "Only ERC-20 transfer is supported. A successful call does not prove a token transfer.",
         "The shared ERC-20 submission tests use a local Ethereum Sepolia chain ID, not a live network.",
         "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."
