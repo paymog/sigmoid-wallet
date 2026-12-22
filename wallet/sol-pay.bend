@@ -96,7 +96,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
       do IO<Unit>:
         +b : H.Budget <- options(rest)
         Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
-        +db : U32 <- Store.open(file)
+        +db : U32 <- Store.snapshot(file, name, "sol-sync")
         +network : String <- Store.scalar(db, "SELECT network FROM profiles WHERE name=? AND chain='sol'", [name])
         +address : String <- Store.scalar(db, "SELECT address FROM profiles WHERE name=?", [name])
         +expiry : String <- Store.scalar(db, "SELECT expiry FROM sol_accounts WHERE name=? AND hash=?", [name, hash])

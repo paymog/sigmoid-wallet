@@ -49,7 +49,7 @@ def families(+tables: String) -> String:
   candidate(has(tables, "plans"), "plans", "bitcoin") ++ candidate(has(tables, "evm_plans"), "evm_plans", "evm") ++
   candidate(has(tables, "sol_plans"), "sol_plans", "solana") ++ candidate(has(tables, "hyper_plans"), "hyper_plans", "hypercore") ++ ")"
 
-def query(family: String, +tables: String, command: String) -> IO(String):
+def query(family: String, +tables: String, command: String, id: String) -> IO(String):
   match family:
     case "bitcoin":
       +tracked = has(tables, "submissions") && has(tables, "tracked")
@@ -65,7 +65,7 @@ def query(family: String, +tables: String, command: String) -> IO(String):
     case "hypercore":
       IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path,h.state,h.action,'' FROM hyper_plans h JOIN profiles p USING(network) WHERE h.id=? AND p.chain='hype' AND lower(p.address)=h.sender")
     case "":
-      R.missing(String, command)
+      R.no_plan(String, command, id)
     case names:
       R.fail(String, command, "usage", "Ambiguous plan name: " ++ names)
 
@@ -73,11 +73,11 @@ def load(+db: U32, +command: String, +id: String) -> IO(Saved):
   do IO<Saved>:
     +tables : String <- R.scalar(db, command, "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
     +family : String <- R.scalar(db, command, families(tables), [id])
-    sql : String <- query(family, tables, command)
+    sql : String <- query(family, tables, command, id)
     +stmt : U32 <- R.sql(U32, command, SQL.stmt.prepare(db, sql))
     R.bind([id], command, stmt, 1)
     found : Bool <- R.sql(Bool, command, SQL.stmt.step(stmt))
-    Bool.pick(Unit -> IO(Unit), found, _ => IO.pure(Unit, Unit{}), _ => R.missing(Unit, command))(Unit{})
+    R.require(found, command, "not_found", "No matching public profile for plan " ++ id)
     profile : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 0))
     chain : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 1))
     network : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 2))

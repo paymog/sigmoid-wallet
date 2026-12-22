@@ -60,7 +60,7 @@ def report(command: String, db: U32, name: String) -> IO(String):
 
 def run(file: String, command: String, +name: String) -> IO(Unit):
   do IO<Unit>:
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.snapshot(file, name, "sync")
     tip : String <- Store.scalar(db, "SELECT tip FROM checkpoints WHERE name=?", [name])
     Tracking.schema(db)
     Coins.schema(db)

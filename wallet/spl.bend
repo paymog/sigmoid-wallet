@@ -40,9 +40,9 @@ def show(+db: U32, name: String, id: String) -> IO(Unit):
     Store.finish(db)
     IO.print(text)
 
-def local(file: String, name: String, id: String) -> IO(Unit):
+def local(file: String, +name: String, id: String) -> IO(Unit):
   do IO<Unit>:
-    db : U32 <- Store.open(file)
+    db : U32 <- Store.snapshot(file, name, "sol-token")
     show(db, name, id)
 
 def run(file: String, +name: String, port: String, +id: String, +mint: String, +account: String) -> IO(Unit):

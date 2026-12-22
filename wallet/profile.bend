@@ -71,7 +71,8 @@ def load(fields: List<&2, String>, file: String, name: String) -> IO(Unit):
 def select(file: String, +name: String, +chain: String, +net: String) -> IO(Unit):
   do IO<Unit>:
     +db : U32 <- Store.open(file)
-    address : String <- Store.scalar(db, "SELECT address FROM profiles WHERE name=? AND chain=? AND network=?", [name, chain, net])
+    +address : String <- Store.scalar(db, "SELECT coalesce((SELECT address FROM profiles WHERE name=? AND chain=? AND network=?),'')", [name, chain, net])
+    Input.check(Bool.not(String.is_empty(address)), "No public profile named " ++ name ++ " on this chain and network")
     Store.execute(db, "INSERT OR REPLACE INTO selected(chain,network,name) VALUES(?,?,?)", [chain, net, name])
     Store.finish(db)
     IO.print(address)

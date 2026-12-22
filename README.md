@@ -171,7 +171,12 @@ Use `--db FILE` to store public addresses and their derivation paths in SQLite. 
 
 Build the reader with `bend view.bend -o sigmoid-view`. It requires SQLite 3.38 or newer with JSON support. Plan export also uses OpenSSL for SHA-256. Use `sigmoid-view --db FILE COMMAND ...` with an existing public wallet database. The reader sets SQLite to query-only mode. It cannot sign, contact a node or submit a payment. It prints one JSON document and a final LF on stdout. `sigmoid-view --help` returns `result.usage` and `result.commands`.
 
-An empty list returns `{"version":1,"ok":true,"command":"list","result":{"profiles":[]}}`. Failure exits nonzero and returns an error, for example `{"version":1,"ok":false,"command":"balance","error":{"code":"not_found","message":"No matching public profile on this chain and network"}}`. Check `code`, not `message`: `usage` means invalid arguments, `unsupported` means the command is not available, `not_found` means no matching record or snapshot, and `storage` means a file, schema or data error. The command is empty when absent or unsafe to repeat.
+An empty list returns `{"version":1,"ok":true,"command":"list","result":{"profiles":[]}}`. Failure exits nonzero and returns an error, for example `{"version":1,"ok":false,"command":"balance","error":{"code":"no_snapshot","message":"No synced snapshot for savings. Run sync first"}}`. The command is empty when absent or unsafe to repeat.
+
+Check `code`, not `message`. `not_found` means no matching profile or other requested record. `no_snapshot` means the profile has no saved snapshot for this command. `no_plan` means the plan name is unknown. `usage` means invalid arguments, `unsupported` means the command is not available, and `storage` means a file, schema or data error.
+
+Version 1 may gain error codes and fields. Clients must treat an unknown code as a failure and show the message. A changed or removed field requires a new version.
+Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 
 | Command | Fields in `result` |
 | --- | --- |
@@ -455,7 +460,9 @@ Each software cosigner keeps the checksummed receive descriptor of the account i
 
 Collect the partial PSBTs with `cat a.psbt b.psbt | ./sigmoid-wallet --db public.db combine order1 > signed.psbt`, one PSBT for each line. The command needs no node. It takes signatures only from PSBTs with the saved unsigned transaction. It refuses a signature under a key that the saved plan does not list for the input, a second and different signature of one key, and any sighash type other than ALL. It prints the saved plan with the signatures only when each multisig input has signatures of at least the threshold number of different cosigners. Then run `preflight` and `broadcast` as for a single-key plan. It verifies each signature with libsecp256k1 against the saved plan and refuses one that does not verify. `preflight` applies the same checks, and Core verifies each signature and the script again. The order of the partial PSBTs does not change the final transaction.
 
-Use `receive` to reserve a fresh address. `change` reserves an internal address instead. Both require a descriptor pair. Each successful call advances its branch before printing the address. The address in `list` identifies the profile. Do not use it as a fresh payment address. Profiles with the same account key share cursors within one database. Do not issue addresses from independent database copies.
+Use `receive` to reserve the next address. Until `discover`, `sync` or `restore` completes discovery for this profile, the wallet knows only the local cursor. It can issue a used address. `receive` warns on stderr and prints only the address on stdout. This lets you reserve addresses when discovery is unavailable. Run `discover` first to reduce the risk of reuse.
+
+`change` reserves an internal address instead. Both commands require a descriptor pair. Each successful call advances its branch before printing the address. The address in `list` identifies the profile. Do not use it as a fresh payment address. Profiles with the same account key share cursors within one database. Do not issue addresses from independent database copies.
 
 ```sh
 ./sigmoid-wallet --db public.db receive savings --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie"

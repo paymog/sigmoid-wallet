@@ -135,7 +135,7 @@ def dispatch(decision: Attempt.Decision, +db: U32, file: String, +id: String, no
 
 def run(submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.plan(file, id, "hyper_plans")
     network : String <- Store.scalar(db, "SELECT network FROM hyper_plans WHERE id=?", [id])
     +main : Bool = String.eq(network, "mainnet")
     sender : String <- Store.scalar(db, "SELECT sender FROM hyper_plans WHERE id=?", [id])
