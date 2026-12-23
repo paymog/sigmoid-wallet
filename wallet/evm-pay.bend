@@ -3,6 +3,7 @@ import ./rpc.bend as Rpc
 import ./evm-budget.bend as Budget
 import ./evm.bend as E
 import ./evm-domain.bend as Domain
+import ./evm-reserve.bend as Reserve
 import ./core.bend as Core
 import ./watch.bend as W
 import ./store.bend as Store
@@ -87,10 +88,11 @@ def native(node: Core.Node, state: Domain.Tag, call: Call, +gas: I.Octets) -> IO
     reply : Json.Val <- simulate(node, state, call, gas)
     empty(reply, "Unexpected simulation output at gas limit " ++ Amount.decimal(gas))
 
-def save(+db: U32, id: String, name: String, root: String, sender: String, expected: String, block: String, unsigned: String) -> IO(Unit):
+def save(+db: U32, net: I.Network, +id: String, name: String, root: String, +sender: String, +expected: String, block: String, unsigned: String) -> IO(Unit):
   do IO<Unit>:
-    Store.execute(db, "CREATE TABLE IF NOT EXISTS evm_plans(id TEXT PRIMARY KEY,name TEXT,genesis TEXT,sender TEXT,nonce TEXT,block TEXT,raw TEXT,state TEXT DEFAULT 'prepared',UNIQUE(genesis,sender,nonce))", [])
-    Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw) VALUES(?,?,?,?,?,?,?)", [id, name, root, sender, expected, block, unsigned])
+    +chain : String = Reserve.chain(net)
+    Reserve.original(db, chain, sender, expected, id)
+    Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?1,'original')", [id, name, root, sender, expected, block, unsigned, chain])
     Store.finish(db)
 
 def code_check(depositing: Bool, code: Json.Val) -> IO(Unit):
@@ -143,7 +145,7 @@ def run(+depositing: Bool, args: List<String>, file: String) -> IO(Unit):
         +payload : I.Octets = I.preimage(Encode.native(net, nonce, tip, price, encoded, recipient, amount))
         _ : I.Plan <- Input.accepted(I.Plan, I.prepare(payload, net))
         +unsigned : String = "0x" ++ Decode.hex_encode(payload)
-        save(db, id, name, root, sender, expected, block, unsigned)
+        save(db, net, id, name, root, sender, expected, block, unsigned)
         IO.print(unsigned)
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN TO VALUE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")

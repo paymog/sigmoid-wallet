@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [bitcoin, decoding, other]
+        group: [bitcoin, decoding, solana, other]
     steps:
       - &checkout
         uses: actions/checkout@v7
@@ -76,6 +76,7 @@ jobs:
             case "$proof" in
               bitcoin/PROOF.bend) group=bitcoin ;;
               decoding-json-proof.bend|validation-proof.bend|sol/token-proof.bend) group=decoding ;;
+              sol/*) group=solana ;;
               *) group=other ;;
             esac
             [[ "$group" == '${{ matrix.group }}' ]] || continue
