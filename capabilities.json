@@ -29,7 +29,9 @@
         "bump",
         "combine",
         "cpfp",
+        "evm-cancel",
         "evm-prepare",
+        "evm-speed-up",
         "evm-status",
         "evm-submit",
         "evm-sync",
@@ -98,8 +100,8 @@
     },
     "confirmed": {
       "bitcoin": "After sync, Core reports the transaction in the active chain with positive depth. A reorg can remove it.",
-      "ethereum": "The node reported a successful receipt in a canonical block. Reorgs remain possible. Check token balances separately.",
-      "hyperevm": "The node reported a successful receipt in a canonical block. Reorgs remain possible. Check token balances separately.",
+      "ethereum": "Only this plan has a successful canonical receipt in its nonce family. Reorgs remain possible. Check token balances separately.",
+      "hyperevm": "Only this plan has a successful canonical receipt in its nonce family. The latest nonce does not show pending payments. Reorgs remain possible. Check token balances separately.",
       "solana": "The RPC reports confirmed or finalized without an error for this signature. Only finalized means finality.",
       "hypercore": "One ledger transfer matches the network, HYPE asset, sender, destination, nonce and exact units. An acknowledgment does not suffice."
     }
@@ -250,6 +252,8 @@
         "export": "evm-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "replace": "evm-speed-up",
+        "cancel": "evm-cancel",
         "recover": "evm-sync"
       },
       "safety": {
@@ -257,7 +261,7 @@
         "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
         "local-signature": {"level": "tested", "evidence": "anvil_check.py:test_ethereum"},
         "simulation": {"level": "tested", "evidence": "anvil_check.py:test_ethereum"},
-        "settlement": {"level": "tested", "evidence": "anvil_check.py:test_ethereum"},
+        "settlement": {"level": "tested", "evidence": "anvil_check.py:test_family_reorg"},
         "recovery": {"level": "tested", "evidence": "evm_check.py:test_snapshots"}
       },
       "limits": [
@@ -277,6 +281,8 @@
         "export": "evm-token-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "replace": "evm-speed-up",
+        "cancel": "evm-cancel",
         "recover": "evm-sync"
       },
       "safety": {
@@ -306,6 +312,8 @@
         "export": "evm-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "replace": "evm-speed-up",
+        "cancel": "evm-cancel",
         "recover": "evm-sync"
       },
       "safety": {
@@ -334,6 +342,8 @@
         "export": "evm-token-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "replace": "evm-speed-up",
+        "cancel": "evm-cancel",
         "recover": "evm-sync"
       },
       "safety": {
