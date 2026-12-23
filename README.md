@@ -606,6 +606,8 @@ The [official HyperEVM RPC](https://hyperliquid.gitbook.io/hyperliquid-docs/for-
 
 Prepare a native payment after sync. The four numbers are canonical RPC hex quantities in wei: value, priority fee per gas, maximum fee per gas and maximum total gas cost. The wallet checks the recipient code and reserves the nonce before it prints the unsigned transaction.
 
+Native payments, token transfers and HyperCore deposits share a nonce for the same sender and chain ID. A different profile or trusted block does not release it. Another network can use the same number. If an older wallet saved conflicting plans, Sigmoid names them and refuses a new payment at that nonce. You can still check or submit the saved payments. Separate wallet databases do not share reservations.
+
 For native and ERC-20 payments, the wallet asks the node to estimate gas. It uses the higher of the estimate and the minimum: 21,000 for native payments or 100,000 for ERC-20. A new account can cost more. The wallet refuses a limit above 16,777,216 or a maximum fee above your budget. It simulates the payment with the selected limit. Check the gas limit and total fee bound in wei on the offline signer.
 
 ```sh
