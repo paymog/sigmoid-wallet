@@ -9,8 +9,10 @@ use std::{
 };
 
 use gpui_kit::{
-    AppContext as _, Entity, Role, TestAppContext, Window, WindowHandle, base::Root, px, size,
-    test::TestWindowExt as _,
+    AppContext as _, Entity, Role, TestAppContext, Window, WindowHandle,
+    base::Root,
+    px, size,
+    test::{TestEventExt as _, TestWindowExt as _},
 };
 
 use crate::{
@@ -440,7 +442,7 @@ fn import_with_local_core(cx: &mut TestAppContext) {
     frame(cx, handle, |w, cx| {
         assert_eq!(
             w.find("warning").label(),
-            Some("Bitcoin Core transport failed")
+            Some("Cannot reach Bitcoin Core. Check that it is running, and check the port.")
         );
         w.click("port", cx);
         paste(w, cx, &port);
@@ -456,6 +458,206 @@ fn import_with_local_core(cx: &mut TestAppContext) {
         assert!(w.find("detail").label().unwrap().contains(FIRST))
     });
     server.join().unwrap();
+}
+
+fn cursor(wallet: &Wallet) -> String {
+    let output = Command::new("python3").args(["-c",
+        "import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(db.execute('SELECT external, internal FROM cursors').fetchall() if db.execute(\"SELECT 1 FROM sqlite_master WHERE name='cursors'\").fetchone() else [])"])
+        .arg(wallet.file()).output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[gpui_kit::test]
+fn receive_reserves_only_on_request(cx: &mut TestAppContext) {
+    use std::net::TcpListener;
+    const NEXT: &str = "bcrt1qlfr2dxd9n8wvgtt2t39atsvd4luxrk8v390ycj";
+    let wallet = Wallet::new();
+    let cookie = wallet.dir.join(".cookie");
+    fs::write(&cookie, format!("__cookie__:{}", "0".repeat(64))).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let server = core(listener.try_clone().unwrap(), &[FIRST, NEXT]);
+    wallet.run(&[
+        "import-btc",
+        "Bitcoin",
+        "--network",
+        "regtest",
+        "--port",
+        &port,
+        "--cookie",
+        cookie.to_str().unwrap(),
+        RECEIVE,
+        CHANGE,
+    ]);
+    server.join().unwrap();
+    wallet.create("Ethereum", "sepolia");
+    let initial = cursor(&wallet);
+    let (window, shell) = show(cx, reader(), Some(wallet.file()));
+    frame(cx, window, |w, cx| {
+        w.click("sync", cx);
+        w.click("port", cx);
+        paste(w, cx, &port);
+        w.click("cookie", cx);
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec![cookie]));
+    frame(cx, window, |w, cx| {
+        w.click("cancel", cx);
+        w.click("receive", cx);
+        assert!(w.try_find("qr").is_none());
+        assert!(w.try_find("destination").is_none());
+        w.click("reload", cx);
+    });
+    frame(cx, window, |w, cx| w.click("receive", cx));
+    assert_eq!(cursor(&wallet), initial);
+    for (index, address) in [(1, FIRST), (2, NEXT)] {
+        let server = core(
+            listener.try_clone().unwrap(),
+            if index == 1 { &[FIRST] } else { &[NEXT] },
+        );
+        frame(cx, window, |w, cx| {
+            if index == 1 {
+                w.click("port", cx);
+                w.press("tab", cx);
+                w.press("tab", cx);
+                w.key_down("enter", true, cx);
+                assert!(w.try_find("reserve").is_some());
+                w.key_down("enter", false, cx);
+                w.key_down("enter", true, cx);
+                w.key_up("enter", cx);
+            } else {
+                w.click("new-address", cx);
+                w.double_click("reserve", cx);
+            }
+        });
+        frame(cx, window, |w, cx| {
+            assert_eq!(w.find("destination").value(), Some(address));
+            assert!(w.find("qr").label().unwrap().ends_with(address));
+            assert!(
+                w.find("discovery")
+                    .label()
+                    .unwrap()
+                    .contains("Sync this account first")
+            );
+            w.click("copy", cx);
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some(address)
+            );
+            assert_eq!(w.find("copy").label(), Some("Address copied"));
+            w.click(("profile", 1usize), cx);
+            assert!(w.try_find("qr").is_none());
+            w.click("receive", cx);
+            assert_eq!(w.find("destination").value(), Some(ADDRESS));
+            w.click(("profile", 0usize), cx);
+            w.click("reload", cx);
+        });
+        server.join().unwrap();
+        frame(cx, window, |w, cx| {
+            w.click("receive", cx);
+            assert_eq!(w.find("destination").value(), Some(address));
+            w.render_frame(cx);
+            w.render_frame(cx);
+        });
+        assert_eq!(cursor(&wallet), format!("[({index}, 0)]\n"));
+    }
+    drop(listener);
+    frame(cx, window, |w, cx| {
+        w.click("new-address", cx);
+        w.click("reserve", cx);
+    });
+    frame(cx, window, |w, cx| {
+        assert!(
+            w.find("warning")
+                .label()
+                .unwrap()
+                .contains("Could not reserve")
+        );
+        w.click("back", cx);
+        w.click("receive", cx);
+        assert!(w.try_find("destination").is_none());
+        assert!(w.try_find("qr").is_none());
+    });
+    assert_eq!(cursor(&wallet), "[(2, 0)]\n");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let server = core(listener.try_clone().unwrap(), &[NEXT]);
+    frame(cx, window, |w, cx| {
+        w.click("port", cx);
+        paste(w, cx, &port);
+        w.click("reserve", cx);
+    });
+    frame(cx, window, |w, cx| {
+        assert_eq!(w.find("destination").value(), Some(NEXT));
+        shell.update(cx, |shell, cx| shell.open(wallet.file(), cx));
+    });
+    server.join().unwrap();
+    frame(cx, window, |w, cx| {
+        w.click("receive", cx);
+        assert!(w.try_find("qr").is_none());
+        w.click("port", cx);
+        paste(w, cx, &port);
+        w.click("cookie", cx);
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec![wallet.dir.join(".cookie")]));
+    let late = core(listener, &[FIRST]);
+    frame(cx, window, |w, cx| w.click("reserve", cx));
+    // Stop between the real helper's commit and delivery to the view.
+    while cursor(&wallet) == "[(3, 0)]\n" {
+        assert!(cx.executor().tick());
+    }
+    assert_eq!(cursor(&wallet), "[(4, 0)]\n");
+    late.join().unwrap();
+    cx.update_window(window.into(), |_, w, cx| {
+        w.click(("profile", 1usize), cx);
+        w.click("receive", cx);
+    })
+    .unwrap();
+    frame(cx, window, |w, cx| {
+        assert_eq!(w.find("destination").value(), Some(ADDRESS));
+        assert!(w.find("qr").label().unwrap().ends_with(ADDRESS));
+        w.click(("profile", 0usize), cx);
+        w.click("receive", cx);
+        assert!(w.try_find("qr").is_none());
+        assert!(w.find("reserve").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn receive_uses_the_active_network_and_side(cx: &mut TestAppContext) {
+    let wallet = Wallet::snapshots("");
+    let (window, _) = show(cx, reader(), Some(wallet.file()));
+    for (i, side, network, address) in [
+        (1usize, None, "Ethereum sepolia", ADDRESS),
+        (2, None, "HyperCore testnet", ADDRESS),
+        (2, Some("evm"), "HyperEVM testnet", ADDRESS),
+        (
+            4,
+            None,
+            "Solana devnet",
+            "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk",
+        ),
+    ] {
+        frame(cx, window, |w, cx| {
+            if let Some(side) = side {
+                w.click("back", cx);
+                w.click(side, cx);
+            } else {
+                w.click(("profile", i), cx);
+            }
+            assert!(w.try_find("qr").is_none());
+            w.click("receive", cx);
+            assert_eq!(w.find("network").label(), Some(network));
+            assert_eq!(w.find("destination").value(), Some(address));
+            assert!(w.find("qr").label().unwrap().ends_with(address));
+            assert_eq!(w.find("copy").label(), Some("Copy address"));
+            w.click("copy", cx);
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some(address)
+            );
+        });
+    }
 }
 
 fn core(

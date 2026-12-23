@@ -11,6 +11,7 @@ pub(super) struct Settings {
     fields: Vec<Field>,
     pub cookie: Option<PathBuf>,
     pub failure: Option<String>,
+    pub reserved: Option<(String, String, Rc<receive::Destination>)>,
 }
 
 fn private(id: &str, value: &str) -> bool {
@@ -58,7 +59,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn paste_sync(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn paste_sync(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
@@ -128,7 +129,7 @@ impl Shell {
 }
 
 impl Settings {
-    fn new(
+    pub(super) fn new(
         p: &Profile,
         family: Family,
         anchor: &str,
@@ -216,7 +217,44 @@ impl Settings {
             fields,
             cookie: None,
             failure: None,
+            reserved: None,
         }
+    }
+
+    pub(super) fn port(&self, cx: &App) -> Result<String, &'static str> {
+        let port = self.fields[0].input.read(cx).value().trim().to_owned();
+        if !port.parse::<u16>().is_ok_and(|p| p > 0) {
+            return Err("Enter a local port from 1 to 65535.");
+        }
+        Ok(port)
+    }
+
+    pub(super) fn cookie_path(&self) -> Result<PathBuf, &'static str> {
+        self.cookie
+            .clone()
+            .ok_or("Choose the Bitcoin Core cookie file.")
+    }
+
+    pub(super) fn port_field(&self) -> impl IntoElement + use<> {
+        let f = &self.fields[0];
+        form::field(f.id, f.label, &f.input)
+    }
+
+    pub(super) fn cookie_field(&self, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                Button::new("cookie")
+                    .label("Choose cookie file")
+                    .on_click(cx.listener(|this, _, _, cx| this.cookie(cx))),
+            )
+            .children(
+                self.cookie
+                    .as_ref()
+                    .map(|path| div().flex_1().min_w_0().child(path.display().to_string())),
+            )
     }
 
     fn request(&self, family: Family, cx: &App) -> Result<(String, Scan), &'static str> {
@@ -228,16 +266,10 @@ impl Settings {
             return Err(WARNING);
         }
         let get = |i: usize| self.fields[i].input.read(cx).value().trim().to_owned();
-        let port = get(0);
-        if !port.parse::<u16>().is_ok_and(|p| p > 0) {
-            return Err("Enter a local port from 1 to 65535.");
-        }
+        let port = self.port(cx)?;
         let scan = match family {
             Family::Bitcoin => Scan::Bitcoin {
-                cookie: self
-                    .cookie
-                    .clone()
-                    .ok_or("Choose the Bitcoin Core cookie file.")?,
+                cookie: self.cookie_path()?,
                 wallet: get(1),
                 birthday: get(2),
                 gap: get(3),
@@ -266,12 +298,8 @@ impl Settings {
         family: Family,
         cx: &mut Context<Shell>,
     ) -> gpui_kit::AnyElement {
-        let network = match family {
-            Family::Core => "HyperCore",
-            Family::Evm if p.chain == "hype" => "HyperEVM",
-            _ => chain(&p.chain),
-        };
-        let mut fields=div().flex().flex_col().gap_3().child(div().text_lg().font_semibold().child(format!("Sync {} · {network} {}",p.name,p.network)))
+        let network = network_name(p, family);
+        let mut fields=div().flex().flex_col().gap_3().child(div().text_lg().font_semibold().child(format!("Sync {} · {network}",p.name)))
             .child(match family {
                 Family::Bitcoin=>"A scan can take two hours. Choose the cookie file from Bitcoin Core.",
                 Family::Evm=>"Use a hash from an independent source. The first sync pins it. Token balances do not update.",
@@ -282,17 +310,7 @@ impl Settings {
             fields = fields.child(form::field(f.id, f.label, &f.input));
         }
         if family == Family::Bitcoin {
-            fields = fields.child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        Button::new("cookie")
-                            .label("Choose cookie file")
-                            .on_click(cx.listener(|this, _, _, cx| this.cookie(cx))),
-                    )
-                    .children(self.cookie.as_ref().map(|path| path.display().to_string())),
-            );
+            fields = fields.child(self.cookie_field(cx));
         }
         div()
             .size_full()

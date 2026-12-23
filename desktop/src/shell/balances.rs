@@ -182,6 +182,7 @@ impl Shell {
 
     pub(super) fn load_account(&mut self, p: &Profile, cx: &mut Context<Self>) {
         self.account = None;
+        self.receiving = None;
         self.activity = false;
         self.entry = None;
         let (Ok(backend), Some(file)) = (&self.backend, &self.file) else {
@@ -260,6 +261,9 @@ impl Shell {
     pub(super) fn detail(&self, p: &Profile, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let network = format!("{} {}", chain(&p.chain), p.network);
         let key = (p.name.clone(), self.family);
+        if let Some(view) = &self.receiving {
+            return view.render(p, self.family, self.settings.get(&key), cx);
+        }
         if self.configuring {
             return self.settings[&key].render(p, self.family, cx);
         }
@@ -326,14 +330,21 @@ impl Shell {
             } else {
                 title = title.child(Tag::secondary().small().child("Default"));
             }
-            title = title.child(
-                Button::new("sync")
-                    .small()
-                    .primary()
-                    .label("Sync…")
-                    .disabled(self.account.is_none())
-                    .on_click(cx.listener(Self::configure)),
-            );
+            title = title
+                .child(
+                    Button::new("receive")
+                        .small()
+                        .label("Receive")
+                        .on_click(cx.listener(Self::receive)),
+                )
+                .child(
+                    Button::new("sync")
+                        .small()
+                        .primary()
+                        .label("Sync…")
+                        .disabled(self.account.is_none())
+                        .on_click(cx.listener(Self::configure)),
+                );
         }
         pane = pane.child(title);
         if hype && !self.activity {

@@ -55,6 +55,53 @@ pub enum Import {
     Multisig,
 }
 
+pub struct Receive {
+    pub name: String,
+    pub network: String,
+    pub port: String,
+    pub cookie: PathBuf,
+}
+
+pub struct Reservation {
+    pub address: String,
+    pub warning: Option<String>,
+}
+
+fn reserved_address(stdout: &[u8], network: &str) -> Option<String> {
+    let address = std::str::from_utf8(stdout).ok()?.strip_suffix('\n')?;
+    let prefix = match network {
+        "mainnet" => "bc",
+        "signet" => "tb",
+        "regtest" => "bcrt",
+        _ => return None,
+    };
+    let (hrp, version, program) = bech32::segwit::decode(address).ok()?;
+    (hrp.as_str() == prefix && matches!((version.to_u8(), program.len()), (0, 20 | 32) | (1, 32)))
+        .then(|| address.to_owned())
+}
+
+#[test]
+fn accepts_only_one_bitcoin_address_on_the_requested_network() {
+    let address = "bcrt1q022amqf3jv7mg744rcjmst222dfazqvmurt943";
+    let line = format!("{address}\n");
+    assert_eq!(
+        reserved_address(line.as_bytes(), "regtest").as_deref(),
+        Some(address)
+    );
+    for network in ["signet", "mainnet", "unknown"] {
+        assert_eq!(reserved_address(line.as_bytes(), network), None);
+    }
+    for bad in [
+        address.to_owned(),
+        format!("{line}{line}"),
+        format!("{line}\n"),
+        line.replace('3', "4"),
+        format!(" {line}"),
+    ] {
+        assert_eq!(reserved_address(bad.as_bytes(), "regtest"), None);
+    }
+}
+
 pub enum Write {
     Create {
         name: String,
@@ -215,6 +262,46 @@ impl Backend {
             .map(|r| r.profiles)
     }
 
+    pub fn receive(&self, db: &Path, request: Receive) -> Result<Reservation, Error> {
+        let mut command = Command::new(&self.wallet);
+        command
+            .arg("--db")
+            .arg(database(db)?)
+            .args([
+                "receive",
+                &request.name,
+                "--network",
+                &request.network,
+                "--port",
+                &request.port,
+                "--cookie",
+            ])
+            .arg(request.cookie);
+        let lost = || {
+            Error::Write("No valid address came back. The wallet may have skipped an address. This is harmless.".into())
+        };
+        let output = run(command, Wait::Deadline(self.timeout)).map_err(|e| match e {
+            Error::Write(_) => e,
+            _ => lost(),
+        })?;
+        if !output.status.success() {
+            return Err(
+                if output.stderr.is_empty() || output.status.code().is_none() {
+                    lost()
+                } else {
+                    write_error(&output.stderr)
+                },
+            );
+        }
+        Ok(Reservation {
+            address: reserved_address(&output.stdout, &request.network).ok_or_else(lost)?,
+            warning: (!output.stderr.is_empty()).then(|| {
+                first_message(&output.stderr)
+                    .replace("Run discover first", "Sync this account first")
+            }),
+        })
+    }
+
     pub fn write(&self, db: &Path, request: Write) -> Result<String, Error> {
         let mut command = Command::new(&self.wallet);
         command.arg("--db").arg(database(db)?);
@@ -306,19 +393,25 @@ impl Backend {
     }
 }
 
-fn write_error(stderr: &[u8]) -> Error {
-    let text = String::from_utf8_lossy(stderr);
-    let message: String = text
+fn first_message(stderr: &[u8]) -> String {
+    String::from_utf8_lossy(stderr)
         .lines()
         .next()
         .unwrap_or_default()
         .chars()
         .filter(|c| !c.is_control())
         .take(200)
-        .collect();
+        .collect()
+}
+
+fn write_error(stderr: &[u8]) -> Error {
+    let message = first_message(stderr);
     Error::Write(match message.as_str() {
         "UNIQUE constraint failed: profiles.name" => {
             "That account name is already in use. Choose another name.".into()
+        }
+        "Bitcoin Core transport failed" => {
+            "Cannot reach Bitcoin Core. Check that it is running, and check the port.".into()
         }
         "" => "Unexpected wallet reply. Reload to check the account.".into(),
         _ => message,
@@ -504,6 +597,23 @@ mod tests {
     }
 
     const EMPTY: &str = r#"{"version":1,"ok":true,"command":"list","result":{"profiles":[]}}"#;
+
+    #[test]
+    fn lost_reservation_explains_the_skipped_address() {
+        let fake = Fake::new("exit 0");
+        let result = Backend::in_dir(&fake.dir).unwrap().receive(
+            &fake.dir.join("-wallet.db"),
+            Receive {
+                name: "savings".into(),
+                network: "regtest".into(),
+                port: "18443".into(),
+                cookie: ".cookie".into(),
+            },
+        );
+        assert!(
+            matches!(result, Err(Error::Write(text)) if text.contains("skipped an address") && text.contains("harmless"))
+        );
+    }
 
     fn reply(json: &str) -> Result<Vec<Profile>, Error> {
         Fake::new(&format!("printf '%s\\n' '{json}'")).profiles()
