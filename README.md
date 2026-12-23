@@ -193,6 +193,17 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 
 All quantities in `result` are decimal strings. Amounts use base units. Coverage describes the saved history, not freshness. Use the [policy identifiers](#review-and-sign-under-a-policy), not the local token alias, to identify an asset.
 
+### Open a wallet in the desktop app
+
+The macOS app shows the public accounts in a wallet file. It holds no keys, and it cannot sign or send a payment. It needs macOS 15 or newer, Rust 1.100 or newer and the Xcode command line tools to build. No signed release exists yet.
+
+```sh
+bash desktop/bundle.sh && \
+  open desktop/target/Sigmoid.app
+```
+
+Choose **Open wallet**, or start `sigmoid-desktop --db FILE`. The app runs only the `sigmoid-view` file inside its own bundle. It passes the wallet path and one fixed read command, with no input and an empty environment. It rejects a reply that does not match the version 1 envelope. The app never searches `PATH` for the reader.
+
 ### Exchange a saved plan
 
 A desktop client needs no keys. Use these local commands separately. Neither signed return operation is available through the reader or MCP.
@@ -720,6 +731,8 @@ For an end-to-end Bitcoin test, put Bitcoin Core 30.2 binaries and `jq` on PATH:
 ```
 
 Both modes start disconnected nodes and check signed BIP84 and BIP86 spends. Only disposable regtest submits transactions. It checks preparation, offline approval, lost replies, fee replacement, confirmation, rollback and recovery in fresh databases. Private signet stops at mempool acceptance. CI runs both modes with only loopback enabled. For a funded public signet wallet, see `./core-test.sh --help`.
+
+The [desktop tests](desktop/src/tests.rs) render the real view without a window and read disposable wallets through the real reader. Build `sigmoid-wallet` and `sigmoid-view` first, then run `cargo test --locked` in `desktop`. CI also checks the [dependency policy](desktop/deny.toml), builds the macOS app and [inspects the bundle](desktop/inspect_bundle.py).
 
 ## Adding a chain
 
