@@ -1,10 +1,10 @@
-//! The only process boundary of the app: fixed read queries to the bundled reader over pipes.
+//! The only process boundary of the app. Both programs are bundled.
 
 use std::{
     fmt,
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
+    process::{Command, Output, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -13,11 +13,65 @@ use std::{
 use serde::{Deserialize, de::DeserializeOwned};
 
 const READER: &str = "sigmoid-view";
+const WALLET: &str = "sigmoid-wallet";
+pub const WARNING: &str =
+    "Field cleared. Never enter a recovery phrase or private key. Use public data only.";
+
+pub fn secret(value: &str) -> bool {
+    if value.split_whitespace().nth(11).is_some() {
+        return true;
+    }
+    if value
+        .split(|c: char| !c.is_ascii_hexdigit())
+        .any(|s| s.len() >= 64)
+    {
+        return true;
+    }
+    value.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| {
+        // Public keys can contain these letters later by chance.
+        if s.get(1..4).is_some_and(|p| p.eq_ignore_ascii_case("prv")) {
+            return true;
+        }
+        let length = match s.as_bytes().first() {
+            Some(b'5' | b'9') => 51,
+            Some(b'K' | b'L' | b'c') => 52,
+            _ => return false,
+        };
+        s.get(..length)
+            .is_some_and(|key| !key.contains(['0', 'O', 'I', 'l']))
+    })
+}
+
+pub enum Import {
+    Plain,
+    Hardware(String),
+    Multisig,
+}
+
+pub enum Write {
+    Create {
+        name: String,
+        chain: String,
+        network: String,
+        address: String,
+        path: String,
+    },
+    Select(Profile),
+    Bitcoin {
+        name: String,
+        network: String,
+        port: String,
+        cookie: PathBuf,
+        receive: String,
+        change: String,
+        kind: Import,
+    },
+}
 const VERSION: u64 = 1;
 const LIMIT: u64 = 64 << 20;
 const TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Every request that the app can make. There is no free-form command.
+/// Read requests use the versioned JSON contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Query {
     Profiles,
@@ -53,10 +107,14 @@ pub enum Error {
     Reader(String),
     /// The wallet file cannot be used.
     File(String),
+    Write(String),
     /// The reader broke the version 1 contract, so its output is not shown.
     Contract(String),
     /// The reader refused the request.
-    Refused { code: String, message: String },
+    Refused {
+        code: String,
+        message: String,
+    },
 }
 
 impl Error {
@@ -64,6 +122,7 @@ impl Error {
         match self {
             Error::Reader(_) => "Wallet reader unavailable",
             Error::File(_) => "Cannot open this file",
+            Error::Write(_) => "Cannot update this wallet",
             Error::Contract(_) => "Unexpected reply from the wallet reader",
             Error::Refused { .. } => "Cannot read this wallet",
         }
@@ -73,7 +132,10 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Reader(text) | Error::File(text) | Error::Contract(text) => f.write_str(text),
+            Error::Reader(text)
+            | Error::File(text)
+            | Error::Write(text)
+            | Error::Contract(text) => f.write_str(text),
             Error::Refused { code, message } => write!(f, "{message} ({code})"),
         }
     }
@@ -97,6 +159,7 @@ struct Fault {
 #[derive(Clone, Debug)]
 pub struct Backend {
     reader: PathBuf,
+    wallet: PathBuf,
     timeout: Duration,
 }
 
@@ -110,18 +173,22 @@ impl Backend {
     }
 
     pub fn in_dir(dir: &Path) -> Result<Self, Error> {
-        let reader = dir.join(READER);
-        match reader.symlink_metadata() {
-            Ok(meta) if meta.is_file() => Ok(Self {
-                reader,
-                timeout: TIMEOUT,
-            }),
-            Ok(_) => Err(Error::Reader(format!(
-                "{} is not a regular file",
-                reader.display()
-            ))),
-            Err(e) => Err(Error::Reader(format!("{}: {e}", reader.display()))),
-        }
+        let program = |name: &str| {
+            let path = dir.join(name);
+            match path.symlink_metadata() {
+                Ok(meta) if meta.is_file() => Ok(path),
+                Ok(_) => Err(Error::Reader(format!(
+                    "{} is not a regular file",
+                    path.display()
+                ))),
+                Err(e) => Err(Error::Reader(format!("{}: {e}", path.display()))),
+            }
+        };
+        Ok(Self {
+            reader: program(READER)?,
+            wallet: program(WALLET)?,
+            timeout: TIMEOUT,
+        })
     }
 
     pub fn profiles(&self, db: &Path) -> Result<Vec<Profile>, Error> {
@@ -129,19 +196,112 @@ impl Backend {
             .map(|r| r.profiles)
     }
 
-    fn query<T: DeserializeOwned>(&self, db: &Path, query: Query) -> Result<T, Error> {
-        // An absolute path cannot be read as an option.
-        let db = db
-            .canonicalize()
-            .map_err(|e| Error::File(format!("{}: {e}", db.display())))?;
-        if !db.is_file() {
-            return Err(Error::File(format!("{} is not a file", db.display())));
+    pub fn write(&self, db: &Path, request: Write) -> Result<String, Error> {
+        let mut command = Command::new(&self.wallet);
+        command.arg("--db").arg(database(db)?);
+        let mut timeout = self.timeout;
+        let (name, expected) = match request {
+            Write::Create {
+                name,
+                chain,
+                network,
+                address,
+                path,
+            } => {
+                command.args([
+                    "create",
+                    &name,
+                    &chain,
+                    "--network",
+                    &network,
+                    &address,
+                    "--path",
+                    &path,
+                ]);
+                (name, format!("v1:{chain}:{network}:{address}:{path}\n"))
+            }
+            Write::Select(p) => {
+                command.args(["select", &p.name, &p.chain, "--network", &p.network]);
+                (p.name, format!("{}\n", p.address))
+            }
+            Write::Bitcoin {
+                name,
+                network,
+                port,
+                cookie,
+                receive,
+                change,
+                kind,
+            } => {
+                timeout = Duration::from_secs(60);
+                let action = match kind {
+                    Import::Plain => "import-btc",
+                    Import::Hardware(_) => "import-hardware",
+                    Import::Multisig => "import-multisig",
+                };
+                command
+                    .args([
+                        action,
+                        &name,
+                        "--network",
+                        &network,
+                        "--port",
+                        &port,
+                        "--cookie",
+                    ])
+                    .arg(cookie)
+                    .args([receive, change]);
+                if let Import::Hardware(address) = kind {
+                    command.arg(address);
+                }
+                (
+                    name,
+                    "Imported Bitcoin receive and change descriptors\n".into(),
+                )
+            }
+        };
+        let output = run(command, timeout).map_err(|e| match e {
+            Error::Reader(text) => Error::Write(format!("{text}. Reload to check the account.")),
+            e => e,
+        })?;
+        if output.status.success() && output.stdout == expected.as_bytes() {
+            return Ok(name);
         }
-        let mut command = Command::new(&self.reader);
-        command.arg("--db").arg(&db).arg(query.command());
-        let (status, output) = run(command, self.timeout)?;
-        decode(status.success(), &output, query.command())
+        let text = String::from_utf8_lossy(&output.stderr);
+        let message: String = text
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(200)
+            .collect();
+        Err(Error::Write(match message.as_str() {
+            "UNIQUE constraint failed: profiles.name" => {
+                "That account name is already in use. Choose another name.".into()
+            }
+            "" => "Unexpected wallet reply. Reload to check the account.".into(),
+            _ => message,
+        }))
     }
+
+    fn query<T: DeserializeOwned>(&self, db: &Path, query: Query) -> Result<T, Error> {
+        let mut command = Command::new(&self.reader);
+        command.arg("--db").arg(database(db)?).arg(query.command());
+        let output = run(command, self.timeout)?;
+        decode(output.status.success(), &output.stdout, query.command())
+    }
+}
+
+fn database(db: &Path) -> Result<PathBuf, Error> {
+    // An absolute path cannot be read as an option.
+    let db = db
+        .canonicalize()
+        .map_err(|e| Error::File(format!("{}: {e}", db.display())))?;
+    if !db.is_file() {
+        return Err(Error::File(format!("{} is not a file", db.display())));
+    }
+    Ok(db)
 }
 
 fn decode<T: DeserializeOwned>(success: bool, output: &[u8], command: &str) -> Result<T, Error> {
@@ -165,8 +325,10 @@ fn decode<T: DeserializeOwned>(success: bool, output: &[u8], command: &str) -> R
     }
 }
 
-/// Runs the reader with no input, no environment, bounded output and a deadline.
-fn run(mut command: Command, timeout: Duration) -> Result<(ExitStatus, Vec<u8>), Error> {
+fn run(mut command: Command, timeout: Duration) -> Result<Output, Error> {
+    if command.get_args().any(|arg| secret(&arg.to_string_lossy())) {
+        return Err(Error::Write(WARNING.into()));
+    }
     let failed = |e: std::io::Error| Error::Reader(e.to_string());
     let deadline = Instant::now() + timeout;
     let mut child = command
@@ -174,30 +336,47 @@ fn run(mut command: Command, timeout: Duration) -> Result<(ExitStatus, Vec<u8>),
         .current_dir("/")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(failed)?;
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let (send, output) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let read = stdout
-            .take(LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map(|_| bytes);
-        let _ = send.send(read);
-    });
-    let finish = || {
-        let bytes = output
-            .recv_timeout(timeout)
-            .map_err(|_| Error::Reader("The wallet reader did not answer in time".into()))?
-            .map_err(failed)?;
-        if bytes.len() as u64 > LIMIT {
-            return Err(Error::Contract("The reply is too large".into()));
+    fn pipe(
+        stream: impl Read + Send + 'static,
+        deadline: Instant,
+    ) -> impl FnOnce() -> Result<Vec<u8>, Error> {
+        let (send, output) = mpsc::channel();
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let read = stream
+                .take(LIMIT + 1)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes);
+            let _ = send.send(read);
+        });
+        move || {
+            let bytes = output
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .map_err(|_| Error::Reader("The wallet did not answer in time".into()))?
+                .map_err(|e| Error::Reader(e.to_string()))?;
+            if bytes.len() as u64 > LIMIT {
+                return Err(Error::Contract("The reply is too large".into()));
+            }
+            Ok(bytes)
         }
+    }
+    let stdout = pipe(child.stdout.take().unwrap(), deadline);
+    let stderr = pipe(child.stderr.take().unwrap(), deadline);
+    let finish = || {
+        let stdout = stdout()?;
+        let stderr = stderr()?;
         loop {
             match child.try_wait().map_err(failed)? {
-                Some(status) => return Ok((status, bytes)),
+                Some(status) => {
+                    return Ok(Output {
+                        status,
+                        stdout,
+                        stderr,
+                    });
+                }
                 None if Instant::now() >= deadline => {
                     return Err(Error::Reader(
                         "The wallet reader did not exit in time".into(),
@@ -238,18 +417,18 @@ mod tests {
             fs::create_dir(&dir).unwrap();
             let dir = dir.canonicalize().unwrap();
             fs::write(dir.join("-wallet.db"), "").unwrap();
-            let reader = dir.join(READER);
-            fs::write(&reader, format!("#!/bin/sh\n{script}\n")).unwrap();
-            fs::set_permissions(&reader, fs::Permissions::from_mode(0o700)).unwrap();
+            let source = dir.join("source");
+            fs::write(&source, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&source, fs::Permissions::from_mode(0o700)).unwrap();
+            crate::tests::install(&source, &dir.join(READER));
+            fs::hard_link(dir.join(READER), dir.join(WALLET)).unwrap();
             Self { dir }
         }
 
         fn profiles(&self) -> Result<Vec<Profile>, Error> {
-            Backend {
-                timeout: Duration::from_millis(500),
-                ..Backend::in_dir(&self.dir).unwrap()
-            }
-            .profiles(&self.dir.join("-wallet.db"))
+            Backend::in_dir(&self.dir)
+                .unwrap()
+                .profiles(&self.dir.join("-wallet.db"))
         }
     }
 
@@ -293,6 +472,58 @@ mod tests {
         fs::rename(&reader, fake.dir.join("sigmoid")).unwrap();
         assert!(matches!(Backend::in_dir(&fake.dir), Err(Error::Reader(_))));
         std::os::unix::fs::symlink("sigmoid", &reader).unwrap();
+        assert!(matches!(Backend::in_dir(&fake.dir), Err(Error::Reader(_))));
+    }
+
+    #[test]
+    fn wallet_requires_exact_success_and_limits_errors() {
+        let request = || Write::Create {
+            name: "demo".into(),
+            chain: "eth".into(),
+            network: "mainnet".into(),
+            address: "address".into(),
+            path: "path".into(),
+        };
+        let run = |script: &str| {
+            let fake = Fake::new(script);
+            Backend::in_dir(&fake.dir)
+                .unwrap()
+                .write(&fake.dir.join("-wallet.db"), request())
+        };
+        let reply = "echo v1:eth:mainnet:address:path";
+        assert_eq!(run(reply), Ok("demo".into()));
+        assert!(run(&format!("{reply}; echo extra")).is_err());
+        assert!(run(&format!("{reply}; exit 1")).is_err());
+        assert_eq!(
+            run("printf 'invalid\\tpath\\nmore\\n' >&2; exit 1"),
+            Err(Error::Write("invalidpath".into()))
+        );
+        assert_eq!(
+            run(&format!("echo '{}' >&2", "a".repeat(201))),
+            Err(Error::Write("a".repeat(200)))
+        );
+    }
+
+    #[test]
+    fn refuses_private_arguments_even_without_the_form() {
+        let fake = Fake::new(": > \"${0%/*}/started\"");
+        let backend = Backend::in_dir(&fake.dir).unwrap();
+        let request = Write::Bitcoin {
+            name: "watch".into(),
+            network: "signet".into(),
+            port: "38332".into(),
+            cookie: "/cookie".into(),
+            receive: "wpkh(xprv)".into(),
+            change: "change".into(),
+            kind: Import::Plain,
+        };
+        assert_eq!(
+            backend.write(&fake.dir.join("-wallet.db"), request),
+            Err(Error::Write(WARNING.into()))
+        );
+        assert!(!fake.dir.join("started").exists());
+        fs::remove_file(fake.dir.join(WALLET)).unwrap();
+        std::os::unix::fs::symlink(READER, fake.dir.join(WALLET)).unwrap();
         assert!(matches!(Backend::in_dir(&fake.dir), Err(Error::Reader(_))));
     }
 
@@ -344,8 +575,13 @@ mod tests {
     fn stops_a_reader_that_hangs() {
         for script in ["exec /bin/sleep 30", "exec >&-; exec /bin/sleep 30"] {
             let started = Instant::now();
+            let fake = Fake::new(script);
+            let backend = Backend {
+                timeout: Duration::from_millis(500),
+                ..Backend::in_dir(&fake.dir).unwrap()
+            };
             assert!(matches!(
-                Fake::new(script).profiles(),
+                backend.profiles(&fake.dir.join("-wallet.db")),
                 Err(Error::Reader(_))
             ));
             assert!(started.elapsed() < Duration::from_secs(5));

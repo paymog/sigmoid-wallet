@@ -195,14 +195,21 @@ All quantities in `result` are decimal strings. Amounts use base units. Coverage
 
 ### Open a wallet in the desktop app
 
-The macOS app shows the public accounts in a wallet file. It holds no keys, and it cannot sign or send a payment. It needs macOS 15 or newer, Rust 1.100 or newer and the Xcode command line tools to build. No signed release exists yet.
+The macOS app manages public accounts. It cannot sign or send a payment. To build it, use macOS 15 or newer, Rust 1.100 or newer, Bend and the Xcode command line tools. Install `openssl@3` and `secp256k1` with Homebrew for Bitcoin imports. No signed release exists yet.
 
 ```sh
 bash desktop/bundle.sh && \
   open desktop/target/Sigmoid.app
 ```
 
-Choose **Open wallet**, or start `sigmoid-desktop --db FILE`. The app runs only the `sigmoid-view` file inside its own bundle. It passes the wallet path and one fixed read command, with no input and an empty environment. It rejects a reply that does not match the version 1 envelope. The app never searches `PATH` for the reader.
+Choose **Open wallet**, or start `sigmoid-desktop --db FILE`. Open an existing public wallet. To start with an empty one, run `./sigmoid-wallet --db public.db list` in a private directory. Select an account to see its full address and path. **Make default** selects it for that chain and network only.
+
+Choose **Add account** (Command-N). Never enter a recovery phrase or private key. Other programs can see command arguments. The app clears fields that look like secret material, but cannot recognize all secrets.
+
+- **Address:** Choose the chain and network. Enter a name and public address. Check the path against the offline signer. Use Tab to move between fields and Enter on **Save account**. The same address can be valid on more than one network.
+- **Bitcoin descriptors:** Enter both [descriptors](#bitcoin), the local Bitcoin Core port and, for a single hardware account, the first address shown on the device. Choose the cookie file in the file picker. Use Command-Shift-Period to show hidden files. Only the wallet helper reads the cookie. Compare all key fingerprints with the offline signer or device before import. For sorted multisig, leave the device address blank. After import, compare the first receive address with the signer or device. These comparisons are your responsibility. The address identifies the account. Do not use it as a fresh payment address.
+
+The app runs only its bundled `sigmoid-view` and `sigmoid-wallet` helpers. It uses no `PATH` lookup, sends no input and passes an empty environment. It reads the account list again after each successful write.
 
 ### Exchange a saved plan
 
@@ -762,7 +769,7 @@ For an end-to-end Bitcoin test, put Bitcoin Core 30.2 binaries and `jq` on PATH:
 
 Both modes start disconnected nodes and check signed BIP84 and BIP86 spends. Only disposable regtest submits transactions. It checks preparation, offline approval, lost replies, fee replacement, confirmation, rollback and recovery in fresh databases. Private signet stops at mempool acceptance. CI runs both modes with only loopback enabled. For a funded public signet wallet, see `./core-test.sh --help`.
 
-The [desktop tests](desktop/src/tests.rs) render the real view without a window and read disposable wallets through the real reader. Build `sigmoid-wallet` and `sigmoid-view` first, then run `cargo test --locked` in `desktop`. CI also checks the [dependency policy](desktop/deny.toml), builds the macOS app and [inspects the bundle](desktop/inspect_bundle.py).
+The [desktop tests](desktop/src/tests.rs) render the real view with disposable wallets and a local Bitcoin Core test server. Build `sigmoid-wallet` and `sigmoid-view` first, then run `cargo test --locked` in `desktop`. CI also checks the [dependency policy](desktop/deny.toml), builds the macOS app, [inspects the bundle](desktop/inspect_bundle.py) and tests the signed helpers.
 
 ## Adding a chain
 
