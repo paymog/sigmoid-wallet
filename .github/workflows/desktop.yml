@@ -1,0 +1,58 @@
+name: macOS app
+on:
+  push:
+    branches: [main]
+  # GitHub can lack a macOS runner for hours, so this check is separate from the required ones.
+  pull_request:
+    paths:
+      - desktop/**
+      - view.bend
+      - release/view.sh
+      - release/public.sh
+      - .github/workflows/desktop.yml
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-bundle:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Bend 2.0.40 and Rust
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/bendlang/bend/releases/download/v2.0.40/bend-2.0.40-darwin-arm64.tar.gz -o bend.tar.gz
+          echo 'b2be003b041eb6cfc65326be18f79eb2e0bae2189be79a18c507e661b4b6900b  bend.tar.gz' | shasum -a 256 -c -
+          mkdir -p "$HOME/.bend"
+          tar -xzf bend.tar.gz --strip-components=1 -C "$HOME/.bend"
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target
+          key: desktop-macos-1.100.1-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+      - name: Build and inspect the app
+        run: |
+          brew install openssl@3 secp256k1
+          bash desktop/bundle.sh "$RUNNER_TEMP"
+          # The inspection must refuse a bundle with one extra program.
+          cp "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid-view" "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid"
+          if python3 desktop/inspect_bundle.py "$RUNNER_TEMP/Sigmoid.app"; then exit 1; fi
+          rm "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid"
+      - name: Test the signed helpers, including multisig with local Bitcoin Core replies
+        run: |
+          cp "$RUNNER_TEMP"/Sigmoid.app/Contents/MacOS/{sigmoid-wallet,sigmoid-view} .
+          cd desktop && cargo test --locked
+      - name: Start the app
+        run: |
+          "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid-desktop" &
+          sleep 5
+          kill "$!"
