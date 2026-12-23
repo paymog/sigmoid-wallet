@@ -15,9 +15,17 @@ use gpui_kit::{
     px, uniform_list,
 };
 
-use crate::backend::{Backend, Error, Profile};
+use crate::backend::{Backend, Error, Import, Profile, WARNING, Write, secret};
+use gpui_kit::{
+    Entity,
+    component::input::{Input, InputEvent, InputState},
+};
 
-actions!(sigmoid, [OpenWallet, Reload, Quit]);
+mod form;
+use form::Form;
+
+actions!(sigmoid, [OpenWallet, Reload, Quit, AddAccount]);
+pub const ADD_KEY: &str = if MAC { "cmd-n" } else { "ctrl-n" };
 
 const MAC: bool = cfg!(target_os = "macos");
 pub const OPEN_KEY: &str = if MAC { "cmd-o" } else { "ctrl-o" };
@@ -27,6 +35,7 @@ pub const QUIT_KEY: &str = if MAC { "cmd-q" } else { "ctrl-q" };
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new(OPEN_KEY, OpenWallet, None),
+        KeyBinding::new(ADD_KEY, AddAccount, None),
         KeyBinding::new(RELOAD_KEY, Reload, None),
         KeyBinding::new(QUIT_KEY, Quit, None),
     ]);
@@ -43,6 +52,10 @@ pub struct Shell {
     backend: Result<Backend, Error>,
     file: Option<PathBuf>,
     state: State,
+    chosen: usize,
+    form: Option<Form>,
+    error: Option<String>,
+    saving: bool,
     focus: FocusHandle,
     // Dropping a task cancels it, so an old reply cannot replace a newer one.
     load: Option<Task<()>>,
@@ -62,6 +75,10 @@ impl Shell {
             backend,
             file,
             state: State::Closed,
+            chosen: 0,
+            form: None,
+            error: None,
+            saving: false,
             focus,
             load: None,
             prompt: None,
@@ -71,11 +88,29 @@ impl Shell {
     }
 
     pub fn open(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        self.chosen = 0;
+        self.state = State::Closed;
         self.file = Some(file);
         self.reload(cx);
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let name = match &self.state {
+            State::Ready(profiles) => profiles.get(self.chosen).map(|p| p.name.clone()),
+            _ => None,
+        };
+        self.read(name, cx);
+    }
+
+    fn read(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        self.error = None;
+        self.form = None;
         self.load = None;
         self.state = match (&self.backend, &self.file) {
             (Err(e), _) => State::Failed(e.clone()),
@@ -87,7 +122,22 @@ impl Shell {
                     let reply = reply.await;
                     let _ = this.update(cx, |this, cx| {
                         this.state = match reply {
-                            Ok(profiles) => State::Ready(profiles.into()),
+                            Ok(profiles) => {
+                                if let Some(name) = name {
+                                    if let Some(index) =
+                                        profiles.iter().position(|p| p.name == name)
+                                    {
+                                        this.chosen = index;
+                                    } else {
+                                        this.error = Some(
+                                            "The updated account was not found. Reload the wallet."
+                                                .into(),
+                                        );
+                                    }
+                                }
+                                this.chosen = this.chosen.min(profiles.len().saturating_sub(1));
+                                State::Ready(profiles.into())
+                            }
                             Err(e) => State::Failed(e),
                         };
                         cx.notify();
@@ -99,7 +149,36 @@ impl Shell {
         cx.notify();
     }
 
+    fn write(&mut self, request: Write, cx: &mut Context<Self>) {
+        let (Ok(backend), Some(file)) = (&self.backend, &self.file) else {
+            return;
+        };
+        if self.saving {
+            return;
+        }
+        self.saving = true;
+        let (backend, file) = (backend.clone(), file.clone());
+        let reply = cx.background_spawn(async move { backend.write(&file, request) });
+        self.load = Some(cx.spawn(async move |this, cx| {
+            let result = reply.await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving = false;
+                match result {
+                    Ok(name) => this.read(Some(name), cx),
+                    Err(e) => {
+                        this.error = Some(e.to_string());
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+        cx.notify();
+    }
+
     fn choose(&mut self, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -157,7 +236,7 @@ impl Shell {
                     .ghost()
                     .icon(IconName::RefreshCw)
                     .label("Reload")
-                    .disabled(self.file.is_none())
+                    .disabled(self.file.is_none() || self.saving)
                     .loading(matches!(self.state, State::Loading))
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.reload(cx))),
             )
@@ -166,11 +245,24 @@ impl Shell {
                     .small()
                     .icon(IconName::FolderOpen)
                     .label("Open wallet")
+                    .disabled(self.saving)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.choose(cx))),
             )
     }
 
     fn body(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        if self.saving {
+            return message(
+                "saving",
+                "Saving account",
+                "Wait for the wallet to finish.",
+                cx,
+            )
+            .into_any_element();
+        }
+        if let Some(form) = &self.form {
+            return form.render(cx);
+        }
         match &self.state {
             State::Closed => message(
                 "closed",
@@ -201,20 +293,25 @@ impl Shell {
                     .child(Alert::error("error", text).title(error.title()))
                     .into_any_element()
             }
-            State::Ready(profiles) if profiles.is_empty() => message(
-                "empty",
-                "No accounts yet",
-                "This wallet file has no public accounts.",
-                cx,
-            )
-            .into_any_element(),
-            State::Ready(profiles) => {
-                let rows = profiles.clone();
-                uniform_list("profiles", rows.len(), move |range, _, cx| {
-                    range.map(|i| row(i, &rows[i], cx)).collect::<Vec<_>>()
-                })
-                .size_full()
-                .into_any_element()
+            State::Ready(profiles)=>{
+                let rows=profiles.clone();
+                let chosen=self.chosen;
+                let shell=cx.entity().downgrade();
+                let sidebar=div().flex().flex_col().w(px(236.)).flex_shrink_0().h_full().border_r_1().border_color(cx.theme().border)
+                    .child(div().p_3().child(Button::new("add").primary().w_full().label("Add account").on_click(cx.listener(|this,_,window,cx|this.add(window,cx)))))
+                    .child(uniform_list("profiles",rows.len(),move |range,_,cx|{
+                        range.map(|i|{
+                            let shell=shell.clone();
+                            row(i,&rows[i],i==chosen,cx).test_support().on_click(move|_,_,cx|{
+                                let _=shell.update(cx,|this,cx|{this.chosen=i;this.error=None;cx.notify();});
+                            })
+                        }).collect::<Vec<_>>()
+                    }).flex_1().min_h_0());
+                let detail=match profiles.get(chosen){
+                    None=>message("empty","No accounts yet","Choose Add account to watch a public address or import Bitcoin descriptors.",cx).into_any_element(),
+                    Some(p)=>detail(p,cx).into_any_element(),
+                };
+                div().size_full().flex().child(sidebar).child(div().flex_1().min_w_0().h_full().child(detail)).into_any_element()
             }
         }
     }
@@ -259,42 +356,74 @@ fn chain(code: &str) -> &str {
     }
 }
 
-fn row(index: usize, profile: &Profile, cx: &App) -> impl IntoElement + use<> {
+fn detail(p: &Profile, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let network = format!("{} {}", chain(&p.chain), p.network);
+    let bitcoin = p.chain == "btc";
+    let selected = p.selected;
+    let mut pane=div().id("detail").role(Role::Group).aria_label(format!("{}, {network}, {}, {}, {}",p.name,p.address,p.path,if selected{"Default"}else{"Not default"})).test_support()
+        .size_full().overflow_y_scroll().p_6().flex().flex_col().gap_4()
+        .child(div().text_xl().font_semibold().child(p.name.clone()))
+        .child(div().font_medium().child(network))
+        .child(value(if bitcoin{"Bitcoin address for comparison only"}else{"Public address"},&p.address,cx))
+        .child(value("Derivation path",&p.path,cx))
+        .child(if bitcoin{"Compare the first receive address and key fingerprints with your offline signer or device. Do not reuse this address for payments."}else{"Compare the address and path with your offline signer."})
+        .child(div().border_t_1().border_color(cx.theme().border).pt_4().child(if selected{"Default for this network"}else{"Not the default for this network"}));
+    if !selected {
+        let profile = p.clone();
+        pane = pane.child(div().flex().child(
+            Button::new("select").label("Make default").on_click(
+                cx.listener(move |this, _, _, cx| this.write(Write::Select(profile.clone()), cx)),
+            ),
+        ));
+    }
+    pane
+}
+
+fn value(label: &'static str, text: &str, cx: &App) -> impl IntoElement + use<> {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
+        .child(
+            div()
+                .font_family(cx.theme().mono_font_family.clone())
+                .child(text.to_string()),
+        )
+}
+
+fn row(
+    index: usize,
+    profile: &Profile,
+    chosen: bool,
+    cx: &App,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
     let network = format!("{} {}", chain(&profile.chain), profile.network);
-    let tag = if profile.network == "mainnet" {
-        Tag::secondary()
-    } else {
-        Tag::warning().outline()
-    };
     div()
         .id(("profile", index))
         .role(Role::ListItem)
         .aria_label(format!("{}, {network}, {}", profile.name, profile.address))
-        .test_support()
-        .h(px(64.))
+        .h(px(72.))
         .w_full()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
         .px_4()
-        .border_b_1()
-        .border_color(cx.theme().border)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().font_medium().child(profile.name.clone()))
-                .child(
-                    div()
-                        .text_sm()
-                        .font_family(cx.theme().mono_font_family.clone())
-                        .text_color(cx.theme().muted_foreground)
-                        .child(profile.address.clone()),
-                ),
-        )
-        .child(tag.small().child(network))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap_1()
+        .cursor_pointer()
+        .hover(|s| s.bg(cx.theme().muted))
+        .when(chosen, |s| {
+            s.bg(cx.theme().accent)
+                .border_l_2()
+                .border_color(cx.theme().primary)
+        })
+        .child(div().truncate().font_medium().child(profile.name.clone()))
+        .child(div().text_sm().child(network))
 }
 
 impl Focusable for Shell {
@@ -309,6 +438,7 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &OpenWallet, _, cx| this.choose(cx)))
             .on_action(cx.listener(|this, _: &Reload, _, cx| this.reload(cx)))
+            .on_action(cx.listener(|this, _: &AddAccount, window, cx| this.add(window, cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -316,5 +446,20 @@ impl Render for Shell {
             .text_color(cx.theme().foreground)
             .child(self.header(cx))
             .child(div().flex_1().min_h_0().child(self.body(cx)))
+            .when_some(self.error.clone().filter(|_| !self.saving), |s, text| {
+                s.child(
+                    div()
+                        .id("warning")
+                        .role(Role::Alert)
+                        .aria_label(text.clone())
+                        .test_support()
+                        .px_6()
+                        .py_3()
+                        .border_t_2()
+                        .border_color(cx.theme().danger)
+                        .font_medium()
+                        .child(text),
+                )
+            })
     }
 }

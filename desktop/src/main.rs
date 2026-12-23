@@ -12,7 +12,7 @@ use gpui_kit::{
 
 use crate::{
     backend::Backend,
-    shell::{OpenWallet, Quit, Reload, Shell},
+    shell::{AddAccount, OpenWallet, Quit, Reload, Shell},
 };
 
 const USAGE: &str = "Usage: sigmoid-desktop [--db FILE]";
@@ -46,6 +46,7 @@ fn main() {
                 Menu::new("Sigmoid").items([MenuItem::action("Quit Sigmoid", Quit)]),
                 Menu::new("File").items([
                     MenuItem::action("Open Wallet…", OpenWallet),
+                    MenuItem::action("Add Account…", AddAccount),
                     MenuItem::action("Reload", Reload),
                 ]),
             ]);

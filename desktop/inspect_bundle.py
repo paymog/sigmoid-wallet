@@ -1,10 +1,11 @@
-"""Check what a built Sigmoid.app contains and what its two programs can load."""
+"""Check the programs and permissions in Sigmoid.app."""
 from pathlib import Path
 import plistlib
 import subprocess
 import sys
 
-PROGRAMS = {'sigmoid-desktop', 'sigmoid-view'}
+PROGRAMS = {'sigmoid-desktop': {}, 'sigmoid-view': {},
+            'sigmoid-wallet': {'com.apple.security.cs.disable-library-validation': True}}
 FILES = {'Contents/Info.plist', 'Contents/_CodeSignature/CodeResources',
          *(f'Contents/MacOS/{name}' for name in PROGRAMS)}
 # These would let the app show web content or take commands from another program.
@@ -13,7 +14,7 @@ HOOKS = ('CFBundleURLTypes', 'CFBundleDocumentTypes', 'NSServices', 'NSAppleScri
 DEBUG = (b'GPUI_KIT_DRIVER',)
 NETWORK = {'_socket', '_connect', '_listen', '_getaddrinfo'}
 # Words that only the signer needs.
-SIGNER = (b'BEND_LIBSECP256K1', b'mnemonic', b'Recovery phrase')
+SIGNER = (b'mnemonic', b'Recovery phrase', b'secp256k1_ecdsa_sign_recoverable')
 
 
 def require(ok, error):
@@ -34,12 +35,17 @@ def inspect(app):
         code = path.read_bytes()
         for word in SIGNER + DEBUG:
             require(word not in code, f'{name} contains {word.decode()}')
-    imports = subprocess.run(['nm', '-u', app / 'Contents/MacOS/sigmoid-desktop'],
-                             check=True, capture_output=True, text=True).stdout.split()
-    require(imports and not NETWORK & set(imports), 'the app imports network functions')
+        signed = subprocess.run(['codesign', '-d', '--entitlements', '-', '--xml', path],
+                                check=True, capture_output=True).stdout
+        require((plistlib.loads(signed) if signed else {}) == PROGRAMS[name],
+                f'{name} has unexpected entitlements')
+        if name != 'sigmoid-wallet':
+            require(b'BEND_LIBSECP256K1' not in code, f'{name} uses secp256k1')
+            imports = subprocess.run(['nm', '-u', path], check=True, capture_output=True, text=True).stdout.split()
+            require(imports and not NETWORK & set(imports), f'{name} imports network functions')
     subprocess.run(['codesign', '--verify', '--deep', '--strict', app], check=True)
 
 
 if __name__ == '__main__':
     inspect(Path(sys.argv[1]))
-    print('Bundle contains only the watch-only app and its reader')
+    print('Bundle contains only the desktop app, reader and public wallet')

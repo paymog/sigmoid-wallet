@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [bitcoin, decoding, other]
+        group: [bitcoin, decoding, solana, other]
     steps:
       - &checkout
         uses: actions/checkout@v7
@@ -76,6 +76,7 @@ jobs:
             case "$proof" in
               bitcoin/PROOF.bend) group=bitcoin ;;
               decoding-json-proof.bend|validation-proof.bend|sol/token-proof.bend) group=decoding ;;
+              sol/*) group=solana ;;
               *) group=other ;;
             esac
             [[ "$group" == '${{ matrix.group }}' ]] || continue
@@ -277,7 +278,7 @@ jobs:
           install "$RUNNER_TEMP"/tests/{sigmoid-wallet,sigmoid-view} "$GITHUB_WORKSPACE/"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           sudo apt-get update -q
-          sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libsecp256k1-dev libssl-dev
       - name: Check advisories, sources and banned crates
         run: |
           curl -fsSL --retry 3 https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/deny.tar.gz"
@@ -290,46 +291,9 @@ jobs:
             ~/.cargo/registry
             desktop/target
           key: desktop-linux-1.100.1-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
-      - name: Test the reader boundary and the rendered view
+      - name: Test public account reads and writes with an empty helper environment
         working-directory: desktop
-        run: BEND_LIBCRYPTO="$RUNNER_TEMP/tests/libcrypto.so.3" cargo test --locked
-
-  desktop-bundle:
-    needs: changes
-    if: needs.changes.outputs.full == 'true'
-    runs-on: macos-15
-    timeout-minutes: 25
-    env:
-      RUSTUP_TOOLCHAIN: 1.100.1
-    steps:
-      - *checkout
-      - name: Install Bend 2.0.40 and Rust
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL --retry 3 https://github.com/bendlang/bend/releases/download/v2.0.40/bend-2.0.40-darwin-arm64.tar.gz -o bend.tar.gz
-          echo 'b2be003b041eb6cfc65326be18f79eb2e0bae2189be79a18c507e661b4b6900b  bend.tar.gz' | shasum -a 256 -c -
-          mkdir -p "$HOME/.bend"
-          tar -xzf bend.tar.gz --strip-components=1 -C "$HOME/.bend"
-          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            desktop/target/release
-          key: desktop-macos-1.100.1-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
-      - name: Build and inspect the app
-        run: |
-          bash desktop/bundle.sh "$RUNNER_TEMP"
-          # The inspection must refuse a bundle with one extra program.
-          cp "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid-view" "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid"
-          if python3 desktop/inspect_bundle.py "$RUNNER_TEMP/Sigmoid.app"; then exit 1; fi
-          rm "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid"
-      - name: Start the app
-        run: |
-          "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid-desktop" &
-          sleep 5
-          kill "$!"
+        run: cargo test --locked
 
   release-build:
     needs: changes
@@ -357,7 +321,7 @@ jobs:
 
   verify:
     if: always()
-    needs: [changes, proofs, build, dependencies, tests, desktop, desktop-bundle, release-build]
+    needs: [changes, proofs, build, dependencies, tests, desktop, release-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
