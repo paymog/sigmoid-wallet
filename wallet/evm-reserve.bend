@@ -43,12 +43,20 @@ def require(decision: F.Decision) -> IO(Unit):
     case F.Admit{}: IO.pure(Unit, Unit{})
     case F.Refuse{reason}: IO.die(Unit, 1, reason)
 
-def original(+db: U32, +network: String, +sender: String, +nonce: String, id: String) -> IO(Unit):
+def migrate(+db: U32) -> IO(Unit):
   do IO<Unit>:
     version : String <- Store.scalar(db, "SELECT CASE WHEN count(*)=0 THEN 'new' WHEN max(name='kind')=0 THEN 'legacy' ELSE 'current' END FROM pragma_table_info('evm_plans')", [])
     schema(version, db)
+
+def admit(+db: U32, +network: String, +sender: String, +nonce: String, id: String, role: F.Role) -> IO(Unit):
+  do IO<Unit>:
     text : String <- Store.scalar(db, "SELECT CASE WHEN count(*)=0 THEN '' WHEN sum(e.kind='original')=1 AND min(e.original)=max(e.original) " ++
       "AND min(e.kind<>'ambiguous' AND (e.kind='original')=(e.id=e.original) AND lower(p.address) IS e.sender AND (" ++ domain() ++ ") IS e.chain_id) " ++
       "THEN '+'||min(e.original) ELSE '!'||group_concat(e.id,', ') END FROM evm_plans e LEFT JOIN profiles p ON p.name=e.name WHERE e.chain_id=?5 AND e.sender=?6 AND e.nonce=?7", networks([network, sender, nonce]))
     +key : F.Key = F.Nonce{network, sender, nonce}
-    require(F.admit(key, slot(text), F.Candidate{key, id, F.Original{}}))
+    require(F.admit(key, slot(text), F.Candidate{key, id, role}))
+
+def original(+db: U32, network: String, sender: String, nonce: String, id: String) -> IO(Unit):
+  do IO<Unit>:
+    migrate(db)
+    admit(db, network, sender, nonce, id, F.Original{})

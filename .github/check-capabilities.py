@@ -61,6 +61,8 @@ def operations(chain, kind):
     prepare = prefix + ('-token' if token else '') + '-prepare'
     ops = {'watch': prefix + '-token' if token else sync, 'sync': sync, 'prepare': prepare,
            'export': prepare, 'submit': prefix + '-submit', 'status': prefix + '-status', 'recover': sync}
+    if prefix == 'evm':
+        ops['replace'] = 'evm-speed-up'
     if chain == 'hyperevm' and kind == 'native':
         ops['deposit'] = 'hyper-deposit'
     return ops
