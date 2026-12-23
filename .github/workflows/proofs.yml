@@ -277,7 +277,7 @@ jobs:
           install "$RUNNER_TEMP"/tests/{sigmoid-wallet,sigmoid-view} "$GITHUB_WORKSPACE/"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           sudo apt-get update -q
-          sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libsecp256k1-dev libssl-dev
       - name: Check advisories, sources and banned crates
         run: |
           curl -fsSL --retry 3 https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/deny.tar.gz"
@@ -290,9 +290,9 @@ jobs:
             ~/.cargo/registry
             desktop/target
           key: desktop-linux-1.100.1-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
-      - name: Test the reader boundary and the rendered view
+      - name: Test public account reads and writes with an empty helper environment
         working-directory: desktop
-        run: BEND_LIBCRYPTO="$RUNNER_TEMP/tests/libcrypto.so.3" cargo test --locked
+        run: cargo test --locked
 
   desktop-bundle:
     needs: changes
@@ -316,15 +316,20 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            desktop/target/release
+            desktop/target
           key: desktop-macos-1.100.1-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
       - name: Build and inspect the app
         run: |
+          brew install openssl@3 secp256k1
           bash desktop/bundle.sh "$RUNNER_TEMP"
           # The inspection must refuse a bundle with one extra program.
           cp "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid-view" "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid"
           if python3 desktop/inspect_bundle.py "$RUNNER_TEMP/Sigmoid.app"; then exit 1; fi
           rm "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid"
+      - name: Test the signed helpers, including multisig with local Bitcoin Core replies
+        run: |
+          cp "$RUNNER_TEMP"/Sigmoid.app/Contents/MacOS/{sigmoid-wallet,sigmoid-view} .
+          cd desktop && cargo test --locked
       - name: Start the app
         run: |
           "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid-desktop" &

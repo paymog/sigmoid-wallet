@@ -14,9 +14,11 @@ The [checker](.github/check-capabilities.py) compares network pairs with the wal
 
 | Claim | Evidence | Limits |
 | --- | --- | --- |
-| The app can request only a fixed read command | **T** [Boundary tests](desktop/src/backend.rs) capture the arguments, input and environment. The command type has no free-form value. | **A** Other programs of the same user can replace files in a writable bundle. |
-| The bundle has no signer, browser engine or network import | **T** [Bundle inspection](desktop/inspect_bundle.py) and [banned crates](desktop/deny.toml) | **?** The inspection cannot exclude a system library that is loaded at run time. |
-| The view shows the reader's accounts and refusals | **T** [Rendered view tests](desktop/src/tests.rs) | **?** Not tested with a screen reader. |
+| The app can list, add and select public accounts only | **T** [Boundary tests](desktop/src/backend.rs) check fixed commands and replies. [View tests](desktop/src/tests.rs) create accounts, change the default and exercise refusals. | **A** Other programs of the same user can replace files in a writable bundle. |
+| The app refuses common secrets before it starts a helper | **T** [Tests](desktop/src/tests.rs) cover phrases, private keys, a launch marker, database contents and captured output. | **?** The filter cannot recognize every secret or erase the system clipboard. |
+| Bitcoin imports show key fingerprints and the first address | **T** [View tests](desktop/src/tests.rs) use a closed port and local replies for hardware and multisig imports. | **A** The user compares these values with an independent device or signer. |
+| The bundle excludes the signer and browser engines. The app and reader have no direct network imports. | **T** [Bundle inspection](desktop/inspect_bundle.py) checks imports, signer markers and entitlements. [Dependency rules](desktop/deny.toml) ban network clients. | **A** Only the wallet helper can load third-party Homebrew libraries without signature validation. It contacts local Bitcoin Core for imports. Bundle the crypto libraries before a signed release. |
+| The Address form works with the keyboard | **T** [Rendered view tests](desktop/src/tests.rs) | **?** Not tested with a screen reader. |
 
 The app is Rust, so no Bend law covers it.
 

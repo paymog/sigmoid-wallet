@@ -15,11 +15,80 @@ use gpui_kit::{
 
 use crate::{
     arguments,
-    backend::{Backend, Error},
+    backend::{Backend, Error, WARNING, secret},
     shell::{self, Shell},
 };
 
 const ADDRESS: &str = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
+const RECEIVE: &str = "wpkh([4ba43603/84'/1'/0']tpubDCXZhr2gyU3AsjyhdMmLs8MWsyMTcnjRB5A1UYshxLwaLe6nc9QxFTLUEent47xh2RvUDQekahUW1A3Xr2iTjEsSQqeG3q3JW5YiV9Mrg6z/0/*)#qpnnltzy";
+const CHANGE: &str = "wpkh([4ba43603/84'/1'/0']tpubDCXZhr2gyU3AsjyhdMmLs8MWsyMTcnjRB5A1UYshxLwaLe6nc9QxFTLUEent47xh2RvUDQekahUW1A3Xr2iTjEsSQqeG3q3JW5YiV9Mrg6z/1/*)#34kjz7ju";
+const FIRST: &str = "bcrt1q022amqf3jv7mg744rcjmst222dfazqvmurt943";
+const PHRASE: &str =
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const PASTE: &str = if cfg!(target_os = "macos") {
+    "cmd-v"
+} else {
+    "ctrl-v"
+};
+const ALL: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-a"
+};
+
+fn paste(window: &mut Window, cx: &mut gpui_kit::App, text: &str) {
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.into()));
+    window.press(ALL, cx);
+    window.press(PASTE, cx);
+}
+
+#[test]
+fn refuses_private_material_only() {
+    for s in [
+        PHRASE,
+        &PHRASE.replace(' ', "\n\t"),
+        "xprv",
+        "[12345678]tprvABC",
+        "wpkh([12345678]Yprvabc)",
+        "zprv",
+        "Uprv",
+        "vprv",
+        &"f".repeat(64),
+        &format!("0x{}", "A9".repeat(32)),
+    ] {
+        assert!(secret(s));
+    }
+    for prefix in ["5", "9", "L", "K", "c"] {
+        let n = if prefix == "5" || prefix == "9" {
+            50
+        } else {
+            51
+        };
+        assert!(secret(&format!("pk({prefix}{})", "a".repeat(n))));
+    }
+    let tpub = RECEIVE
+        .split_once(']')
+        .unwrap()
+        .1
+        .split('/')
+        .next()
+        .unwrap();
+    for s in [
+        ADDRESS,
+        RECEIVE,
+        CHANGE,
+        FIRST,
+        "m/44'/60'/0'/0/0",
+        "/home/me/.bitcoin/regtest/.cookie",
+        "xpub6C9wBcD1GC5ibwnrBAnFfD29YrFodQEMdSZi7zpZcSBgbMS5XvZs71fdzci6Xd1TEXPZbq8t3beTJyYvTAsDqoR9MEtxNJP4v7xJjD5KPRn",
+        tpub,
+        "HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk",
+        // A public key can contain these letters by chance.
+        "[4ba43603/84'/0'/0']xpub6C9wBcD1GC5ibwnrBAnFfDxprvodQEMdSZi7zpZcSBgbMS5XvZs71fdzci6Xd1",
+    ] {
+        assert!(!secret(s), "{s}");
+    }
+}
 
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
@@ -158,11 +227,18 @@ fn shows_accounts_with_their_network_and_reloads(cx: &mut TestAppContext) {
     });
     assert_eq!(fs::read(wallet.file()).unwrap(), before);
 
-    // The keyboard does the same as the button.
-    wallet.create("gamma", "sepolia");
+    // The keyboard does the same as the button, and the same account stays open.
+    wallet.create("aardvark", "sepolia");
     frame(cx, window, |window, cx| window.press(shell::RELOAD_KEY, cx));
     frame(cx, window, |window, _| {
-        assert!(window.find(("profile", 2usize)).visible())
+        assert!(window.find(("profile", 2usize)).visible());
+        assert!(
+            window
+                .find("detail")
+                .label()
+                .unwrap()
+                .starts_with("alpha, ")
+        );
     });
 }
 
@@ -201,6 +277,260 @@ fn refuses_to_run_without_its_reader(cx: &mut TestAppContext) {
                 .starts_with("Wallet reader unavailable")
         );
     });
+}
+
+#[gpui_kit::test]
+fn keyboard_create_and_select(cx: &mut TestAppContext) {
+    let wallet = Wallet::new();
+    wallet.create("a", "mainnet");
+    let (handle, _) = show(cx, reader(), Some(wallet.file()));
+    frame(cx, handle, |w, cx| {
+        w.press(shell::ADD_KEY, cx);
+        w.input("savings", cx);
+        w.press("tab", cx);
+        paste(w, cx, ADDRESS);
+        w.press("tab", cx);
+        paste(w, cx, "m/44'/60'/0'/0/2");
+        w.press("tab", cx);
+        w.press("enter", cx);
+    });
+    frame(cx, handle, |w, cx| {
+        assert_eq!(
+            w.find("detail").label(),
+            Some(
+                format!("savings, Ethereum mainnet, {ADDRESS}, m/44'/60'/0'/0/2, Not default")
+                    .as_str()
+            )
+        );
+        w.click("select", cx);
+    });
+    frame(cx, handle, |w, cx| {
+        assert!(w.find("detail").label().unwrap().ends_with(", Default"));
+        w.click(("profile", 0usize), cx);
+        assert!(w.find("detail").label().unwrap().starts_with("a, "));
+    });
+    assert!(reader().unwrap().profiles(&wallet.file()).unwrap()[1].selected);
+}
+
+#[gpui_kit::test]
+fn refuses_bad_address_path_and_duplicate(cx: &mut TestAppContext) {
+    let wallet = Wallet::new();
+    wallet.create("savings", "mainnet");
+    let (handle, _) = show(cx, reader(), Some(wallet.file()));
+    frame(cx, handle, |w, cx| {
+        w.click("add", cx);
+        w.input("savings", cx);
+        w.click("sol-devnet", cx);
+        w.click("address", cx);
+        paste(w, cx, ADDRESS);
+        w.click("save", cx);
+    });
+    frame(cx, handle, |w, cx| {
+        assert_eq!(
+            w.find("warning").label(),
+            Some("Expected a public address on a supported network")
+        );
+        w.click("eth-sepolia", cx);
+        w.click("path", cx);
+        paste(w, cx, "wrong");
+        w.click("save", cx);
+    });
+    frame(cx, handle, |w, cx| {
+        assert_eq!(w.find("warning").label(), Some("Invalid derivation path"));
+        w.click("path", cx);
+        paste(w, cx, "m/44'/60'/0'/0/0");
+        w.click("save", cx);
+    });
+    frame(cx, handle, |w, _| {
+        assert!(
+            w.find("warning")
+                .label()
+                .unwrap()
+                .contains("already in use")
+        )
+    });
+    assert_eq!(reader().unwrap().profiles(&wallet.file()).unwrap().len(), 1);
+}
+
+#[gpui_kit::test]
+fn refuses_phrase_before_launch(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    let wallet = Wallet::new();
+    let marker = wallet.dir.join("started");
+    let script = wallet.dir.join("sigmoid-wallet");
+    fs::write(&script, format!("#!/bin/sh\n: > '{}'\n", marker.display())).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::copy(root().join("sigmoid-view"), wallet.dir.join("sigmoid-view")).unwrap();
+    let before = fs::read(wallet.file()).unwrap();
+    let (handle, _) = show(cx, Backend::in_dir(&wallet.dir), Some(wallet.file()));
+    frame(cx, handle, |w, cx| {
+        w.click("add", cx);
+        w.input("watch", cx);
+        w.click("address", cx);
+        paste(w, cx, PHRASE);
+    });
+    frame(cx, handle, |w, cx| {
+        assert_eq!(w.find("warning").label(), Some(WARNING));
+        w.click("save", cx);
+    });
+    frame(cx, handle, |w, _| {
+        assert_eq!(w.find("warning").label(), Some("Enter a public address."))
+    });
+    assert!(!marker.exists());
+    assert_eq!(fs::read(wallet.file()).unwrap(), before);
+}
+
+#[test]
+fn phrase_absent_from_output() {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "tests::refuses_phrase_before_launch",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+    for stream in [&out.stdout, &out.stderr] {
+        assert!(!String::from_utf8_lossy(stream).contains(PHRASE));
+    }
+}
+
+#[gpui_kit::test]
+fn import_with_local_core(cx: &mut TestAppContext) {
+    use std::net::TcpListener;
+    let wallet = Wallet::new();
+    let cookie = wallet.dir.join(".cookie");
+    fs::write(&cookie, format!("__cookie__:{}", "0".repeat(64))).unwrap();
+    let (handle, _) = show(cx, reader(), Some(wallet.file()));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+        .to_string();
+    frame(cx, handle, |w, cx| {
+        w.click("add", cx);
+        w.input("vault", cx);
+        w.click("bitcoin", cx);
+        w.click("btc-regtest", cx);
+        for (id, value) in [("receive", RECEIVE), ("change", CHANGE), ("port", &closed)] {
+            w.click(id, cx);
+            paste(w, cx, value);
+        }
+        w.click("cookie", cx);
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec![cookie]));
+    frame(cx, handle, |w, cx| {
+        assert_eq!(w.find("fingerprints").label(), Some("4ba43603"));
+        w.click("save", cx);
+    });
+    frame(cx, handle, |w, cx| {
+        assert_eq!(
+            w.find("warning").label(),
+            Some("Bitcoin Core transport failed")
+        );
+        w.click("port", cx);
+        paste(w, cx, &port);
+        w.click("device", cx);
+        paste(w, cx, FIRST);
+        w.click("save", cx);
+    });
+    let server = core(
+        listener,
+        &[FIRST, "bcrt1qlfr2dxd9n8wvgtt2t39atsvd4luxrk8v390ycj"],
+    );
+    frame(cx, handle, |w, _| {
+        assert!(w.find("detail").label().unwrap().contains(FIRST))
+    });
+    server.join().unwrap();
+}
+
+fn core(
+    listener: std::net::TcpListener,
+    addresses: &'static [&'static str],
+) -> std::thread::JoinHandle<()> {
+    use std::io::{Read, Write};
+    std::thread::spawn(move || {
+        let handshake = [
+            serde_json::json!({"chain":"regtest"}),
+            serde_json::json!("0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206"),
+        ];
+        for result in handshake
+            .into_iter()
+            .chain(addresses.iter().map(|addr| serde_json::json!([addr])))
+        {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0; 4096];
+            let mut n = 0;
+            while !buf[..n].ends_with(b"}") {
+                let read = stream.read(&mut buf[n..]).unwrap();
+                assert!(read > 0);
+                n += read;
+            }
+            let body =
+                serde_json::json!({"jsonrpc":"2.0","id":"sigmoid","result":result}).to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    })
+}
+
+#[gpui_kit::test]
+fn multisig_import(cx: &mut TestAppContext) {
+    const FIRST_MULTI: &str = "bcrt1q6pwz3zlj3gx57yxqufuvxg277ftw8qenplzh6cvt6kscsxk6vp9stxpna3";
+    let wallet = Wallet::new();
+    let cookie = wallet.dir.join(".cookie");
+    fs::write(&cookie, format!("__cookie__:{}", "0".repeat(64))).unwrap();
+    let (handle, _) = show(cx, reader(), Some(wallet.file()));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let server = core(
+        listener,
+        &[
+            FIRST_MULTI,
+            "bcrt1qsrxz7k3sgx8lhpkvjzzp0ca9k9kvy5tzw7pj8g5mq4pe63gpjffsgs2md8",
+            "bcrt1qu05t9zed0hfjjqlk63r52eueh79f5p5ynp2vnvgk8550c53hk8ysmsr93c",
+            "bcrt1qxnhntwdlhuz0jym8hqxc9c28ektdz5c776ahrpw92pkgtz770c8sgqjyer",
+            "bcrt1q3xqnma6g56kcemnejs4p3mre58je0j4sl0mmvppar6aunl8tfrmq5rvw5l",
+            "bcrt1qzhc6e90ryv5epj2xe8tzqf04uly8wpk53ggnzk7sqlh8vxmzgm5qn8cerl",
+            FIRST_MULTI,
+        ],
+    );
+    let receive = "wsh(sortedmulti(2,[4ba43603/48'/1'/0'/2']tpubDDwf2gdFxFahr9RUtDQCuZmsx34CfdZ7RALAirwC2FGeLBzW1TDiEpqFeRdxLdZD7rfsbZHYwSaT6CLM3TAcYRw6xfRv4U6KCQt4Zuhvjkz/0/*,[8dfc9b34/48'/1'/0'/2']tpubDEXiq2SVhhqALktxfVFgj3C9M3T2G7xL11iezYg2LJAf245YkNyqp2K9TrvHABDCp2232k34UegU4aKEtUZNigit8EEqoLNe2JKMzMiLwYq/0/*))#a7npf62p";
+    let change = receive
+        .replace("/0/*", "/1/*")
+        .replace("a7npf62p", "ydq98fl5");
+    frame(cx, handle, |w, cx| {
+        w.click("add", cx);
+        w.input("multisig", cx);
+        w.click("bitcoin", cx);
+        w.click("btc-regtest", cx);
+        w.click("port", cx);
+        paste(w, cx, &port);
+        w.click("cookie", cx);
+    });
+    cx.simulate_path_prompt_response(|_| Some(vec![cookie]));
+    frame(cx, handle, |w, cx| {
+        for (id, value) in [("receive", receive), ("change", &change)] {
+            w.click(id, cx);
+            paste(w, cx, value);
+        }
+    });
+    frame(cx, handle, |w, cx| {
+        assert_eq!(w.find("fingerprints").label(), Some("4ba43603, 8dfc9b34"));
+        w.click("save", cx);
+    });
+    frame(cx, handle, |w, _| {
+        assert!(w.find("detail").label().unwrap().contains(FIRST_MULTI))
+    });
+    server.join().unwrap();
 }
 
 #[test]
