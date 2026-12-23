@@ -216,6 +216,12 @@ Choose **Sync** to update the selected network from a trusted local node or prox
 
 Sync does not refresh tokens. Use `evm-token` or `sol-token` separately, then reload. Check the network and contract or mint in the asset identifier, not the local alias. Token observations can differ from the account observation. If the decimals are unknown, the app shows only base units.
 
+Choose **Receive**. Check the account, network and full address before you share it. **Copy address** and the QR code contain only the address. Tell the sender which network to use. HyperCore and HyperEVM share an address. Choose the correct side before you open **Receive**.
+
+For Bitcoin, sync first to check for used addresses. **Receive** uses the same local port and cookie file as **Sync**. Only **Reserve new address** advances the wallet. Verify the result on your signing device. If the wallet has not checked for used addresses, the address may already be in use. If the reply is lost, the wallet may skip an address. This is harmless.
+
+The app remembers the last reservation for each account while the wallet stays open. Choose **New address…** to prepare another reservation. After you reopen the wallet, reserve a new address. The app cannot recover the last one from the account list.
+
 The app runs only its bundled `sigmoid-view` and `sigmoid-wallet` helpers. It uses no `PATH` lookup, sends no input and passes an empty environment. It reads the account list again after account changes and the snapshot after sync.
 
 ### Exchange a saved plan

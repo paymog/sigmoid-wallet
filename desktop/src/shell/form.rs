@@ -28,7 +28,11 @@ pub(super) struct Form {
 
 impl Shell {
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || self.configuring || !matches!(self.state, State::Ready(_)) {
+        if self.saving
+            || self.configuring
+            || self.receiving.is_some()
+            || !matches!(self.state, State::Ready(_))
+        {
             return;
         }
         let mut descriptor = || {
@@ -136,7 +140,7 @@ impl Shell {
                 && let Some(path) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |this, cx| {
-                    let slot = if this.configuring {
+                    let slot = if this.configuring || this.receiving.is_some() {
                         this.current_settings().map(|s| &mut s.cookie)
                     } else {
                         this.form.as_mut().map(|f| &mut f.cookie)

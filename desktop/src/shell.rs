@@ -33,6 +33,7 @@ use crate::backend::{Account, Entry, Family, Record, Scan, trusted_block};
 #[cfg(test)]
 thread_local! {pub static RENDERED:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 mod balances;
+mod receive;
 mod sync;
 use sync::Settings;
 mod form;
@@ -73,6 +74,7 @@ pub struct Shell {
     entry: Option<usize>,
     settings: HashMap<(String, Family), Settings>,
     configuring: bool,
+    receiving: Option<receive::View>,
     cancel: Option<Arc<AtomicBool>>,
     snapshot_load: Option<Task<()>>,
     form: Option<Form>,
@@ -104,6 +106,7 @@ impl Shell {
             entry: None,
             settings: HashMap::new(),
             configuring: false,
+            receiving: None,
             cancel: None,
             snapshot_load: None,
             form: None,
@@ -144,6 +147,8 @@ impl Shell {
         self.form = None;
         self.load = None;
         self.snapshot_load = None;
+        self.receiving = None;
+        self.prompt = None;
         self.account = None;
         self.configuring = false;
         self.state = match (&self.backend, &self.file) {
@@ -336,7 +341,7 @@ impl Shell {
                 let chosen=self.chosen;
                 let shell=cx.entity().downgrade();
                 let sidebar=div().flex().flex_col().w(px(236.)).flex_shrink_0().h_full().border_r_1().border_color(cx.theme().border)
-                    .child(div().p_3().child(Button::new("add").disabled(self.saving).primary().w_full().label("Add account").on_click(cx.listener(|this,_,window,cx|this.add(window,cx)))))
+                    .child(div().p_3().child(Button::new("add").disabled(self.saving || self.receiving.is_some()).primary().w_full().label("Add account").on_click(cx.listener(|this,_,window,cx|this.add(window,cx)))))
                     .child(uniform_list("profiles",rows.len(),move |range,_,cx|{
                         range.map(|i|{
                             let shell=shell.clone();
@@ -392,6 +397,15 @@ fn chain(code: &str) -> &str {
         "hype" => "Hyperliquid",
         other => other,
     }
+}
+
+fn network_name(p: &Profile, family: Family) -> String {
+    let chain = match family {
+        Family::Core => "HyperCore",
+        Family::Evm if p.chain == "hype" => "HyperEVM",
+        _ => chain(&p.chain),
+    };
+    format!("{chain} {}", p.network)
 }
 
 fn value(label: &'static str, text: &str, cx: &App) -> impl IntoElement + use<> {
