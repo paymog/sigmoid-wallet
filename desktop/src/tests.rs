@@ -90,6 +90,12 @@ fn refuses_private_material_only() {
     }
 }
 
+/// Linux refuses to run a file that a process forked by another test still holds open for writing.
+pub fn install(from: &Path, to: &Path) {
+    let status = Command::new("/bin/cp").arg("-p").args([from, to]).status();
+    assert!(status.unwrap().success());
+}
+
 fn root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
 }
@@ -357,10 +363,14 @@ fn refuses_phrase_before_launch(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;
     let wallet = Wallet::new();
     let marker = wallet.dir.join("started");
-    let script = wallet.dir.join("sigmoid-wallet");
+    let script = wallet.dir.join("source");
     fs::write(&script, format!("#!/bin/sh\n: > '{}'\n", marker.display())).unwrap();
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::copy(root().join("sigmoid-view"), wallet.dir.join("sigmoid-view")).unwrap();
+    install(&script, &wallet.dir.join("sigmoid-wallet"));
+    install(
+        &root().join("sigmoid-view"),
+        &wallet.dir.join("sigmoid-view"),
+    );
     let before = fs::read(wallet.file()).unwrap();
     let (handle, _) = show(cx, Backend::in_dir(&wallet.dir), Some(wallet.file()));
     frame(cx, handle, |w, cx| {

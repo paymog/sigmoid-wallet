@@ -417,10 +417,11 @@ mod tests {
             fs::create_dir(&dir).unwrap();
             let dir = dir.canonicalize().unwrap();
             fs::write(dir.join("-wallet.db"), "").unwrap();
-            let reader = dir.join(READER);
-            fs::write(&reader, format!("#!/bin/sh\n{script}\n")).unwrap();
-            fs::set_permissions(&reader, fs::Permissions::from_mode(0o700)).unwrap();
-            fs::hard_link(reader, dir.join(WALLET)).unwrap();
+            let source = dir.join("source");
+            fs::write(&source, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&source, fs::Permissions::from_mode(0o700)).unwrap();
+            crate::tests::install(&source, &dir.join(READER));
+            fs::hard_link(dir.join(READER), dir.join(WALLET)).unwrap();
             Self { dir }
         }
 
