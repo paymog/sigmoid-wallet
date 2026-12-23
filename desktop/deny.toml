@@ -1,0 +1,21 @@
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+
+[advisories]
+unmaintained = "none"
+yanked = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# The app shows no web content, runs no scripts and opens no network connection.
+deny = [
+  "wry", "tao", "webkit2gtk", "webview2-com", "gpui-component-webview",
+  "gpui-shell", "deno_core", "v8", "rquickjs", "boa_engine", "mlua",
+  "reqwest", "hyper", "ureq", "curl", "isahc", "surf", "tungstenite",
+  "rustls", "native-tls", "openssl", "quinn",
+]

@@ -4,6 +4,7 @@
 /usage-check
 /gate-check
 /check
+/desktop/target/
 .env*
 *.psbt
 *.seed

@@ -10,6 +10,16 @@
 
 The [checker](.github/check-capabilities.py) compares network pairs with the wallet and README. It checks dispatch words, including new `import-` and `prepare` routes, and validates evidence names. Review the mode list when adding a route with another naming pattern. `proved` covers only the cited pure decision. Offline review concerns the signing preimage, not the signature provider. Recovery covers discovery or the public snapshot, not local records. Policy applies only to enrolled software signers. Hardware review depends on the device. `none` means no guarantee.
 
+## Desktop app
+
+| Claim | Evidence | Limits |
+| --- | --- | --- |
+| The app can request only a fixed read command | **T** [Boundary tests](desktop/src/backend.rs) capture the arguments, input and environment. The command type has no free-form value. | **A** Other programs of the same user can replace files in a writable bundle. |
+| The bundle has no signer, browser engine or network import | **T** [Bundle inspection](desktop/inspect_bundle.py) and [banned crates](desktop/deny.toml) | **?** The inspection cannot exclude a system library that is loaded at run time. |
+| The view shows the reader's accounts and refusals | **T** [Rendered view tests](desktop/src/tests.rs) | **?** Not tested with a screen reader. |
+
+The app is Rust, so no Bend law covers it.
+
 ## Signing routes
 
 Run `sigmoid CHAIN review --network NETWORK` before `sigmoid CHAIN sign --network NETWORK --approve CODE`. Keep the same options and input. [Approval.authorize](approval.bend) selects rules by the derived signer and the network in verified facts. Only absence of both the signer directory and the legacy file means no enrollment. Otherwise review and signing refuse missing facts, a missing network, malformed or mismatched rules and unmigrated files. The shared log tracks payments and native fees by network-qualified asset ID.
