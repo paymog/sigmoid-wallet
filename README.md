@@ -71,7 +71,7 @@ These examples compare specific workflows. They do not rank wallet security. Sig
 | General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) supports durable nonces for offline signing. | Sigmoid limits EVM calldata to the ERC-20 transfer format. Solana plans use a recent blockhash and need fresh approval after expiry. |
 
 ## What the proofs cover
-+
+
 +See the [verification matrix](VERIFICATION.md) for each payment mode, its proof limits and the checks that still depend on tests or external data.
 
 Bend checks laws over arbitrary inputs and sequences of operations. For example, the Bitcoin input policy must reject a frozen input **and** accept every permitted input list. A function that always refuses would fail the second law.
@@ -636,7 +636,13 @@ Take the result to the offline signer for review. Preparation does not submit it
   ./sigmoid-wallet --db public.db evm-status rent 8545
 ```
 
-The wallet recovers the sender locally and checks the signed fields against the saved plan. If the reply is lost, check status first. Repeat submission with the same bytes only if the transaction is missing and the nonce is free. A successful receipt can change after a reorganization.
+The wallet recovers the sender locally and checks the signed fields against the saved plan. If the reply is lost, check status first. Repeat submission with the same bytes only if the transaction is missing and the nonce is free.
+
+Use any plan name to check the entire nonce family. Both commands check all saved hashes. They list pending hashes or name the plan and hash that confirmed or failed on chain. A failed transaction still consumes the nonce. An unsigned plan stays `prepared`, but you cannot send it once another transaction consumes its nonce.
+
+If the nonce was consumed without a known receipt, the winner is unknown. A node can lack receipts. Contradictory replies leave saved states unchanged. Do not retry on either result. Check status again. A reorganization can remove a winner. The wallet checks the receipts again even if it saved a confirmation.
+
+HyperEVM exposes only the latest nonce. The wallet can report a pending transaction by hash. A missing hash does not rule out a pending payment. The wallet cannot see the full pending pool or detect a change that the node does not report.
 
 To speed up an unconfirmed native payment, ERC-20 transfer or HyperCore deposit, use `evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET`. Always name the original plan first. The wallet keeps its signed transaction and saves a new plan. Only the two fee rates change. Use hex quantities in wei per gas and a total budget in wei.
 
@@ -646,7 +652,7 @@ To speed up an unconfirmed native payment, ERC-20 transfer or HyperCore deposit,
 
 Raise each rate by at least 10% over **every** earlier plan for this nonce. Round up to a whole wei. A zero priority fee must rise to at least one wei. [Geth](https://github.com/ethereum/go-ethereum/blob/9c1288ed3d5ef8ae622091d23e121b2de9d70295/core/txpool/legacypool/list.go#L410-L426) requires both rates to increase and rounds its [default 10% threshold](https://github.com/ethereum/go-ethereum/blob/9c1288ed3d5ef8ae622091d23e121b2de9d70295/core/txpool/legacypool/legacypool.go#L163) down. Nodes can require more and still refuse the replacement.
 
-Review and approve the new request offline. The old approval cannot sign it. Use `evm-submit rent-fast 8545` with the new signed bytes. Check both plan names with `evm-status`. A `nonce conflict` does not tell you which transaction won. Do not retry on that result. Check for a confirmed receipt. A speed-up does not guarantee that the original will lose.
+Review and approve the new request offline. The old approval cannot sign it. Use `evm-submit rent-fast 8545` with the new signed bytes. Check either plan with `evm-status`. A speed-up does not guarantee that the original will lose.
 
 To try to cancel an unconfirmed native payment, token transfer or HyperCore deposit, use `evm-cancel` with the same arguments and fee rules. Name the original even if you prepared a speed-up. This example raises both rates above the example speed-up:
 
