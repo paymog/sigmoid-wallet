@@ -4,6 +4,8 @@ import ./evm-budget.bend as B
 import ./evm-budget-proof.bend as P
 import ../evm/intent.bend as I
 import ../evm/token.bend as T
+import ../evm/encode.bend as Encode
+import ../evm/wire.bend as Wire
 import bend-mathlib@0.8.0.0/nat.bend as N
 
 def same(p: S.Payment, result: S.Payment, tip: I.Octets, price: I.Octets) -> Type:
@@ -23,6 +25,24 @@ def preserve(p, tip, price):
   match p:
     case S.Native{_, I.Transfer{_, _, _, _, _, _, _}}: {==}
     case S.Token{_, T.Payment{_, _, _, _, _, _, _, _}}: {==}
+
+law cancel_fields:
+  for +net: I.Network
+  for +sender: I.Octets
+  for +nonce: I.Octets
+  for +tip: I.Octets
+  for +price: I.Octets
+  for +gas: I.Octets
+  {Encode.fields(S.cancel(net, sender, nonce, tip, price, gas)) ==
+    List.append(&2, Nat, Wire.scalar(I.chain(net)),
+    List.append(&2, Nat, Wire.scalar(nonce),
+    List.append(&2, Nat, Wire.scalar(tip),
+    List.append(&2, Nat, Wire.scalar(price),
+    List.append(&2, Nat, Wire.scalar(gas),
+    148n <> List.append(&2, Nat, sender, [128n, 128n, 192n])))))) : I.Octets}
+
+def cancel_fields(net, sender, nonce, tip, price, gas):
+  {==}
 
 def padding(+y: Nat, +b: Nat, h: N.le(y, 2550n)) ->
   {Nat.add(Nat.sub(2550n, y), Nat.add(9n, Nat.add(y, Nat.mul(256n, b)))) == Nat.add(255n, Nat.mul(256n, Nat.add(9n, b))) : Nat}:

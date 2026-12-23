@@ -205,6 +205,33 @@ class Accounts(unittest.TestCase):
                 db.execute("UPDATE evm_plans SET kind='speed-up',original=? WHERE id='separate'", (parent,))
             self.assertIn(b'Conflicting plans for this nonce: separate', prepare('sep', 'broken').stderr)
 
+    def test_cancel_estimate(self):
+        args = self.create('cancel')
+        replies = {'eth_getCode': '0x', 'eth_estimateGas': '0x5208', 'eth_call': '0x'}
+        self.server.respond = lambda method, params: replies[method] if method in replies else self.respond(method, params)
+        sync = wallet(*args, 'evm-sync', 'alice', self.port, ROOT, '2')
+        self.assertEqual(sync.returncode, 0, sync.stderr)
+        original = wallet(*args, 'evm-prepare', 'alice', self.port, 'rent', OTHER, '0x1', '0x1', '0x100', '0x2000000')
+        self.assertEqual(original.returncode, 0, original.stderr)
+        cancel = (*args, 'evm-cancel', 'rent', self.port, 'stop', '0x2', '0x11a')
+        cost = 25000 * 282
+        replies['eth_estimateGas'] = hex(25000)
+        self.assertIn(b'budget', wallet(*cancel, hex(cost - 1)).stderr)
+        replies['eth_getBalance'] = hex(cost - 1)
+        self.assertIn(b'Insufficient balance', wallet(*cancel, hex(cost)).stderr)
+        replies['eth_getBalance'] = hex(cost)
+        replies['eth_getCode'] = '0x00'
+        self.assertIn(b'Unexpected recipient code', wallet(*cancel, hex(cost)).stderr)
+        replies['eth_getCode'] = '0x'
+        result = wallet(*cancel, hex(cost))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fields = [11155111, 7, 2, 282, 25000, bytes.fromhex(ETH[2:]), 0, b'', []]
+        self.assertEqual(result.stdout.strip(), b'0x02' + rlp.encode(fields).hex().encode())
+        with sqlite3.connect(args[1]) as db:
+            rows = db.execute('SELECT id,original,kind,raw FROM evm_plans ORDER BY id').fetchall()
+        self.assertEqual(rows, [('rent', 'rent', 'original', original.stdout.decode().strip()),
+                                ('stop', 'rent', 'cancellation', result.stdout.decode().strip())])
+
     def test_hyper_moving_head(self):
         def block(height):
             return f'0x{height:064x}'

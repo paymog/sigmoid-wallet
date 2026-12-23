@@ -194,6 +194,57 @@ class EvmSigner(unittest.TestCase):
             with self.subTest(chain=chain):
                 check_policy(self, args, chain)
 
+    def test_cancellation(self):
+        sender = bytes.fromhex(ETH[2:])
+        fee = 21000 * 20
+        notice = b'Sends no funds. If it confirms first, it replaces any other payment with nonce 7.'
+
+        def packet(to=sender, value=0, data=b'', price=20, chain=11155111):
+            return b'0x02' + rlp.encode([chain, 7, 3, price, 21000, to, value, data, []]).hex().encode()
+
+        def ok(result):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip().decode()
+
+        def refused(result, reason):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+            self.assertIn(reason, result.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SIGMOID_HOME=tmp):
+            cancel = packet()
+            for data in [packet(value=1), packet(to=TO)]:
+                result = invoke(SEPOLIA, data)
+                ok(result)
+                self.assertNotIn(b'Sends no funds', result.stderr)
+            call = invoke(SEPOLIA, packet(data=b'\0'))
+            refused(call, b'empty calldata')
+            self.assertNotIn(b'Sends no funds', call.stderr)
+            for price in (10, 15):
+                check_substitution(self, SEPOLIA, packet(TO, 1, price=price), cancel)
+            asset = 'evm:11155111:native'
+            path = Path(tmp) / 'input'
+            path.write_text(f'version 1\nnetwork evm:11155111\nsigner {ETH}\nfee {2 * fee}\n'
+                            f'currency -\nfiat-payment -\nfiat-fee -\napprover -\nasset {asset}\n'
+                            f'action transfer\nrecipients 0x{"ab" * 20}\npayment 0\ndaily {2 * fee}\nsecond -\n')
+            digest = ok(command(['policy', 'enroll', str(path)]))
+            refused(invoke(SEPOLIA, packet(value=1)), b'recipient not allowed')
+            refused(invoke(SEPOLIA, packet(to=TO)), b'recipient not allowed')
+            refused(invoke(SEPOLIA, packet(price=41)), b'fee exceeds cap')
+            self.assertNotEqual(invoke(HYPEREVM, packet(chain=998)).returncode, 0)
+            facts = (f'facts 1\nnetwork evm:11155111\nsigner {ETH}\naction transfer\nasset {asset}\nfee {fee}\n')
+            frame = f'sigmoid-review-v1\nETH:11155111\n{ETH}\n{digest}\n{len(facts)}\n{facts}'.encode()
+            code = hashlib.sha256(frame + cancel).hexdigest()
+            explain = ['policy', 'explain', ETH]
+            self.assertEqual(ok(command([*explain, code], facts.encode())), 'allowed')
+            signed = command([*SEPOLIA, '--approve', code], cancel)
+            ok(signed)
+            self.assertIn(notice, signed.stderr)
+            refused(command([*SEPOLIA, '--approve', code], packet(price=30)), b'Approval mismatch')
+            refused(invoke(SEPOLIA, packet(price=30)), b'daily limit exceeded')
+            refused(command(explain, facts.replace(str(fee), str(21000 * 30)).encode()), b'daily limit exceeded')
+            self.assertEqual(ok(command(['policy', 'usage', ETH])), f'{asset} used {fee} daily {2 * fee}')
+
     def test_approval_binds_key_and_request(self):
         unsigned = text(envelope(FIELDS))
         reviewed = command(['eth', 'review', *SEPOLIA[2:]], unsigned)

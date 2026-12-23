@@ -63,6 +63,7 @@ def operations(chain, kind):
            'export': prepare, 'submit': prefix + '-submit', 'status': prefix + '-status', 'recover': sync}
     if prefix == 'evm':
         ops['replace'] = 'evm-speed-up'
+        ops['cancel'] = 'evm-cancel'
     if chain == 'hyperevm' and kind == 'native':
         ops['deposit'] = 'hyper-deposit'
     return ops

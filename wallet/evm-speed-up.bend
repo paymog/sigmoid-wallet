@@ -90,14 +90,40 @@ def value(p: S.Payment) -> I.Octets:
     case S.Native{_, I.Transfer{_, _, _, _, _, _, amount}}: amount
     case S.Token{_, _}: []
 
-def run(args: List<String>, file: String) -> IO(Unit):
+def saved_nonce(p: S.Payment) -> I.Octets:
+  match p:
+    case S.Native{_, I.Transfer{_, nonce, _, _, _, _, _}}: nonce
+    case S.Token{_, T.Payment{_, nonce, _, _, _, _, _, _}}: nonce
+
+def funded(+candidate: S.Payment, units: Nat, price: I.Octets, funds: I.Octets) -> IO(S.Payment):
+  do IO<S.Payment>:
+    Input.check(B.covers(units, price, value(candidate), funds), "Insufficient balance for value and gas")
+    return candidate
+
+def replace(cancel: Bool, net: I.Network, node: Core.Node, state: Domain.Tag, +sender: String, p: S.Payment, gas: Nat, +tip: I.Octets, +price: I.Octets, budget: I.Octets, funds: I.Octets) -> IO(S.Payment):
+  match cancel:
+    case False{}: funded(S.reprice(p, tip, price), gas, price, funds)
+    case True{}:
+      +call : Pay.Call = Pay.Call{sender, sender, "value", "0x0", Pay.quantity(tip), Pay.quantity(price)}
+      do IO<S.Payment>:
+        addr : I.Octets <- Input.require(I.Octets, D.hex(String.drop(sender, 2n)), "Invalid sender")
+        +units : Nat <- Pay.gas_estimate(node, state, call, 21000n)
+        require(S.decide(True{}, B.covers(units, price, [], budget)))
+        funded(S.Native{sender, S.cancel(net, addr, saved_nonce(p), tip, price, Pay.gas_bytes(units))}, units, price, funds)
+
+def warning(cancel: Bool, parent: String) -> IO(Unit):
+  match cancel:
+    case False{}: IO.pure(Unit, Unit{})
+    case True{}: IO.print_err("Cancellation of plan " ++ parent ++ " is not guaranteed. The original payment can still confirm first. If the cancellation confirms first, you pay its fee.")
+
+def run(+cancel: Bool, args: List<String>, file: String) -> IO(Unit):
   match args:
     case [+parent, port, +id, priority, maximum, budget]:
       do IO<Unit>:
         Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
         +tip : I.Octets <- Pay.number(priority)
         +price : I.Octets <- Pay.number(maximum)
-        limit : I.Octets <- Pay.number(budget)
+        +limit : I.Octets <- Pay.number(budget)
         +db : U32 <- Store.plan(file, parent, "evm_plans")
         Reserve.migrate(db)
         used : String <- Store.scalar(db, "SELECT CAST(count(*) AS TEXT) FROM evm_plans WHERE id=?", [id])
@@ -106,15 +132,15 @@ def run(args: List<String>, file: String) -> IO(Unit):
         +net : I.Network <- E.network(domain)
         +sender : String <- Store.scalar(db, "SELECT sender FROM evm_plans WHERE id=?", [parent])
         +nonce : String <- Store.scalar(db, "SELECT nonce FROM evm_plans WHERE id=?", [parent])
-        Reserve.admit(db, Reserve.chain(net), sender, nonce, id, F.SpeedUp{parent})
+        Reserve.admit(db, Reserve.chain(net), sender, nonce, id, Bool.pick(F.Role, cancel, F.Cancellation{parent}, F.SpeedUp{parent}))
         state : String <- Store.scalar(db, "SELECT state FROM evm_plans WHERE id=?", [parent])
         Input.check(Bool.not(String.starts_with(state, "confirmed")), "The original payment is already confirmed")
         +raw : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [parent])
         +p : S.Payment <- decode(String.starts_with(raw, "erc20:"), net, sender, raw)
-        +units : Nat <- gas(p, nonce)
+        +originalGas : Nat <- gas(p, nonce)
         rows : String <- Store.scalar(db, "SELECT group_concat(raw,',') FROM evm_plans WHERE original=?", [parent])
         prior : List<&2, S.Fees> <- history(String.split(rows, ','), net)
-        require(S.check(prior, units, tip, price, limit))
+        require(S.check(prior, Bool.pick(Nat, cancel, 21000n, originalGas), tip, price, limit))
         root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [parent])
         +node : Core.Node <- E.connect(db, net, port, root)
         +block : String <- E.block(node, "latest")
@@ -124,9 +150,11 @@ def run(args: List<String>, file: String) -> IO(Unit):
         balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.tag(stateTag)])
         text : String <- E.text(Some{balance})
         funds : I.Octets <- Pay.number(text)
-        Input.check(B.covers(units, price, value(p), funds), "Insufficient balance for value and gas")
-        +unsigned : String <- simulate(db, parent, id, net, node, block, S.reprice(p, tip, price))
-        Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind) SELECT ?,name,genesis,sender,nonce,?,?,chain_id,id,'speed-up' FROM evm_plans WHERE id=?", [id, block, unsigned, parent])
+        candidate : S.Payment <- replace(cancel, net, node, stateTag, sender, p, originalGas, tip, price, limit, funds)
+        +unsigned : String <- simulate(db, parent, id, net, node, block, candidate)
+        kind : String = Bool.pick(String, cancel, "cancellation", "speed-up")
+        Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind) SELECT ?,name,genesis,sender,nonce,?,?,chain_id,id,? FROM evm_plans WHERE id=?", [id, block, unsigned, kind, parent])
         Store.finish(db)
+        warning(cancel, parent)
         IO.print(unsigned)
     case _: IO.die(Unit, 2, "Expected ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")

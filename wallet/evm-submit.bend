@@ -99,7 +99,7 @@ def replacement(try: Bool, +db: U32, id: String, +node: Core.Node, +sender: Stri
     case False{}: IO.pure(R.Observation, conflict)
     case True{}:
       do IO<R.Observation>:
-        hashes : String <- Store.scalar(db, "SELECT coalesce(group_concat(a.txid,','),'') FROM evm_plans e JOIN evm_plans p ON e.original=p.original AND p.rowid<e.rowid JOIN evm_attempts a ON a.plan=p.id WHERE e.id=? AND e.kind='speed-up'", [id])
+        hashes : String <- Store.scalar(db, "SELECT coalesce(group_concat(a.txid,','),'') FROM evm_plans e JOIN evm_plans p ON e.original=p.original AND p.rowid<e.rowid JOIN evm_attempts a ON a.plan=p.id WHERE e.id=? AND e.kind IN ('speed-up','cancellation')", [id])
         pending : Bool <- pending_sibling(String.split(hashes, ','), False{}, db, node, sender)
         latest(pending, node, sender, conflict)
 

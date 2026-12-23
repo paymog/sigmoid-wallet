@@ -71,12 +71,16 @@ def request(node: Core.Node, state: Domain.Tag, call: Call, method: String, gas:
     reply : Core.Reply <- Core.request(node, method, [obj, E.tag(state)], 10)
     response(reply, context)
 
-def estimate(node: Core.Node, state: Domain.Tag, call: Call, floor: Nat, price: I.Octets, amount: I.Octets, limit: I.Octets) -> IO(Nat):
+def gas_estimate(node: Core.Node, state: Domain.Tag, call: Call, floor: Nat) -> IO(Nat):
   do IO<Nat>:
     reply : Json.Val <- request(node, state, call, "eth_estimateGas", gas_bytes(Budget.gas_cap()), "Gas estimation failed at limit " ++ Nat.show(Budget.gas_cap()))
     text : String <- E.text(Some{reply})
     xs : I.Octets <- number(text)
-    +gas : Nat <- Input.require(Nat, Budget.gas_limit(floor, xs), "Gas estimate exceeds the transaction cap of " ++ Nat.show(Budget.gas_cap()))
+    Input.require(Nat, Budget.gas_limit(floor, xs), "Gas estimate exceeds the transaction cap of " ++ Nat.show(Budget.gas_cap()))
+
+def estimate(node: Core.Node, state: Domain.Tag, call: Call, floor: Nat, price: I.Octets, amount: I.Octets, limit: I.Octets) -> IO(Nat):
+  do IO<Nat>:
+    +gas : Nat <- gas_estimate(node, state, call, floor)
     require_budget(gas, price, amount, limit)
     return gas
 

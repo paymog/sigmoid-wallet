@@ -63,4 +63,4 @@ def sign(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, network: In
     raw : Octets <- Keys.unhex(String.drop(text, 2n))
     +accepted : Spend.Accepted<Intent.Plan> <- Input.accepted(Spend.Accepted<Intent.Plan>, Spend.decide(raw, network, signer, Deposit.scale()))
     credit(deposit(accepted), signer)
-    approve(Intent.Plan, mode, signer, key, text, own, accepted, Intent.signed)
+    approve(Intent.Plan, mode, signer, key, text, own, Spend.reviewed(accepted), Intent.signed)
