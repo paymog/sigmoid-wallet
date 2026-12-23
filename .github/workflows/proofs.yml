@@ -196,7 +196,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [cli, solana, evm, bitcoin]
+        suite: [cli, routes, solana, evm, bitcoin]
     steps:
       - *checkout
       - uses: actions/download-artifact@v8
@@ -217,12 +217,19 @@ jobs:
             echo "BEND_LIBSODIUM=$PWD/libsodium.so"
           } >> "$GITHUB_ENV"
       - name: Run native CLI and independent wallet checks
-        if: matrix.suite == 'cli'
+        if: matrix.suite == 'cli' || matrix.suite == 'routes'
         run: |
+          tests=(check)
+          for path in test_*.py; do
+            [[ "$path" == test_routes.py ]] || tests+=("${path%.py}")
+          done
+          if [[ '${{ matrix.suite }}' == routes ]]; then
+            tests=(test_routes)
+            python -m unittest rpc_check evm_check sol_check hyper_check tools.test_forward
+          fi
           sudo unshare --net -- sudo -u "$(id -un)" env BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
             BEND_LIBSECP256K1="$BEND_LIBSECP256K1" BEND_LIBSODIUM="$BEND_LIBSODIUM" \
-            "$RUNNER_TEMP/references/bin/python" -m unittest check test_*.py
-          python -m unittest rpc_check evm_check sol_check hyper_check tools.test_forward
+            "$RUNNER_TEMP/references/bin/python" -m unittest "${tests[@]}"
       - name: Install Agave validator
         if: matrix.suite == 'solana'
         shell: bash
@@ -248,7 +255,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/core.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/bitcoin-30.2/bin" >> "$GITHUB_PATH"
       - name: Run node tests with loopback only
-        if: matrix.suite != 'cli'
+        if: matrix.suite != 'cli' && matrix.suite != 'routes'
         run: |
           case '${{ matrix.suite }}' in
             solana) cmd=(python -m unittest validator_check) ;;
