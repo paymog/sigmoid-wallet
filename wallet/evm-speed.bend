@@ -14,6 +14,9 @@ def reprice(p: Payment, tip: I.Octets, price: I.Octets) -> Payment:
     case Token{s, T.Payment{net, nonce, _, _, gas, contract, to, units}}:
       Token{s, T.Payment{net, nonce, tip, price, gas, contract, to, units}}
 
+def cancel(net: I.Network, sender: I.Octets, nonce: I.Octets, tip: I.Octets, price: I.Octets, gas: I.Octets) -> I.Transfer:
+  I.Transfer{I.chain(net), nonce, tip, price, gas, sender, []}
+
 type Fees is Data:
   Fees{tip: I.Octets, price: I.Octets}
 

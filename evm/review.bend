@@ -1,6 +1,7 @@
 import Base
 import ./intent.bend as Intent
 import ../amount.bend as Amount
+import ../decoding.bend as D
 
 def Octets() -> Data:
   Intent.Octets
@@ -11,6 +12,14 @@ def decimal(xs: Octets) -> String:
 def scope(plan: Intent.Plan) -> String:
   Intent.Plan{_, _, network, _} = plan
   Intent.scope(network)
+
+def notice(signer: String, plan: Intent.Plan) -> Maybe<&2, String>:
+  Intent.Plan{_, _, _, Intent.Transfer{_, nonce, _, _, _, to, value}} = plan
+  match value:
+    case Nil{}:
+      Bool.pick(Maybe<&2, String>, String.eq(D.hex_text(signer), "0x" ++ D.hex_encode(to)),
+        Some{"Sends no funds. If it confirms first, it replaces any other payment with nonce " ++ decimal(nonce) ++ "."}, None{})
+    case _: None{}
 
 def lines(hex: Octets -> String, plan: Intent.Plan) -> List<&2, String>:
   Intent.Plan{_, _, +network, t} = plan

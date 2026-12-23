@@ -165,7 +165,9 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
         case Con{"evm-prepare", rest}:
           EvmPay.run(False{}, rest, file)
         case Con{"evm-speed-up", rest}:
-          Speed.run(rest, file)
+          Speed.run(False{}, rest, file)
+        case Con{"evm-cancel", rest}:
+          Speed.run(True{}, rest, file)
         case ["evm-submit", id, port]:
           EvmSubmit.run(True{}, file, id, port)
         case ["evm-status", id, port]:

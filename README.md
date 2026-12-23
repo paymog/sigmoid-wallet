@@ -329,6 +329,8 @@ The signer reserves the payment and fee together before signing. A failed signat
 
 For Ethereum and HyperEVM, the signer counts each signed speed-up as a new payment. It reserves the full amount and maximum fee again. Only one transaction with that nonce can execute on the same chain, but the signer does not discount the other reservations.
 
+A cancellation sends zero to the signing address with no call data. Only this form needs no recipient entry. It still needs a native rule on that network. Each new cancellation reserves its full maximum fee against the rolling daily limit. The fee cap and any fiat limits apply. The second approval threshold compares the payment amount, which is zero, not the fee. For `policy explain`, use the native asset and end the facts after the maximum `fee` line.
+
 For Bitcoin, the signer records the spent `txid:vout` pairs in each new reservation. It recalculates usage from the entries in the window, oldest first. A replacement that spends all the same inputs and only raises the fee adds just the increase. Once the old entry expires, the replacement counts in full.
 
 Two entries conflict if they spend a common input on the same network. If the new transaction includes every input of every earlier conflict in the window, subtract the largest conflicting payment plus fee from its payment plus fee. Count at least zero. Otherwise count the full debit. A child that spends a parent output (CPFP) shares no input with the parent. Both count in full. Older log entries without outpoints always count in full.
@@ -638,6 +640,14 @@ To speed up an unconfirmed native payment, ERC-20 transfer or HyperCore deposit,
 Raise each rate by at least 10% over **every** earlier plan for this nonce. Round up to a whole wei. A zero priority fee must rise to at least one wei. [Geth](https://github.com/ethereum/go-ethereum/blob/9c1288ed3d5ef8ae622091d23e121b2de9d70295/core/txpool/legacypool/list.go#L410-L426) requires both rates to increase and rounds its [default 10% threshold](https://github.com/ethereum/go-ethereum/blob/9c1288ed3d5ef8ae622091d23e121b2de9d70295/core/txpool/legacypool/legacypool.go#L163) down. Nodes can require more and still refuse the replacement.
 
 Review and approve the new request offline. The old approval cannot sign it. Use `evm-submit rent-fast 8545` with the new signed bytes. Check both plan names with `evm-status`. A `nonce conflict` does not tell you which transaction won. Do not retry on that result. Check for a confirmed receipt. A speed-up does not guarantee that the original will lose.
+
+To try to cancel an unconfirmed native payment, token transfer or HyperCore deposit, use `evm-cancel` with the same arguments and fee rules. Name the original even if you prepared a speed-up. This example raises both rates above the example speed-up:
+
+```sh
+./sigmoid-wallet --db public.db evm-cancel rent 8545 rent-stop 0xee6b2800 0xba43b7400 0x47868c0000000
+```
+
+**The original payment can still confirm first.** The new plan sends zero to your own address with the same nonce and no call data. The wallet checks that the address has no code and estimates gas again. If the cancellation confirms first, you pay its fee. Check the address, network, nonce and fee offline. Approve this request separately. Submit its signed bytes with `evm-submit rent-stop 8545`. Check `evm-status` for each plan. A confirmed cancellation does not mean the original payment succeeded.
 
 For a deposit, use the same `evm-submit` and `evm-status` commands. After confirmation, use `hyper-sync NAME PORT 0` with the HyperCore proxy to check the spot credit.
 

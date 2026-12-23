@@ -43,6 +43,17 @@ def native(signer: String, +p: I.Plan, scale: Nat) -> I.Parse(Accepted<I.Plan>):
   finish(I.Plan, cost(gas, cap), Address.review(D.hex_encode, p), p, Review.scope(p), I.preimage(p), signer, id, ":native", to, value,
     Bool.not(deposit(p)) || Deposit.valid(value, scale))
 
+def project(notice: Maybe<&2, String>, accepted: Accepted<I.Plan>) -> Accepted<I.Plan>:
+  match notice:
+    case None{}: accepted
+    case Some{warning}:
+      Accepted{p, scope, lines, preimage, F.Facts{net, signer, action, asset, _, fee}} = accepted
+      Accepted{p, scope, warning <> lines, preimage, F.Facts{net, signer, action, asset, [], fee}}
+
+def reviewed(+accepted: Accepted<I.Plan>) -> Accepted<I.Plan>:
+  Accepted{p, _, _, _, F.Facts{_, signer, _, _, _, _}} = accepted
+  project(Review.notice(signer, p), accepted)
+
 def token(signer: String, +p: T.Payment) -> I.Parse(Accepted<T.Payment>):
   T.Payment{+net, _, _, cap, gas, contract, to, value} = p
   finish(T.Payment, cost(gas, cap), Some{T.lines(~D.hex_encode, p)}, p, T.scope(net), T.raw(p), signer, I.chain(net), ":erc20:" ++ D.hex_encode(contract), to, value, True{})

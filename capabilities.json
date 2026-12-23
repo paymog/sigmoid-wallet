@@ -28,6 +28,7 @@
         "bump",
         "combine",
         "cpfp",
+        "evm-cancel",
         "evm-prepare",
         "evm-speed-up",
         "evm-status",
@@ -251,6 +252,7 @@
         "submit": "evm-submit",
         "status": "evm-status",
         "replace": "evm-speed-up",
+        "cancel": "evm-cancel",
         "recover": "evm-sync"
       },
       "safety": {
@@ -279,6 +281,7 @@
         "submit": "evm-submit",
         "status": "evm-status",
         "replace": "evm-speed-up",
+        "cancel": "evm-cancel",
         "recover": "evm-sync"
       },
       "safety": {
@@ -309,6 +312,7 @@
         "submit": "evm-submit",
         "status": "evm-status",
         "replace": "evm-speed-up",
+        "cancel": "evm-cancel",
         "recover": "evm-sync"
       },
       "safety": {
@@ -338,6 +342,7 @@
         "submit": "evm-submit",
         "status": "evm-status",
         "replace": "evm-speed-up",
+        "cancel": "evm-cancel",
         "recover": "evm-sync"
       },
       "safety": {
