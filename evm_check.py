@@ -1,12 +1,14 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 from threading import Thread
 import unittest
 
 from eth_utils import keccak
+import rlp
 
 from check import BINARY, invoke
 from test_profiles import ETH, PATH
@@ -119,6 +121,224 @@ class Accounts(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(message, result.stderr)
 
+    def test_nonce_families(self):
+        args = self.create('families', 'hype', 'testnet')
+        self.chain = '0x3e6'
+        nonce = 7
+
+        def respond(method, params):
+            if method == 'eth_getTransactionReceipt' and params[0] == TX:
+                return self.respond(method, params)
+            replies = {'eth_getCode': '0x', 'eth_estimateGas': '0x5208', 'eth_call': '0x',
+                       'eth_getTransactionCount': hex(nonce), 'eth_getTransactionReceipt': None,
+                       'eth_getTransactionByHash': None}
+            if method == 'eth_sendRawTransaction':
+                return '0x' + keccak(hexstr=params[0]).hex()
+            return replies[method] if method in replies else self.respond(method, params)
+
+        self.server.respond = respond
+
+        def sync(name):
+            result = wallet(*args, 'evm-sync', name, self.port, ROOT, '2')
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        def prepare(name, plan):
+            return wallet(*args, 'evm-prepare', name, self.port, plan, OTHER, '0x1', '0x1', '0x100', '0x2000000')
+
+        sync('alice')
+        raw = '0x02' + rlp.encode([998, 7, 1, 256, 21000, bytes.fromhex(OTHER[2:]), 1, b'', []]).hex()
+        signed = invoke(['hype', 'sign', '--network', 'testnet'], raw.encode())
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        packet = signed.stdout.decode().strip()
+        txid = '0x' + keccak(hexstr=packet).hex()
+        db = sqlite3.connect(args[1])
+        self.addCleanup(db.close)
+        # v0.2.0 allowed the same sender and nonce under different trusted blocks.
+        with db:
+            db.execute("CREATE TABLE evm_plans(id TEXT PRIMARY KEY,name TEXT,genesis TEXT,sender TEXT,nonce TEXT,block TEXT,raw TEXT,state TEXT DEFAULT 'prepared',UNIQUE(genesis,sender,nonce))")
+            db.execute('CREATE TABLE evm_attempts(plan TEXT PRIMARY KEY,txid TEXT UNIQUE,signed TEXT)')
+            db.execute("INSERT INTO evm_plans VALUES('rent','alice',?,?,'7',?,?,'submitted')",
+                       (ROOT, ETH.lower(), TIP, raw))
+            db.execute("INSERT INTO evm_attempts VALUES('rent',?,?)", (txid, packet))
+        self.assertIn(b'reserved by plan rent', prepare('alice', 'duplicate').stderr)
+        speed = ('evm-speed-up', 'rent', self.port, 'faster')
+        for tip, price in ((1, 282), (2, 281)):
+            self.assertIn(b'10%', wallet(*args, *speed, hex(tip), hex(price), '0x2000000').stderr)
+        result = wallet(*args, 'create', 'bob', 'hype', '--network', 'testnet', ETH, '--path', PATH)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = wallet(*args, 'evm-sync', 'bob', self.port, TIP, '2')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'reserved by plan rent', prepare('bob', 'alias').stderr)
+        with db:
+            db.execute("INSERT INTO evm_plans VALUES('other','bob',?,?,'7',?,?,'prepared')",
+                       (TIP, ETH.lower(), TIP, raw))
+        old = db.execute('SELECT * FROM evm_plans ORDER BY id').fetchall()
+        nonce = 8
+        sync('alice')
+        failed = prepare('alice', 'rent')
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(db.execute('SELECT * FROM evm_plans ORDER BY id').fetchall(), old)
+        saved = prepare('alice', 'next')
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        self.assertEqual(db.execute("SELECT id,name,genesis,sender,nonce,block,raw,state FROM evm_plans WHERE nonce='7' ORDER BY id").fetchall(), old)
+        self.assertEqual(db.execute('SELECT * FROM evm_attempts').fetchall(), [('rent', txid, packet)])
+        nonce = 7
+        sync('alice')
+        conflict = prepare('alice', 'unrelated')
+        self.assertNotEqual(conflict.returncode, 0)
+        self.assertIn(b'rent', conflict.stderr)
+        self.assertIn(b'other', conflict.stderr)
+        self.assertIn(b'Conflicting plans', wallet(*args, *speed, '0x2', '0x11a', '0x2000000').stderr)
+        retry = subprocess.run([BINARY.with_name('sigmoid-wallet'), *args, 'evm-submit', 'rent', self.port],
+                               input=signed.stdout, capture_output=True, timeout=10)
+        self.assertEqual(retry.stdout, f'{txid} submitted\n'.encode(), retry.stderr)
+        self.assertIn(('eth_sendRawTransaction', [packet]), self.server.calls)
+        self.chain = '0xaa36a7'
+        result = wallet(*args, 'create', 'sep', 'eth', '--network', 'sepolia', ETH, '--path', PATH)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sync('sep')
+        other = prepare('sep', 'separate')
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertIn(b'reserved by plan separate', prepare('sep', 'again').stderr)
+        for parent in ('gone', 'rent'):
+            with db:
+                db.execute("UPDATE evm_plans SET kind='speed-up',original=? WHERE id='separate'", (parent,))
+            self.assertIn(b'Conflicting plans for this nonce: separate', prepare('sep', 'broken').stderr)
+
+    def test_family_observations(self):
+        args = self.create('observations')
+        replies = {'eth_getCode': '0x', 'eth_estimateGas': '0x5208', 'eth_call': '0x'}
+        self.server.respond = lambda method, params: replies[method] if method in replies else self.respond(method, params)
+
+        def ok(*command):
+            result = wallet(*args, *command)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        ok('evm-sync', 'alice', self.port, ROOT, '2')
+        raw = ok('evm-prepare', 'alice', self.port, 'rent', OTHER, '0x1', '0x1', '0x100', '0x2000000')
+        fast = ok('evm-speed-up', 'rent', self.port, 'fast', '0x2', '0x11a', '0x2000000')
+        db = sqlite3.connect(args[1])
+        self.addCleanup(db.close)
+        with db:
+            db.execute('CREATE TABLE evm_attempts(plan TEXT PRIMARY KEY,txid TEXT UNIQUE,signed TEXT)')
+            for name, data in [('rent', raw), ('fast', fast)]:
+                signed = invoke(['eth', 'sign', '--network', 'sepolia'], data).stdout.decode().strip()
+                txid = '0x' + keccak(hexstr=signed).hex()
+                db.execute('INSERT INTO evm_attempts VALUES(?,?,?)', (name, txid, signed))
+        first, second = [r[0] for r in db.execute('SELECT txid FROM evm_attempts ORDER BY rowid')]
+        posts = []
+        reads = []
+        pending = {}
+        head = '0x' + 'ab' * 32
+
+        def replay(method, params):
+            if method == 'eth_getBlockByNumber' and params[0] == 'latest':
+                return dict(hash=TIP, number='0x1')
+            if method == 'eth_getBlockByNumber' and params[0] == '0x2':
+                return dict(hash=head, number='0x2')
+            if method == 'eth_getTransactionReceipt':
+                reads.append(params[0])
+                if delayed and len(reads) <= 2:
+                    return None
+                return receipts.get(params[0])
+            if method == 'eth_getTransactionByHash':
+                return pending.get(params[0])
+            if method == 'eth_getTransactionCount':
+                return hex(8 if params[-1] == 'pending' and pending else nonce)
+            if method == 'eth_sendRawTransaction':
+                posts.append(params[0])
+                return second
+            return self.respond(method, params)
+
+        def states():
+            return dict(db.execute('SELECT id,state FROM evm_plans'))
+
+        def refused():
+            before = states()
+            proc = subprocess.run([BINARY.with_name('sigmoid-wallet'), *args, 'evm-submit', 'fast', self.port],
+                                  capture_output=True, input=signed.encode(), timeout=10)
+            self.assertNotEqual(proc.returncode, 0, proc)
+            self.assertIn(b'status is unknown', proc.stderr)
+            self.assertEqual(states(), before)
+            self.assertEqual(posts, [])
+
+        self.server.respond = replay
+        receipt = dict(transactionHash=first, blockHash=head, blockNumber='0x2', status='0x1', **{'from': ETH})
+        delayed, nonce = False, 8
+        receipts = {first: receipt, second: dict(receipt, transactionHash=second)}
+        refused()
+        for bad in [{'from': OTHER}, {'transactionHash': second}, {'blockHash': TIP}]:
+            receipts = {first: {**receipt, **bad}}
+            refused()
+        nonce = 7
+        receipts = {first: receipt}
+        refused()
+        receipts = {}
+        self.canonical = head
+        refused()
+        self.canonical = TIP
+        for item in [dict(hash=second, blockHash=None, **{'from': ETH}),
+                     dict(hash=first, blockHash=None, **{'from': OTHER})]:
+            pending[first] = item
+            refused()
+        nonce = 6
+        pending[first] = dict(hash=first, blockHash=None, **{'from': ETH})
+        premature = subprocess.run([BINARY.with_name('sigmoid-wallet'), *args, 'evm-submit', 'fast', self.port],
+                                   capture_output=True, input=signed.encode(), timeout=10)
+        self.assertIn(b'nonce conflict', premature.stdout, premature.stderr)
+        self.assertEqual(posts, [])
+        nonce = 7
+        pending = {tx: dict(hash=tx, blockHash=None, **{'from': ETH}) for tx in (first, second)}
+        response = ok('evm-status', 'rent', self.port)
+        self.assertIn(first.encode(), response)
+        self.assertIn(second.encode(), response)
+        self.assertEqual(states(), {'rent': 'pending', 'fast': 'pending'})
+        pending = {}
+        receipts = {first: receipt}
+        nonce = 8
+        with db:
+            db.execute("CREATE TRIGGER crash AFTER UPDATE OF state ON evm_plans WHEN NEW.id='fast' BEGIN SELECT RAISE(ROLLBACK,'interrupted save'); END")
+        interrupted = wallet(*args, 'evm-status', 'fast', self.port)
+        self.assertNotEqual(interrupted.returncode, 0)
+        self.assertEqual(states(), {'rent': 'pending', 'fast': 'pending'})
+        with db:
+            db.execute('DROP TRIGGER crash')
+        delayed = True
+        reads.clear()
+        result = ok('evm-status', 'fast', self.port)
+        self.assertIn(first.encode() + b' confirmed at 2 ', result)
+        self.assertIn(b'plan rent', result)
+        self.assertEqual(reads, [second, first] * 2)
+        self.assertEqual(states(), {'rent': 'confirmed at 2 ' + head, 'fast': 'nonce conflict'})
+
+    def test_cancel_estimate(self):
+        args = self.create('cancel')
+        replies = {'eth_getCode': '0x', 'eth_estimateGas': '0x5208', 'eth_call': '0x'}
+        self.server.respond = lambda method, params: replies[method] if method in replies else self.respond(method, params)
+        sync = wallet(*args, 'evm-sync', 'alice', self.port, ROOT, '2')
+        self.assertEqual(sync.returncode, 0, sync.stderr)
+        original = wallet(*args, 'evm-prepare', 'alice', self.port, 'rent', OTHER, '0x1', '0x1', '0x100', '0x2000000')
+        self.assertEqual(original.returncode, 0, original.stderr)
+        cancel = (*args, 'evm-cancel', 'rent', self.port, 'stop', '0x2', '0x11a')
+        cost = 25000 * 282
+        replies['eth_estimateGas'] = hex(25000)
+        self.assertIn(b'budget', wallet(*cancel, hex(cost - 1)).stderr)
+        replies['eth_getBalance'] = hex(cost - 1)
+        self.assertIn(b'Insufficient balance', wallet(*cancel, hex(cost)).stderr)
+        replies['eth_getBalance'] = hex(cost)
+        replies['eth_getCode'] = '0x00'
+        self.assertIn(b'Unexpected recipient code', wallet(*cancel, hex(cost)).stderr)
+        replies['eth_getCode'] = '0x'
+        result = wallet(*cancel, hex(cost))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        fields = [11155111, 7, 2, 282, 25000, bytes.fromhex(ETH[2:]), 0, b'', []]
+        self.assertEqual(result.stdout.strip(), b'0x02' + rlp.encode(fields).hex().encode())
+        with sqlite3.connect(args[1]) as db:
+            rows = db.execute('SELECT id,original,kind,raw FROM evm_plans ORDER BY id').fetchall()
+        self.assertEqual(rows, [('rent', 'rent', 'original', original.stdout.decode().strip()),
+                                ('stop', 'rent', 'cancellation', result.stdout.decode().strip())])
+
     def test_hyper_moving_head(self):
         def block(height):
             return f'0x{height:064x}'
@@ -186,6 +406,15 @@ class Accounts(unittest.TestCase):
             nonce = 7
             signed = invoke(['hype', 'sign', '--network', 'testnet'], ok(*prepare))
             self.assertEqual(signed.returncode, 0, signed.stderr)
+            if not token:
+                ok('evm-token', 'alice', self.port, 'coin', '0x' + 'ab' * 20, '6')
+                collision = wallet(*args, 'evm-token-prepare', 'alice', self.port, 'token', 'coin', *prepare[4:])
+                self.assertIn(b'reserved by plan rent', collision.stderr)
+                with sqlite3.connect(args[1]) as db:
+                    self.assertFalse(db.execute("SELECT 1 FROM sqlite_master WHERE name='token_plans'").fetchone())
+            else:
+                collision = wallet(*args, 'evm-prepare', 'alice', self.port, 'native', *prepare[5:])
+                self.assertIn(b'reserved by plan rent', collision.stderr)
 
             def submit():
                 return subprocess.run([BINARY.with_name('sigmoid-wallet'), *args, 'evm-submit', 'rent', self.port],
@@ -202,10 +431,13 @@ class Accounts(unittest.TestCase):
             self.assertIn(b' pending', submit().stdout)
             self.assertEqual(posts, [signed.stdout.decode().strip()])
             pending = False
-            self.assertIn(b' missing', ok('evm-status', 'rent', self.port))
+            self.assertIn(b' missing; pending pool unknown', ok('evm-status', 'rent', self.port))
             self.assertIn(b' submitted', submit().stdout)
             self.assertEqual(posts, [signed.stdout.decode().strip()] * 2)
             confirmed = True
+            inconsistent = wallet(*args, 'evm-status', 'rent', self.port)
+            self.assertIn(b'status is unknown', inconsistent.stderr)
+            nonce = 8
             self.assertIn(b' confirmed at ', ok('evm-status', 'rent', self.port))
 
         self.assertNotIn(('eth_getBlockByNumber', ['0x0', False]), self.server.calls)

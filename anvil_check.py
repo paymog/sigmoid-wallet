@@ -14,6 +14,7 @@ import rlp
 
 from check import BINARY, PHRASE, check_substitution, invoke
 from test_profiles import ETH, PATH
+from test_results import view
 from test_wallet import wallet
 
 TO = '0x' + '12' * 20
@@ -114,6 +115,15 @@ class Anvil(unittest.TestCase):
         for address, reason in [(TO, b'Unexpected recipient code'), (system, b'Use hyper-deposit')]:
             self.assertIn(reason, self.refused('evm-prepare', *deposit[1:], address, hex(amount), *fees))
         unsigned = self.ok(*deposit, hex(amount), *fees)
+        faster = self.ok('evm-speed-up', 'rent', self.port, 'faster', hex(2 * TIP), hex(2 * CAP), hex(2 * CAP * 50000))
+        fields = rlp.decode(bytes.fromhex(unsigned.decode()[4:]))
+        fields[2:4] = [2 * TIP, 2 * CAP]
+        self.assertEqual(faster.strip(), b'0x02' + rlp.encode(fields).hex().encode())
+        cancel = self.ok('evm-cancel', 'rent', self.port, 'stop', hex(3 * TIP), hex(3 * CAP), hex(3 * CAP * 21000))
+        stop = invoke(['hype', 'sign', '--network', 'testnet'], cancel)
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        self.assertIn(b'Sends no funds', stop.stderr)
+        self.assertNotIn(b'HyperCore spot account', stop.stderr)
         signed = invoke(['hype', 'sign', '--network', 'testnet'], unsigned)
         self.assertEqual(signed.returncode, 0, signed.stderr)
         self.assertIn(f'HyperCore spot account of the signing address: {ETH}'.encode(), signed.stderr)
@@ -126,6 +136,21 @@ class Anvil(unittest.TestCase):
         self.assertGreater(int(receipt['gasUsed'], 16), 21000)
         self.assertEqual(receipt['to'], system)
         self.assertEqual(int(receipt['logs'][0]['topics'][0], 16), amount)
+        winner = self.ok('evm-status', 'rent', self.port)
+        self.assertIn(b'plan rent', winner)
+        self.assertEqual(self.ok('evm-status', 'faster', self.port), winner)
+        plan = self.plan('stop')
+        self.assertEqual(plan['state'], 'prepared')
+        denied = subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'submit-plan', '1', 'stop',
+                                 plan['identity'], 'alice', 'testnet', self.port],
+                                capture_output=True, input=stop.stdout, timeout=20)
+        self.assertNotEqual(denied.returncode, 0)
+        self.assertEqual(json.loads(denied.stdout)['error']['message'], winner.decode().strip())
+        self.assertEqual(self.submit(stop.stdout, plan='stop').stdout, winner)
+        self.assertEqual(self.ok('evm-status', 'stop', self.port), winner)
+        self.assertFalse(self.plan('stop')['confirmed'])
+        self.assertIn(b'already confirmed', self.refused('evm-speed-up', 'rent', self.port, 'third',
+                      hex(3 * TIP), hex(3 * CAP), hex(3 * CAP * 50000)))
 
     def test_eth_refuses_deposit(self):
         self.start('eth', 'sepolia', 11155111)
@@ -226,9 +251,14 @@ class Anvil(unittest.TestCase):
         self.assertEqual(self.rpc('eth_getTransactionCount', ETH, 'pending'), '0x0')
         return result.stdout
 
-    def submit(self, data, port=None):
-        return subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'evm-submit', 'rent', port or self.port],
+    def submit(self, data, port=None, plan='rent'):
+        return subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'evm-submit', plan, port or self.port],
                               input=data, capture_output=True, timeout=20)
+
+    def plan(self, name):
+        doc = json.loads(view(*self.args, 'plan', name).stdout)
+        self.assertTrue(doc['ok'], doc)
+        return doc['result']
 
     def status(self):
         return self.ok('evm-status', 'rent', self.port).decode().strip()
@@ -274,10 +304,132 @@ class Anvil(unittest.TestCase):
         self.assertNotIn('confirmed', self.status())
         self.assertNotIn(txid.encode(), self.sync())
         self.rpc('anvil_dropAllTransactions')
-        self.assertEqual(self.status(), txid + ' missing')
+        caveat = '; pending pool unknown' if chain == 'hype' else ''
+        self.assertEqual(self.status(), txid + ' missing' + caveat)
         self.assertEqual(self.rpc('eth_getBlockByNumber', 'pending', False)['transactions'], [])
         self.assertEqual(self.submit(signed).stdout.decode().strip(), txid + ' submitted')
         self.assertEqual(self.rpc('eth_getRawTransactionByHash', txid), '0x' + raw.hex())
+
+    def speed_up(self, original, gas):
+        args = ['eth', 'sign', '--network', 'sepolia']
+        signed = invoke(args, original)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        first = self.submit(signed.stdout)
+        self.assertTrue(first.stdout.endswith(b' submitted\n'), first.stderr)
+        tip, price = TIP * 11 // 10, CAP * 11 // 10
+        cmd = ('evm-speed-up', 'rent', self.port, 'faster')
+        fees = (hex(tip), hex(price), hex(price * gas))
+        for low in [(hex(tip - 1), *fees[1:]), (fees[0], hex(price - 1), fees[2])]:
+            self.assertIn(b'10%', self.refused(*cmd, *low))
+        self.assertIn(b'budget', self.refused(*cmd, *fees[:2], hex(price * gas - 1)))
+        self.assertIn(b'budget', self.refused(*cmd, hex(tip), hex(2**256 - 1), hex(2**256 - 1)))
+        self.assertIn(b'No plan', self.refused(cmd[0], 'unknown', *cmd[2:], *fees))
+        faster = self.ok(*cmd, *fees)
+        prefix = b'erc20:0x02' if original.startswith(b'erc20:') else b'0x02'
+        fields = rlp.decode(bytes.fromhex(original.removeprefix(prefix).decode()))
+        fields[2:4] = [tip, price]
+        self.assertEqual(faster.strip(), prefix + rlp.encode(fields).hex().encode())
+        self.assertIn(b'original plan', self.refused(cmd[0], 'faster', self.port, 'third', *fees))
+        self.assertIn(b'10%', self.refused(*cmd[:3], 'third', *fees))
+        check_substitution(self, args, original, faster)
+        replacement = invoke(args, faster)
+        self.assertEqual(replacement.returncode, 0, replacement.stderr)
+        self.assertIn(f'Total fee bound: {price * gas} wei'.encode(), replacement.stderr)
+        self.assertNotEqual(self.submit(signed.stdout, plan='faster').returncode, 0)
+        posts = []
+
+        def drop(method, *params):
+            result = self.rpc(method, *params)
+            if method == 'eth_sendRawTransaction':
+                posts.append(result)
+                return None
+            return {'result': result}
+
+        with proxy(drop) as port:
+            lost = self.submit(replacement.stdout, port, 'faster')
+            self.assertNotEqual(lost.returncode, 0, lost)
+            retry = self.submit(replacement.stdout, port, 'faster')
+            self.assertTrue(retry.stdout.endswith(b' pending\n'), retry)
+            self.assertEqual(posts, [retry.stdout.split()[0].decode()])
+        self.rpc('evm_mine')
+        self.assertIn(posts[0].encode() + b' confirmed at ', self.ok('evm-status', 'faster', self.port))
+        conflict = self.ok('evm-status', 'faster', self.port)
+        self.assertIn(b'plan faster', conflict)
+        self.assertEqual(self.ok('evm-status', 'rent', self.port), conflict)
+        self.assertEqual(self.submit(signed.stdout).stdout, conflict)
+        self.assertIn(b'Stale nonce', self.refused(*cmd[:3], 'third', hex(2 * tip), hex(2 * price), hex(2 * price * gas)))
+
+    def test_native_speed_up(self):
+        self.start('eth', 'sepolia', 11155111)
+        original = self.ok(*self.prepare())
+        self.assertIn(b'Insufficient balance', self.refused('evm-speed-up', 'rent', self.port, 'faster',
+                      hex(2 * TIP), hex(2 * CAP), hex(2 * CAP * 21000)))
+        self.rpc('anvil_setBalance', ETH, hex(VALUE + 2 * CAP * 21000))
+        self.rpc('evm_mine')
+        self.speed_up(original, 21000)
+        self.assertEqual(int(self.rpc('eth_getBalance', TO, 'latest'), 16), VALUE)
+
+    def token_plan(self):
+        self.start('eth', 'sepolia', 11155111)
+        # Return one for balance queries. Record the transfer amount and return true.
+        self.rpc('anvil_setCode', TO, '0x60003560e01c63a9059cbb14601957600160005260206000f35b602435600055600160005260206000f3')
+        self.rpc('evm_mine')
+        self.sync()
+        self.ok('evm-token', 'alice', self.port, 'coin', TO, '-')
+        return self.ok('evm-token-prepare', 'alice', self.port, 'rent', 'coin', ETH,
+                       '0x1', hex(TIP), hex(CAP), hex(CAP * 100000))
+
+    def test_token_speed_up(self):
+        self.speed_up(self.token_plan(), 100000)
+        self.assertEqual(int(self.rpc('eth_getStorageAt', TO, '0x0', 'latest'), 16), 1)
+
+    def cancellation(self, original):
+        args = ['eth', 'sign', '--network', 'sepolia']
+        signed = invoke(args, original)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        first = self.submit(signed.stdout)
+        self.assertTrue(first.stdout.endswith(b' submitted\n'), first.stderr)
+        cmd = ('evm-cancel', 'rent', self.port, 'stop')
+        tip, cap = TIP * 11 // 10, CAP * 11 // 10
+        fees = hex(tip), hex(cap), hex(cap * 21000)
+        self.assertIn(b'10%', self.refused(*cmd, hex(tip - 1), *fees[1:]))
+        self.assertIn(b'budget', self.refused(*cmd, *fees[:2], hex(cap * 21000 - 1)))
+        result = wallet(*self.args, *cmd, *fees)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'Cancellation of plan rent is not guaranteed', result.stderr)
+        self.assertIn(b'you pay its fee', result.stderr)
+        fields = [11155111, 0, tip, cap, 21000, bytes.fromhex(ETH[2:]), 0, b'', []]
+        self.assertEqual(result.stdout.strip(), b'0x02' + rlp.encode(fields).hex().encode())
+        self.assertIn(b'10%', self.refused('evm-speed-up', 'rent', self.port, 'again', *fees))
+        wrong = invoke([*args, '--path', "m/44'/60'/0'/0/1"], result.stdout)
+        self.assertEqual(wrong.returncode, 0, wrong.stderr)
+        self.assertIn(b'Wrong signer', self.submit(wrong.stdout, plan='stop').stderr)
+        stop = invoke(args, result.stdout)
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        before = int(self.rpc('eth_getBalance', ETH, 'latest'), 16)
+        sent = self.submit(stop.stdout, plan='stop')
+        self.assertTrue(sent.stdout.endswith(b' submitted\n'), sent.stderr)
+        self.rpc('evm_mine')
+        txid = sent.stdout.split()[0]
+        self.assertIn(txid + b' confirmed at ', self.ok('evm-status', 'stop', self.port))
+        receipt = self.rpc('eth_getTransactionReceipt', txid.decode())
+        fee = int(receipt['gasUsed'], 16) * int(receipt['effectiveGasPrice'], 16)
+        self.assertGreater(fee, 0)
+        self.assertEqual(int(self.rpc('eth_getBalance', ETH, 'latest'), 16), before - fee)
+        conflict = self.ok('evm-status', 'stop', self.port)
+        self.assertIn(b'plan stop', conflict)
+        self.assertEqual(self.ok('evm-status', 'rent', self.port), conflict)
+        self.assertEqual(self.submit(signed.stdout).stdout, conflict)
+        self.assertIn(b'Stale nonce', self.refused(*cmd[:3], 'again', hex(2 * tip), hex(2 * cap), hex(2 * cap * 21000)))
+
+    def test_native_cancellation(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.cancellation(self.ok(*self.prepare()))
+        self.assertEqual(int(self.rpc('eth_getBalance', TO, 'latest'), 16), 0)
+
+    def test_token_cancellation(self):
+        self.cancellation(self.token_plan())
+        self.assertEqual(int(self.rpc('eth_getStorageAt', TO, '0x0', 'latest'), 16), 0)
 
     def test_token_storage_gas(self):
         self.start('eth', 'sepolia', 11155111)
@@ -411,10 +563,61 @@ class Anvil(unittest.TestCase):
     def test_hyperevm_mainnet_id(self):
         self.lifecycle('hype', 'mainnet', 999)
 
+    def test_family_reorg(self):
+        signed = self.payment('eth', 'sepolia', 11155111)
+        self.rpc('anvil_setBalance', ETH, hex(VALUE + CAP * 42000))
+        self.rpc('evm_mine')
+        unsigned = self.ok('evm-speed-up', 'rent', self.port, 'fast', hex(2 * TIP), hex(2 * CAP), hex(CAP * 42000))
+        fast = invoke(['eth', 'sign', '--network', 'sepolia'], unsigned).stdout
+        snapshot = self.rpc('evm_snapshot')
+        original = self.submit(signed).stdout.split()[0]
+        self.assertEqual(self.ok('evm-status', 'fast', self.port), b'fast unsigned; pending ' + original + b'\n')
+        self.rpc('evm_mine')
+        first = self.submit(fast, plan='fast').stdout
+        self.assertIn(original + b' confirmed at ', first)
+        self.assertIn(b'plan rent', first)
+        self.assertTrue(self.plan('rent')['confirmed'])
+        self.assertFalse(self.plan('fast')['confirmed'])
+
+        def hide(method, *params):
+            if method in ('eth_getTransactionReceipt', 'eth_getTransactionByHash'):
+                return {'result': None}
+            return {'result': self.rpc(method, *params)}
+
+        with proxy(hide) as port:
+            for name, data in [('fast', fast), ('rent', signed)]:
+                self.assertIn(b'nonce conflict: nonce consumed; winner unknown', self.submit(data, port, name).stdout)
+        self.assertEqual(self.ok('evm-status', 'fast', self.port), first)
+        self.assertTrue(self.rpc('evm_revert', snapshot))
+        self.rpc('anvil_dropAllTransactions')
+        self.assertIn(b' missing', self.ok('evm-status', 'fast', self.port))
+        self.assertFalse(self.plan('rent')['confirmed'])
+        snapshot = self.rpc('evm_snapshot')
+        sent = self.submit(fast, plan='fast')
+        self.assertIn(b' submitted', sent.stdout, sent.stderr)
+        self.rpc('evm_mine')
+        second = self.submit(signed).stdout
+        self.assertIn(sent.stdout.split()[0] + b' confirmed at ', second)
+        self.assertIn(b'plan fast', second)
+        self.assertTrue(self.plan('fast')['confirmed'])
+        self.assertFalse(self.plan('rent')['confirmed'])
+
+        self.assertTrue(self.rpc('evm_revert', snapshot))
+        self.rpc('anvil_dropAllTransactions')
+        signer = Account.from_mnemonic(PHRASE, account_path=PATH)
+        foreign = signer.sign_transaction(dict(type=2, chainId=11155111, nonce=0, gas=21000, to=TO,
+            value=1, maxFeePerGas=CAP, maxPriorityFeePerGas=TIP))
+        self.rpc('eth_sendRawTransaction', '0x' + foreign.raw_transaction.hex())
+        self.rpc('evm_mine')
+        for name, data in [('fast', fast), ('rent', signed)]:
+            response = self.submit(data, plan=name)
+            self.assertIn(b'nonce conflict: nonce consumed; winner unknown', response.stdout, response.stderr)
+            self.assertFalse(self.plan(name)['confirmed'])
+
     def test_conflict(self):
         signed = self.payment('eth', 'sepolia', 11155111)
         self.rpc('anvil_setNonce', ETH, '0x1')
-        self.assertTrue(self.submit(signed).stdout.endswith(b' nonce conflict\n'))
+        self.assertIn(b'nonce conflict: nonce consumed; winner unknown', self.submit(signed).stdout)
         self.assertEqual(self.rpc('eth_getBlockByNumber', 'pending', False)['transactions'], [])
 
     def test_reverted_execution(self):

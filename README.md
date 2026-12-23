@@ -71,7 +71,7 @@ These examples compare specific workflows. They do not rank wallet security. Sig
 | General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) supports durable nonces for offline signing. | Sigmoid limits EVM calldata to the ERC-20 transfer format. Solana plans use a recent blockhash and need fresh approval after expiry. |
 
 ## What the proofs cover
-+
+
 +See the [verification matrix](VERIFICATION.md) for each payment mode, its proof limits and the checks that still depend on tests or external data.
 
 Bend checks laws over arbitrary inputs and sequences of operations. For example, the Bitcoin input policy must reject a frozen input **and** accept every permitted input list. A function that always refuses would fail the second law.
@@ -346,6 +346,10 @@ The BIP340 signature covers SHA-256 of `sigmoid-attest-v1\nCODE\nEXPIRY` with LF
 The window includes reservations newer than 86,400 seconds ago through the current Unix second. There is no midnight reset. A native payment and its maximum fee share one limit. Token amounts use the token limit. A nonzero token fee also needs a native rule and uses its daily budget. A self-spend with only verified change counts only the fee.
 
 The signer reserves the payment and fee together before signing. A failed signature, cancellation or abandoned payment never restores credit. Only time releases budget. An exact retry adds nothing, even after the original entry leaves the window. A different asset, amount or fee for the same code fails.
+
+For Ethereum and HyperEVM, the signer counts each signed speed-up as a new payment. It reserves the full amount and maximum fee again. Only one transaction with that nonce can execute on the same chain, but the signer does not discount the other reservations.
+
+A cancellation sends zero to the signing address with no call data. Only this form needs no recipient entry. It still needs a native rule on that network. Each new cancellation reserves its full maximum fee against the rolling daily limit. The fee cap and any fiat limits apply. The second approval threshold compares the payment amount, which is zero, not the fee. For `policy explain`, use the native asset and end the facts after the maximum `fee` line.
 
 For Bitcoin, the signer records the spent `txid:vout` pairs in each new reservation. It recalculates usage from the entries in the window, oldest first. A replacement that spends all the same inputs and only raises the fee adds just the increase. Once the old entry expires, the replacement counts in full.
 
@@ -626,6 +630,8 @@ The [official HyperEVM RPC](https://hyperliquid.gitbook.io/hyperliquid-docs/for-
 
 Prepare a native payment after sync. The four numbers are canonical RPC hex quantities in wei: value, priority fee per gas, maximum fee per gas and maximum total gas cost. The wallet checks the recipient code and reserves the nonce before it prints the unsigned transaction.
 
+Native payments, token transfers and HyperCore deposits share a nonce for the same sender and chain ID. A different profile or trusted block does not release it. Another network can use the same number. If an older wallet saved conflicting plans, Sigmoid names them and refuses a new payment at that nonce. You can still check or submit the saved payments. Separate wallet databases do not share reservations.
+
 For native and ERC-20 payments, the wallet asks the node to estimate gas. It uses the higher of the estimate and the minimum: 21,000 for native payments or 100,000 for ERC-20. A new account can cost more. The wallet refuses a limit above 16,777,216 or a maximum fee above your budget. It simulates the payment with the selected limit. Check the gas limit and total fee bound in wei on the offline signer.
 
 ```sh
@@ -643,7 +649,31 @@ Take the result to the offline signer for review. Preparation does not submit it
   ./sigmoid-wallet --db public.db evm-status rent 8545
 ```
 
-The wallet recovers the sender locally and checks the signed fields against the saved plan. If the reply is lost, check status first. Repeat submission with the same bytes only if the transaction is missing and the nonce is free. A successful receipt can change after a reorganization.
+The wallet recovers the sender locally and checks the signed fields against the saved plan. If the reply is lost, check status first. Repeat submission with the same bytes only if the transaction is missing and the nonce is free.
+
+Use any plan name to check the entire nonce family. Both commands check all saved hashes. They list pending hashes or name the plan and hash that confirmed or failed on chain. A failed transaction still consumes the nonce. An unsigned plan stays `prepared`, but you cannot send it once another transaction consumes its nonce.
+
+If the nonce was consumed without a known receipt, the winner is unknown. A node can lack receipts. Contradictory replies leave saved states unchanged. Do not retry on either result. Check status again. A reorganization can remove a winner. The wallet checks the receipts again even if it saved a confirmation.
+
+HyperEVM exposes only the latest nonce. The wallet can report a pending transaction by hash. A missing hash does not rule out a pending payment. The wallet cannot see the full pending pool or detect a change that the node does not report.
+
+To speed up an unconfirmed native payment, ERC-20 transfer or HyperCore deposit, use `evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET`. Always name the original plan first. The wallet keeps its signed transaction and saves a new plan. Only the two fee rates change. Use hex quantities in wei per gas and a total budget in wei.
+
+```sh
+./sigmoid-wallet --db public.db evm-speed-up rent 8545 rent-fast 0xb2d05e00 0x9502f9000 0x35b60b7980000
+```
+
+Raise each rate by at least 10% over **every** earlier plan for this nonce. Round up to a whole wei. A zero priority fee must rise to at least one wei. [Geth](https://github.com/ethereum/go-ethereum/blob/9c1288ed3d5ef8ae622091d23e121b2de9d70295/core/txpool/legacypool/list.go#L410-L426) requires both rates to increase and rounds its [default 10% threshold](https://github.com/ethereum/go-ethereum/blob/9c1288ed3d5ef8ae622091d23e121b2de9d70295/core/txpool/legacypool/legacypool.go#L163) down. Nodes can require more and still refuse the replacement.
+
+Review and approve the new request offline. The old approval cannot sign it. Use `evm-submit rent-fast 8545` with the new signed bytes. Check either plan with `evm-status`. A speed-up does not guarantee that the original will lose.
+
+To try to cancel an unconfirmed native payment, token transfer or HyperCore deposit, use `evm-cancel` with the same arguments and fee rules. Name the original even if you prepared a speed-up. This example raises both rates above the example speed-up:
+
+```sh
+./sigmoid-wallet --db public.db evm-cancel rent 8545 rent-stop 0xee6b2800 0xba43b7400 0x47868c0000000
+```
+
+**The original payment can still confirm first.** The new plan sends zero to your own address with the same nonce and no call data. The wallet checks that the address has no code and estimates gas again. If the cancellation confirms first, you pay its fee. Check the address, network, nonce and fee offline. Approve this request separately. Submit its signed bytes with `evm-submit rent-stop 8545`. Check `evm-status` for each plan. A confirmed cancellation does not mean the original payment succeeded.
 
 For a deposit, use the same `evm-submit` and `evm-status` commands. After confirmation, use `hyper-sync NAME PORT 0` with the HyperCore proxy to check the spot credit.
 

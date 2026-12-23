@@ -78,9 +78,9 @@ def check_policy(case, args, chain, contract=None):
     scope = f'{args[0].upper()}:{chain}' + (':erc20' if contract else '')
 
     def packet(to=recipient, units=value, nonce=1, limit=gas, price=cap, network=chain,
-               target=contract, native=0, checksum=False):
+               target=contract, native=0, checksum=False, tip=2):
         data = bytes.fromhex('a9059cbb') + bytes(12) + to + units.to_bytes(32) if contract else b''
-        fields = [network, nonce, 2, price, limit, target if contract else to, native if contract else units, data, []]
+        fields = [network, nonce, tip, price, limit, target if contract else to, native if contract else units, data, []]
         raw = '02' + rlp.encode(fields).hex()
         if checksum:
             raw = raw.replace(to.hex(), to_checksum_address(to)[2:])
@@ -101,6 +101,11 @@ def check_policy(case, args, chain, contract=None):
         overflow = packet(price=2**255)
         denied(invoke(args, overflow), b'EVM maximum fee exceeds 256 bits')
         signed = ok(invoke(args, unsigned))
+        faster = packet(price=2 * cap, tip=3)
+        check_substitution(case, args, unsigned, faster)
+        replacement = invoke(args, faster)
+        case.assertNotEqual(ok(replacement), signed)
+        case.assertIn(f'Total fee bound: {2 * fee} wei'.encode(), replacement.stderr)
         approver = ok(command(['policy', 'approver'], phrase=phrase))
         rules = (f'version 1\nnetwork {net}\nsigner {ETH}\nfee {fee}\ncurrency -\nfiat-payment -\n'
                  f'fiat-fee -\napprover {approver}\nasset {asset}\naction transfer\n'
@@ -122,6 +127,7 @@ def check_policy(case, args, chain, contract=None):
             (packet(limit=gas + 1), b'fee exceeds cap'),
             (packet(limit=207391), b'fee exceeds cap'),
             (packet(price=cap + 1), b'fee exceeds cap'),
+            (faster, b'fee exceeds cap'),
             (packet(network=1), b'chain ID'),
         ]:
             denied(invoke(args, data), reason)
@@ -158,6 +164,9 @@ def check_policy(case, args, chain, contract=None):
         used = next(line.split()[2] for line in usage.splitlines() if line.startswith(asset + ' '))
         case.assertGreaterEqual(int(used), value)
         denied(invoke(args, packet(nonce=2)), b'daily limit exceeded')
+        path.write_text(rules.replace(f'fee {fee}', f'fee {2 * fee}').replace(f'daily {value + fee}', f'daily {value + 2 * fee}'))
+        ok(command([*enroll, '--replace']))
+        denied(invoke(args, faster), b'daily limit exceeded')
 
 
 class EvmSigner(unittest.TestCase):
@@ -184,6 +193,57 @@ class EvmSigner(unittest.TestCase):
         for args, chain in [(SEPOLIA, 11155111), (HYPEREVM, 998)]:
             with self.subTest(chain=chain):
                 check_policy(self, args, chain)
+
+    def test_cancellation(self):
+        sender = bytes.fromhex(ETH[2:])
+        fee = 21000 * 20
+        notice = b'Sends no funds. If it confirms first, it replaces any other payment with nonce 7.'
+
+        def packet(to=sender, value=0, data=b'', price=20, chain=11155111):
+            return b'0x02' + rlp.encode([chain, 7, 3, price, 21000, to, value, data, []]).hex().encode()
+
+        def ok(result):
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip().decode()
+
+        def refused(result, reason):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+            self.assertIn(reason, result.stderr)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, SIGMOID_HOME=tmp):
+            cancel = packet()
+            for data in [packet(value=1), packet(to=TO)]:
+                result = invoke(SEPOLIA, data)
+                ok(result)
+                self.assertNotIn(b'Sends no funds', result.stderr)
+            call = invoke(SEPOLIA, packet(data=b'\0'))
+            refused(call, b'empty calldata')
+            self.assertNotIn(b'Sends no funds', call.stderr)
+            for price in (10, 15):
+                check_substitution(self, SEPOLIA, packet(TO, 1, price=price), cancel)
+            asset = 'evm:11155111:native'
+            path = Path(tmp) / 'input'
+            path.write_text(f'version 1\nnetwork evm:11155111\nsigner {ETH}\nfee {2 * fee}\n'
+                            f'currency -\nfiat-payment -\nfiat-fee -\napprover -\nasset {asset}\n'
+                            f'action transfer\nrecipients 0x{"ab" * 20}\npayment 0\ndaily {2 * fee}\nsecond -\n')
+            digest = ok(command(['policy', 'enroll', str(path)]))
+            refused(invoke(SEPOLIA, packet(value=1)), b'recipient not allowed')
+            refused(invoke(SEPOLIA, packet(to=TO)), b'recipient not allowed')
+            refused(invoke(SEPOLIA, packet(price=41)), b'fee exceeds cap')
+            self.assertNotEqual(invoke(HYPEREVM, packet(chain=998)).returncode, 0)
+            facts = (f'facts 1\nnetwork evm:11155111\nsigner {ETH}\naction transfer\nasset {asset}\nfee {fee}\n')
+            frame = f'sigmoid-review-v1\nETH:11155111\n{ETH}\n{digest}\n{len(facts)}\n{facts}'.encode()
+            code = hashlib.sha256(frame + cancel).hexdigest()
+            explain = ['policy', 'explain', ETH]
+            self.assertEqual(ok(command([*explain, code], facts.encode())), 'allowed')
+            signed = command([*SEPOLIA, '--approve', code], cancel)
+            ok(signed)
+            self.assertIn(notice, signed.stderr)
+            refused(command([*SEPOLIA, '--approve', code], packet(price=30)), b'Approval mismatch')
+            refused(invoke(SEPOLIA, packet(price=30)), b'daily limit exceeded')
+            refused(command(explain, facts.replace(str(fee), str(21000 * 30)).encode()), b'daily limit exceeded')
+            self.assertEqual(ok(command(['policy', 'usage', ETH])), f'{asset} used {fee} daily {2 * fee}')
 
     def test_approval_binds_key_and_request(self):
         unsigned = text(envelope(FIELDS))
