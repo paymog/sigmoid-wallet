@@ -94,7 +94,7 @@ class Results(unittest.TestCase):
         self.assertEqual(doc, {'version': 1, 'ok': True, 'command': 'help', 'result': doc['result']})
         self.assertIn('sigmoid-view --db FILE', doc['result']['usage'])
         self.assertCountEqual(doc['result']['commands'], ['list', 'plan', 'balance', 'history', 'utxos', 'status',
-                              'evm-show', 'evm-token-show', 'sol-show', 'sol-token-show', 'hyper-show'])
+                              'evm-show', 'evm-token-show', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
         self.assertEqual(self.db.read_bytes(), before)
 
     def test_profiles(self):
@@ -106,6 +106,8 @@ class Results(unittest.TestCase):
         self.assertEqual(self.result('list')['profiles'], [dict(name='alice', chain='eth', network='sepolia',
                          asset='evm:11155111:native', address=ETH, path=PATH, selected=True)])
         self.result('evm-show', 'alice', error='no_snapshot')
+        self.assertEqual(self.result('tokens', 'alice'), {'tokens': []})
+        self.result('tokens', 'absent', error='not_found')
         with sqlite3.connect(self.db) as db:
             db.execute('UPDATE profiles SET name=?', (ODD,))
         self.assertEqual(self.result('list')['profiles'][0]['name'], ODD)
@@ -185,6 +187,7 @@ class Results(unittest.TestCase):
                 INSERT INTO reservations VALUES('signet','b',1,'plan');
                 CREATE TABLE tracked(name,txid,inputs,prior,depth,pool,rival,confirmed);
                 INSERT INTO tracked VALUES('alice','a','[]',0,4,0,NULL,0);
+                INSERT INTO tracked VALUES('alice','f','[]',0,0,0,'d',1),('alice','g','[]',0,0,1,NULL,0);
             ''')
         balance = self.result('balance', 'alice')
         self.assertEqual(balance, dict(name='alice', chain='btc', network='signet', asset='btc:signet',
@@ -192,7 +195,11 @@ class Results(unittest.TestCase):
         with sqlite3.connect(self.db) as db:
             db.executescript("CREATE TABLE frozen(name,point); INSERT INTO frozen VALUES('alice','a:0');")
         self.assertEqual(self.result('balance', 'alice')['spendable'], '0')
-        outputs = self.result('history', 'alice')['outputs']
+        history = self.result('history', 'alice')
+        self.assertEqual(history['unsettled'], [
+            dict(txid='f', state='conflicted', depth='0', in_pool=False, rival='d'),
+            dict(txid='g', state='pending', depth='0', in_pool=True, rival=None)])
+        outputs = history['outputs']
         self.assertEqual([row['state'] for row in outputs], ['frozen', 'reserved', 'spent'])
         self.assertIsNone(outputs[0]['spender'])
         self.assertEqual(outputs[2]['spender'], 'd')
@@ -201,6 +208,9 @@ class Results(unittest.TestCase):
         self.result('status', 'alice', 'unknown', error='not_found')
         self.assertEqual(wallet(*self.args, 'balance', 'alice').stdout, b'Snapshot: tip\nSpendable: 0 sat\n')
         self.assertEqual(wallet(*self.args, 'status', 'alice', 'a').stdout, b'Snapshot: tip\na mined 4\n')
+        with sqlite3.connect(self.db) as db:
+            db.execute('DROP TABLE tracked')
+        self.assertEqual(self.result('history', 'alice')['outputs'], outputs)
 
     def test_accounts(self):
         with sqlite3.connect(self.db) as db:
@@ -246,6 +256,13 @@ class Results(unittest.TestCase):
         self.assertEqual(spl['asset'], 'sol:devnet:spl:MINT')
         self.assertIsNone(spl['observation'])
         self.assertEqual(spl['balance'], BIG)
+        self.assertEqual(self.result('tokens', 'bob'), {'tokens': [spl]})
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO erc20 VALUES('alice','another','eth:sepolia','root',?,'18',?,'tip')",
+                       ('0x' + 'cd'*20, str(2**255)))
+        another = self.result('evm-token-show', 'alice', 'another')
+        self.assertEqual(self.result('tokens', 'alice'), {'tokens': [another, erc]})
+        self.assertEqual(self.result('tokens', 'cat'), {'tokens': []})
         hyper = self.result('hyper-show', 'cat')
         self.assertEqual(hyper['asset'], 'hype:testnet:spot:7317beb7cceed72ef0b346074cc8e7ab')
         self.assertEqual(hyper['available'], BIG)

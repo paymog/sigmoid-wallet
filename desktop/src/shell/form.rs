@@ -28,7 +28,7 @@ pub(super) struct Form {
 
 impl Shell {
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || !matches!(self.state, State::Ready(_)) {
+        if self.saving || self.configuring || !matches!(self.state, State::Ready(_)) {
             return;
         }
         let mut descriptor = || {
@@ -95,7 +95,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn warn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn warn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
         self.error = Some(WARNING.into());
         cx.notify();
@@ -124,7 +124,7 @@ impl Shell {
         }
     }
 
-    fn cookie(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn cookie(&mut self, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -136,12 +136,17 @@ impl Shell {
                 && let Some(path) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(form) = &mut this.form {
+                    let slot = if this.configuring {
+                        this.current_settings().map(|s| &mut s.cookie)
+                    } else {
+                        this.form.as_mut().map(|f| &mut f.cookie)
+                    };
+                    if let Some(cookie) = slot {
                         if secret(&path.to_string_lossy()) {
-                            form.cookie = None;
+                            *cookie = None;
                             this.error = Some(WARNING.into());
                         } else {
-                            form.cookie = Some(path);
+                            *cookie = Some(path);
                             this.error = None;
                         }
                         cx.notify();
@@ -394,7 +399,7 @@ fn descriptor(
         )
 }
 
-fn field(
+pub(super) fn field(
     id: &'static str,
     label: &'static str,
     state: &Entity<InputState>,

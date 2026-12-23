@@ -16,10 +16,13 @@ def fields() -> String:
 def bitcoin() -> String:
   fields() ++ "'btc:'||network,'observation',json_object('hash',tip),'complete',json('true'),'reason',NULL,"
 
-def status() -> String:
-  "SELECT json_object(" ++ bitcoin() ++ "'txid',txid,'depth',CAST(depth AS TEXT),'rival',nullif(rival,'')," ++
+def tracking() -> String:
+  "'txid',txid,'depth',CAST(depth AS TEXT),'rival',nullif(rival,'')," ++
   "'state',CASE WHEN depth>0 THEN 'mined' WHEN coalesce(rival,'')<>'' THEN CASE WHEN confirmed THEN 'conflicted' ELSE 'replaced' END " ++
-  "WHEN prior THEN 'detached' WHEN pool THEN 'pending' ELSE 'missing' END,'in_pool',json(CASE WHEN pool THEN 'true' ELSE 'false' END)) " ++
+  "WHEN prior THEN 'detached' WHEN pool THEN 'pending' ELSE 'missing' END,'in_pool',json(CASE WHEN pool THEN 'true' ELSE 'false' END)"
+
+def status() -> String:
+  "SELECT json_object(" ++ bitcoin() ++ tracking() ++ ") " ++
   "FROM profiles JOIN checkpoints USING(name) JOIN tracked USING(name) WHERE name=?1 AND chain='btc' AND txid=?2"
 
 def ledger(frozen: Bool) -> String:
@@ -30,9 +33,12 @@ def btc(command: String) -> String:
   match command:
     case "balance":
       "SELECT CASE WHEN total BETWEEN 0 AND 2100000000000000 THEN json_object(" ++ bitcoin() ++ "'spendable',CAST(total AS TEXT)) ELSE 'overflow' END FROM profiles JOIN checkpoints USING(name) CROSS JOIN (SELECT coalesce(sum(sats),0) total FROM snapshot WHERE kind='confirmed') WHERE name=?1 AND chain='btc'"
-    case other:
+    case +other:
       filter = Bool.pick(String, String.eq(other, "utxos"), " WHERE spender IS NULL", "")
-      "SELECT json_object(" ++ bitcoin() ++ "'outputs',(SELECT json_group_array(json_object('txid',txid,'vout',CAST(vout AS TEXT),'sats',CAST(sats AS TEXT),'address',address,'depth',CAST(depth AS TEXT),'state',kind,'spender',spender)) FROM (SELECT * FROM snapshot" ++ filter ++ " ORDER BY depth DESC,txid,vout))) FROM profiles JOIN checkpoints USING(name) WHERE name=?1 AND chain='btc'"
+      pending = Bool.pick(String, String.eq(other, "history"), "'unsettled',(SELECT json_group_array(json_object(" ++ tracking() ++ ")) FROM (SELECT * FROM tracked WHERE name=?1 AND depth<=0 ORDER BY txid)),", "")
+      "SELECT json_object(" ++ bitcoin() ++ pending ++ "'outputs',(SELECT json_group_array(json_object('txid',txid,'vout',CAST(vout AS TEXT)," ++
+      "'sats',CAST(sats AS TEXT),'address',address,'depth',CAST(depth AS TEXT),'state',kind,'spender',spender)) FROM (SELECT * FROM snapshot" ++
+      filter ++ " ORDER BY depth DESC,txid,vout))) FROM profiles JOIN checkpoints USING(name) WHERE name=?1 AND chain='btc'"
 
 def coverage(reason: String) -> String:
   "'complete',json(CASE coverage WHEN 'complete' THEN 'true' ELSE 'false' END),'reason',CASE WHEN coverage IS NOT 'complete' THEN '" ++ reason ++ "' END,"
@@ -48,13 +54,19 @@ def token() -> String:
   "'complete',json('false'),'reason','Token history not recorded','id',id,'balance',units,'decimals',nullif(scale,'-'),"
 
 def erc20() -> String:
-  "SELECT json_object(" ++ fields() ++ evm_id() ++ "||':erc20:'||lower(substr(contract,3))," ++ token() ++ "'contract',contract,'genesis',genesis,'observation',json_object('hash',block)) FROM profiles JOIN erc20 USING(name) JOIN evm_accounts USING(name,genesis) WHERE name=?1 AND id=?2 AND domain=chain||':'||network"
+  "SELECT json_object(" ++ fields() ++ evm_id() ++ "||':erc20:'||lower(substr(contract,3))," ++ token() ++ "'contract',contract,'genesis',genesis,'observation',json_object('hash',block)) AS item FROM profiles JOIN erc20 USING(name) JOIN evm_accounts USING(name,genesis) WHERE name=?1 AND domain=chain||':'||network"
 
 def sol() -> String:
-  "SELECT json_object(" ++ fields() ++ "'sol:'||network||':native','observation',json_object('blockhash',hash,'last_valid_height',expiry),'balance',balance," ++ coverage("Pruned ledger or signature limit reached") ++ "'history',(SELECT json_group_array(json_object('slot',CAST(slot AS TEXT),'signature',signature,'status',status)) FROM (SELECT * FROM sol_history WHERE name=?1 ORDER BY idx))) FROM profiles JOIN sol_accounts USING(name) WHERE name=?1 AND chain='sol'"
+  "SELECT json_object(" ++ fields() ++ "'sol:'||network||':native','observation',json_object('blockhash',hash,'last_valid_height',expiry),'balance',balance," ++
+  coverage("Pruned ledger or signature limit reached") ++
+  "'history',(SELECT json_group_array(json_object('slot',CAST(slot AS TEXT),'signature',signature,'status',status)) " ++
+  "FROM (SELECT * FROM sol_history WHERE name=?1 ORDER BY idx))) FROM profiles JOIN sol_accounts USING(name) WHERE name=?1 AND chain='sol'"
 
 def spl() -> String:
-  "SELECT json_object(" ++ fields() ++ "'sol:'||network||':spl:'||mint," ++ token() ++ "'mint',mint,'account',account,'observation',NULL) FROM profiles JOIN spl USING(name,network) WHERE name=?1 AND id=?2 AND chain='sol'"
+  "SELECT json_object(" ++ fields() ++ "'sol:'||network||':spl:'||mint," ++ token() ++ "'mint',mint,'account',account,'observation',NULL) AS item FROM profiles JOIN spl USING(name,network) WHERE name=?1 AND chain='sol'"
+
+def tokens(query: String) -> String:
+  "SELECT json_object('tokens',json_group_array(json(item))) FROM (" ++ query ++ " ORDER BY id)"
 
 # Convert spot decimals by shifting digits, without SQLite floating-point arithmetic.
 def hyper() -> String:

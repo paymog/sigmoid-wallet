@@ -11,11 +11,11 @@ def query(command: String, frozen: Bool) -> String:
     case "evm-show":
       Q.evm()
     case "evm-token-show":
-      Q.erc20()
+      Q.erc20() ++ " AND id=?2"
     case "sol-show":
       Q.sol()
     case "sol-token-show":
-      Q.spl()
+      Q.spl() ++ " AND id=?2"
     case "hyper-show":
       Q.hyper()
     case btc:
@@ -30,23 +30,40 @@ def sync(command: String) -> String:
     case "hyper-show": "hyper-sync"
     case _: "sync"
 
-def select(plan: Bool, frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
-  match plan values:
-    case True{} Con{id, Nil{}}:
+def tokens(+db: U32, +name: String) -> IO(String):
+  do IO<String>:
+    chain : String <- R.scalar(db, "tokens", "SELECT chain FROM profiles WHERE name=?", [name])
+    +sol : Bool = String.eq(chain, "sol")
+    saved : Bool <- R.present(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, "tokens", Bool.pick(String, sol, "spl", "erc20"), "name=?", [name])
+    Bool.pick(Unit -> IO(String), saved, _ => R.scalar(db, "tokens", Q.tokens(Bool.pick(String, sol, Q.spl(), Q.erc20())), [name]), _ => IO.pure(String, "{\"tokens\":[]}"))(Unit{})
+
+def report(db: U32, command: String) -> IO(String):
+  match command:
+    case "history":
+      R.scalar(db, "history", "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='tracked') THEN 'history' ELSE 'outputs' END", [])
+    case other:
+      IO.pure(String, other)
+
+def select(frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
+  match command values:
+    case "plan" Con{id, Nil{}}:
       Plan.export(db, id)
+    case "tokens" Con{name, Nil{}}:
+      tokens(db, name)
     case _ Con{+name, rest}:
       do IO<String>:
         R.snapshot(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, command, name, sync(command))
-        R.scalar(db, command, query(command, frozen), Con{name, rest})
+        report_name : String <- report(db, command)
+        R.scalar(db, command, query(report_name, frozen), Con{name, rest})
     case _ Nil{}:
       R.scalar(db, command, Q.profiles(), [])
 
 def snapshot(version: String, db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match version:
     case "1":
-      select(String.eq(command, "plan"), False{}, db, command, values)
+      select(False{}, db, command, values)
     case "1f":
-      select(String.eq(command, "plan"), True{}, db, command, values)
+      select(True{}, db, command, values)
     case "0":
       match command values:
         case "plan" Con{id, Nil{}}: R.no_plan(String, "plan", id)
@@ -101,7 +118,7 @@ def valid(args: List<&2, String>, arity: U32) -> Bool:
       False{}
 
 def arity(+command: String) -> U32:
-  single = String.eq(command, "plan") || String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
+  single = String.eq(command, "tokens") || String.eq(command, "plan") || String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
            String.eq(command, "evm-show") || String.eq(command, "sol-show") || String.eq(command, "hyper-show")
   pair = String.eq(command, "status") || String.eq(command, "evm-token-show") || String.eq(command, "sol-token-show")
   Bool.pick(U32, String.eq(command, "list"), 0, Bool.pick(U32, single, 1, Bool.pick(U32, pair, 2, 3)))

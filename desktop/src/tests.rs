@@ -462,16 +462,25 @@ fn core(
     listener: std::net::TcpListener,
     addresses: &'static [&'static str],
 ) -> std::thread::JoinHandle<()> {
+    let handshake = [
+        serde_json::json!({"chain":"regtest"}),
+        serde_json::json!("0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206"),
+    ];
+    replies(
+        listener,
+        handshake
+            .into_iter()
+            .chain(addresses.iter().map(|addr| serde_json::json!([addr]))),
+    )
+}
+
+fn replies(
+    listener: std::net::TcpListener,
+    results: impl IntoIterator<Item = serde_json::Value> + Send + 'static,
+) -> std::thread::JoinHandle<()> {
     use std::io::{Read, Write};
     std::thread::spawn(move || {
-        let handshake = [
-            serde_json::json!({"chain":"regtest"}),
-            serde_json::json!("0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206"),
-        ];
-        for result in handshake
-            .into_iter()
-            .chain(addresses.iter().map(|addr| serde_json::json!([addr])))
-        {
+        for result in results {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buf = [0; 4096];
             let mut n = 0;
@@ -541,6 +550,287 @@ fn multisig_import(cx: &mut TestAppContext) {
         assert!(w.find("detail").label().unwrap().contains(FIRST_MULTI))
     });
     server.join().unwrap();
+}
+
+impl Wallet {
+    fn snapshots(extra: &str) -> Self {
+        use std::io::Write;
+        let wallet = Wallet::new();
+        let mut sql = Command::new("python3")
+            .args([
+                "-c",
+                "import sqlite3, sys; sqlite3.connect(sys.argv[1]).executescript(sys.stdin.read())",
+            ])
+            .arg(wallet.file())
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = sql.stdin.take().unwrap();
+        input.write_all(include_bytes!("snapshots.sql")).unwrap();
+        input.write_all(extra.as_bytes()).unwrap();
+        drop(input);
+        assert!(sql.wait().unwrap().success());
+        wallet
+    }
+
+    fn result(&self, command: &str, name: &str) -> serde_json::Value {
+        let output = Command::new(root().join("sigmoid-view"))
+            .arg("--db")
+            .arg(self.file())
+            .args([command, name])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let mut doc: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        doc["result"].take()
+    }
+}
+
+#[gpui_kit::test]
+fn displays_saved_base_units_and_activity(cx: &mut TestAppContext) {
+    let wallet = Wallet::snapshots("");
+    let (window, _) = show(cx, reader(), Some(wallet.file()));
+    for (index, name, command, field, main) in [
+        (0usize, "Bitcoin", "balance", "spendable", "1.23456789 BTC"),
+        (
+            1,
+            "Ethereum",
+            "evm-show",
+            "balance",
+            "18.446744073709551617 ETH",
+        ),
+        (2, "Hyperliquid", "hyper-show", "available", "2.3 HYPE"),
+        (4, "Solana", "sol-show", "balance", "1.03 SOL"),
+    ] {
+        let saved = wallet.result(command, name);
+        frame(cx, window, |w, cx| w.click(("profile", index), cx));
+        frame(cx, window, |w, cx| {
+            let balance = w.find("balance");
+            let amount = balance.label().unwrap();
+            assert!(
+                amount.contains(main) && amount.contains(saved[field].as_str().unwrap()),
+                "{amount}"
+            );
+            let coverage = w.find("coverage");
+            let text = coverage.label().unwrap();
+            let point = &saved["observation"];
+            assert!(
+                text.contains(
+                    point["hash"]
+                        .as_str()
+                        .or(point["blockhash"].as_str())
+                        .unwrap_or("No observation is stored")
+                )
+            );
+            assert!(text.contains(saved["reason"].as_str().unwrap_or("History complete")));
+            if index == 2 {
+                assert!(
+                    w.find("escrow")
+                        .label()
+                        .unwrap()
+                        .contains("0.00006 HYPE  ·  6000")
+                );
+                assert!(!amount.contains("6000"));
+            }
+            if index == 1 || index == 4 {
+                let list = wallet.result("tokens", name);
+                for (i, token) in list["tokens"].as_array().unwrap().iter().enumerate() {
+                    let row = w.find(("token", i));
+                    let label = row.label().unwrap();
+                    assert!(
+                        label.contains("coin") && label.contains(token["asset"].as_str().unwrap())
+                    );
+                    assert!(label.contains(token["balance"].as_str().unwrap()));
+                    assert!(label.contains(if index == 4 {
+                        "1.234567 tokens"
+                    } else if token["decimals"].is_null() {
+                        "Decimals unknown"
+                    } else {
+                        "18.446744073709551617 tokens"
+                    }));
+                }
+            }
+            w.click("activity", cx);
+        });
+        frame(cx, window, |w, cx| {
+            let first = w.find(("entry", 0usize));
+            let text = first.label().unwrap();
+            if index == 0 {
+                let rows = wallet.result("history", name);
+                assert!(text.contains(rows["outputs"][0]["txid"].as_str().unwrap()));
+                assert!(
+                    w.find(("entry", 1usize))
+                        .label()
+                        .unwrap()
+                        .contains("pending  ·  0.00000099 BTC")
+                );
+                let conflict = w.find(("entry", 2usize));
+                assert!(
+                    conflict
+                        .label()
+                        .unwrap()
+                        .contains(rows["unsettled"][0]["rival"].as_str().unwrap())
+                );
+            } else {
+                let key = match index {
+                    1 => "txid",
+                    2 => "hash",
+                    _ => "signature",
+                };
+                assert!(text.contains(saved["history"][0][key].as_str().unwrap()));
+            }
+            let detail = text.to_owned();
+            w.click(("entry", 0usize), cx);
+            assert_eq!(w.find("transaction").label(), Some(detail.as_str()));
+        });
+    }
+    frame(cx, window, |w, cx| w.click(("profile", 3usize), cx));
+    frame(cx, window, |w, cx| {
+        assert!(
+            w.find("no-snapshot")
+                .label()
+                .unwrap()
+                .contains("No snapshot yet")
+        );
+        assert!(w.try_find("balance").is_none());
+        w.click(("profile", 2usize), cx);
+    });
+    frame(cx, window, |w, cx| w.click("evm", cx));
+    frame(cx, window, |w, _| {
+        assert!(
+            w.find("balance")
+                .label()
+                .unwrap()
+                .contains("0 HYPE  ·  0 wei")
+        );
+        assert!(w.find("no-activity").visible());
+    });
+}
+
+#[gpui_kit::test]
+fn sync_reads_the_new_snapshot_from_loopback(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let wallet = Wallet::snapshots("");
+    let (window, _) = show(cx, reader(), Some(wallet.file()));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port().to_string();
+    let server = replies(
+        listener,
+        [
+            json!("EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"),
+            json!({"value":{"blockhash":"11111111111111111111111111111111","lastValidBlockHeight":505}}),
+            json!({"value":123456789}),
+            json!(1),
+            json!([]),
+        ],
+    );
+    frame(cx, window, |w, cx| w.click(("profile", 3usize), cx));
+    frame(cx, window, |w, cx| {
+        w.click("sync", cx);
+        paste(w, cx, &port);
+        w.click("start-sync", cx);
+        assert_eq!(w.find("reload").disabled(), Some(true));
+        assert!(w.find("stop").visible());
+        w.press(shell::ADD_KEY, cx);
+        assert!(w.try_find("save").is_none());
+    });
+    frame(cx, window, |w, _| {
+        assert!(
+            w.find("balance")
+                .label()
+                .unwrap()
+                .contains("0.123456789 SOL  ·  123456789 lamports")
+        );
+        assert!(
+            w.find("coverage")
+                .label()
+                .unwrap()
+                .contains("History incomplete")
+        );
+    });
+    server.join().unwrap();
+}
+
+#[gpui_kit::test]
+fn only_the_trusted_block_field_allows_hashes(cx: &mut TestAppContext) {
+    let wallet = Wallet::snapshots("");
+    let (window, _) = show(cx, reader(), Some(wallet.file()));
+    let hash = format!("0x{}", "aB".repeat(32));
+    for (index, ids) in [
+        (0usize, &["port", "wallet", "birthday", "gap"][..]),
+        (1, &["port", "count"]),
+        (2, &["port", "start"]),
+        (4, &["port", "limit"]),
+    ] {
+        frame(cx, window, |w, cx| w.click(("profile", index), cx));
+        frame(cx, window, |w, cx| {
+            w.click("sync", cx);
+            if index == 1 {
+                w.click("block", cx);
+                paste(w, cx, &hash);
+                assert!(w.try_find("warning").is_none());
+                paste(w, cx, PHRASE);
+                assert_eq!(w.find("warning").label(), Some(WARNING));
+            }
+            for id in ids {
+                w.click(*id, cx);
+                paste(w, cx, &hash);
+                assert_eq!(w.find("warning").label(), Some(WARNING));
+                w.click("cancel", cx);
+                w.click("sync", cx);
+            }
+            w.click("cancel", cx);
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn failed_sync_keeps_the_saved_balance(cx: &mut TestAppContext) {
+    let wallet = Wallet::snapshots("");
+    let (window, _) = show(cx, reader(), Some(wallet.file()));
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+        .to_string();
+    frame(cx, window, |w, cx| w.click(("profile", 1usize), cx));
+    frame(cx, window, |w, cx| {
+        w.click("sync", cx);
+        paste(w, cx, &port);
+        w.click("start-sync", cx);
+    });
+    frame(cx, window, |w, _| {
+        assert!(
+            w.find("not-updated")
+                .label()
+                .unwrap()
+                .contains("Not updated")
+        );
+        assert!(
+            w.find("balance")
+                .label()
+                .unwrap()
+                .contains("18446744073709551617 wei")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn renders_only_visible_activity(cx: &mut TestAppContext) {
+    let wallet=Wallet::snapshots("DELETE FROM tracked; DELETE FROM ledger;
+        WITH RECURSIVE rows(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM rows WHERE i<100000)
+        INSERT INTO ledger SELECT 'Bitcoin',printf('%064x',i),0,1000,'address',4,'confirmed',NULL FROM rows;");
+    let (window, _) = show(cx, reader(), Some(wallet.file()));
+    shell::RENDERED.set(0);
+    frame(cx, window, |w, cx| w.click("activity", cx));
+    frame(cx, window, |w, _| {
+        assert!(w.find(("entry", 0usize)).visible());
+        assert!(w.try_find(("entry", 100usize)).is_none());
+        assert!(w.try_find(("entry", 99999usize)).is_none());
+        let count = shell::RENDERED.get();
+        assert!((1..=40).contains(&count), "{count} rows rendered");
+    });
 }
 
 #[test]
