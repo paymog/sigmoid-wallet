@@ -334,6 +334,8 @@ The window includes reservations newer than 86,400 seconds ago through the curre
 
 The signer reserves the payment and fee together before signing. A failed signature, cancellation or abandoned payment never restores credit. Only time releases budget. An exact retry adds nothing, even after the original entry leaves the window. A different asset, amount or fee for the same code fails.
 
+For Ethereum and HyperEVM, the signer counts each signed speed-up as a new payment. It reserves the full amount and maximum fee again. Only one transaction with that nonce can execute on the same chain, but the signer does not discount the other reservations.
+
 For Bitcoin, the signer records the spent `txid:vout` pairs in each new reservation. It recalculates usage from the entries in the window, oldest first. A replacement that spends all the same inputs and only raises the fee adds just the increase. Once the old entry expires, the replacement counts in full.
 
 Two entries conflict if they spend a common input on the same network. If the new transaction includes every input of every earlier conflict in the window, subtract the largest conflicting payment plus fee from its payment plus fee. Count at least zero. Otherwise count the full debit. A child that spends a parent output (CPFP) shares no input with the parent. Both count in full. Older log entries without outpoints always count in full.
@@ -633,6 +635,16 @@ Take the result to the offline signer for review. Preparation does not submit it
 ```
 
 The wallet recovers the sender locally and checks the signed fields against the saved plan. If the reply is lost, check status first. Repeat submission with the same bytes only if the transaction is missing and the nonce is free. A successful receipt can change after a reorganization.
+
+To speed up an unconfirmed native payment, ERC-20 transfer or HyperCore deposit, use `evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET`. Always name the original plan first. The wallet keeps its signed transaction and saves a new plan. Only the two fee rates change. Use hex quantities in wei per gas and a total budget in wei.
+
+```sh
+./sigmoid-wallet --db public.db evm-speed-up rent 8545 rent-fast 0xb2d05e00 0x9502f9000 0x35b60b7980000
+```
+
+Raise each rate by at least 10% over **every** earlier plan for this nonce. Round up to a whole wei. A zero priority fee must rise to at least one wei. [Geth](https://github.com/ethereum/go-ethereum/blob/9c1288ed3d5ef8ae622091d23e121b2de9d70295/core/txpool/legacypool/list.go#L410-L426) requires both rates to increase and rounds its [default 10% threshold](https://github.com/ethereum/go-ethereum/blob/9c1288ed3d5ef8ae622091d23e121b2de9d70295/core/txpool/legacypool/legacypool.go#L163) down. Nodes can require more and still refuse the replacement.
+
+Review and approve the new request offline. The old approval cannot sign it. Use `evm-submit rent-fast 8545` with the new signed bytes. Check both plan names with `evm-status`. A `nonce conflict` does not tell you which transaction won. Do not retry on that result. Check for a confirmed receipt. A speed-up does not guarantee that the original will lose.
 
 For a deposit, use the same `evm-submit` and `evm-status` commands. After confirmation, use `hyper-sync NAME PORT 0` with the HyperCore proxy to check the spot credit.
 

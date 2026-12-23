@@ -161,6 +161,9 @@ class Accounts(unittest.TestCase):
                        (ROOT, ETH.lower(), TIP, raw))
             db.execute("INSERT INTO evm_attempts VALUES('rent',?,?)", (txid, packet))
         self.assertIn(b'reserved by plan rent', prepare('alice', 'duplicate').stderr)
+        speed = ('evm-speed-up', 'rent', self.port, 'faster')
+        for tip, price in ((1, 282), (2, 281)):
+            self.assertIn(b'10%', wallet(*args, *speed, hex(tip), hex(price), '0x2000000').stderr)
         result = wallet(*args, 'create', 'bob', 'hype', '--network', 'testnet', ETH, '--path', PATH)
         self.assertEqual(result.returncode, 0, result.stderr)
         result = wallet(*args, 'evm-sync', 'bob', self.port, TIP, '2')
@@ -185,6 +188,7 @@ class Accounts(unittest.TestCase):
         self.assertNotEqual(conflict.returncode, 0)
         self.assertIn(b'rent', conflict.stderr)
         self.assertIn(b'other', conflict.stderr)
+        self.assertIn(b'Conflicting plans', wallet(*args, *speed, '0x2', '0x11a', '0x2000000').stderr)
         retry = subprocess.run([BINARY.with_name('sigmoid-wallet'), *args, 'evm-submit', 'rent', self.port],
                                input=signed.stdout, capture_output=True, timeout=10)
         self.assertEqual(retry.stdout, f'{txid} submitted\n'.encode(), retry.stderr)

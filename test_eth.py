@@ -78,9 +78,9 @@ def check_policy(case, args, chain, contract=None):
     scope = f'{args[0].upper()}:{chain}' + (':erc20' if contract else '')
 
     def packet(to=recipient, units=value, nonce=1, limit=gas, price=cap, network=chain,
-               target=contract, native=0, checksum=False):
+               target=contract, native=0, checksum=False, tip=2):
         data = bytes.fromhex('a9059cbb') + bytes(12) + to + units.to_bytes(32) if contract else b''
-        fields = [network, nonce, 2, price, limit, target if contract else to, native if contract else units, data, []]
+        fields = [network, nonce, tip, price, limit, target if contract else to, native if contract else units, data, []]
         raw = '02' + rlp.encode(fields).hex()
         if checksum:
             raw = raw.replace(to.hex(), to_checksum_address(to)[2:])
@@ -101,6 +101,11 @@ def check_policy(case, args, chain, contract=None):
         overflow = packet(price=2**255)
         denied(invoke(args, overflow), b'EVM maximum fee exceeds 256 bits')
         signed = ok(invoke(args, unsigned))
+        faster = packet(price=2 * cap, tip=3)
+        check_substitution(case, args, unsigned, faster)
+        replacement = invoke(args, faster)
+        case.assertNotEqual(ok(replacement), signed)
+        case.assertIn(f'Total fee bound: {2 * fee} wei'.encode(), replacement.stderr)
         approver = ok(command(['policy', 'approver'], phrase=phrase))
         rules = (f'version 1\nnetwork {net}\nsigner {ETH}\nfee {fee}\ncurrency -\nfiat-payment -\n'
                  f'fiat-fee -\napprover {approver}\nasset {asset}\naction transfer\n'
@@ -122,6 +127,7 @@ def check_policy(case, args, chain, contract=None):
             (packet(limit=gas + 1), b'fee exceeds cap'),
             (packet(limit=207391), b'fee exceeds cap'),
             (packet(price=cap + 1), b'fee exceeds cap'),
+            (faster, b'fee exceeds cap'),
             (packet(network=1), b'chain ID'),
         ]:
             denied(invoke(args, data), reason)
@@ -158,6 +164,9 @@ def check_policy(case, args, chain, contract=None):
         used = next(line.split()[2] for line in usage.splitlines() if line.startswith(asset + ' '))
         case.assertGreaterEqual(int(used), value)
         denied(invoke(args, packet(nonce=2)), b'daily limit exceeded')
+        path.write_text(rules.replace(f'fee {fee}', f'fee {2 * fee}').replace(f'daily {value + fee}', f'daily {value + 2 * fee}'))
+        ok(command([*enroll, '--replace']))
+        denied(invoke(args, faster), b'daily limit exceeded')
 
 
 class EvmSigner(unittest.TestCase):

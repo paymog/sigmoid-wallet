@@ -29,6 +29,7 @@
         "combine",
         "cpfp",
         "evm-prepare",
+        "evm-speed-up",
         "evm-status",
         "evm-submit",
         "evm-sync",
@@ -249,6 +250,7 @@
         "export": "evm-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "replace": "evm-speed-up",
         "recover": "evm-sync"
       },
       "safety": {
@@ -276,6 +278,7 @@
         "export": "evm-token-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "replace": "evm-speed-up",
         "recover": "evm-sync"
       },
       "safety": {
@@ -305,6 +308,7 @@
         "export": "evm-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "replace": "evm-speed-up",
         "recover": "evm-sync"
       },
       "safety": {
@@ -333,6 +337,7 @@
         "export": "evm-token-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "replace": "evm-speed-up",
         "recover": "evm-sync"
       },
       "safety": {
