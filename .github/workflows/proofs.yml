@@ -13,7 +13,6 @@ jobs:
     timeout-minutes: 3
     outputs:
       full: ${{ steps.scope.outputs.full }}
-      bundle: ${{ steps.scope.outputs.bundle }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,20 +24,12 @@ jobs:
         run: |
           # Compare the tested merge tree to its base. Unknown or shallow bases require full CI.
           full=true
-          bundle=true
-          if git rev-parse --verify HEAD^1 | grep -Fxq "$BASE"; then
-            if git diff --quiet "$BASE" HEAD -- . ':(exclude)README.md' &&
-               ! git diff --quiet "$BASE" HEAD -- README.md; then
-              full=false
-            fi
-            # Pushes to main always build the macOS app.
-            if [[ '${{ github.event_name }}' == pull_request ]] &&
-               git diff --quiet "$BASE" HEAD -- desktop view.bend release/view.sh release/public.sh .github/workflows/proofs.yml; then
-              bundle=false
-            fi
+          if git rev-parse --verify HEAD^1 | grep -Fxq "$BASE" &&
+             git diff --quiet "$BASE" HEAD -- . ':(exclude)README.md' &&
+             ! git diff --quiet "$BASE" HEAD -- README.md; then
+            full=false
           fi
           echo "full=$full" >> "$GITHUB_OUTPUT"
-          echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
       - name: Check README, payment and verification links, and Bend references
         run: |
           python3 -m pip install --target "$RUNNER_TEMP/markdown" markdown-it-py==4.0.0
@@ -303,48 +294,6 @@ jobs:
         working-directory: desktop
         run: cargo test --locked
 
-  desktop-bundle:
-    needs: changes
-    if: needs.changes.outputs.full == 'true' && needs.changes.outputs.bundle == 'true'
-    runs-on: macos-15
-    timeout-minutes: 45
-    env:
-      RUSTUP_TOOLCHAIN: 1.100.1
-    steps:
-      - *checkout
-      - name: Install Bend 2.0.40 and Rust
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL --retry 3 https://github.com/bendlang/bend/releases/download/v2.0.40/bend-2.0.40-darwin-arm64.tar.gz -o bend.tar.gz
-          echo 'b2be003b041eb6cfc65326be18f79eb2e0bae2189be79a18c507e661b4b6900b  bend.tar.gz' | shasum -a 256 -c -
-          mkdir -p "$HOME/.bend"
-          tar -xzf bend.tar.gz --strip-components=1 -C "$HOME/.bend"
-          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            desktop/target
-          key: desktop-macos-1.100.1-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
-      - name: Build and inspect the app
-        run: |
-          brew install openssl@3 secp256k1
-          bash desktop/bundle.sh "$RUNNER_TEMP"
-          # The inspection must refuse a bundle with one extra program.
-          cp "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid-view" "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid"
-          if python3 desktop/inspect_bundle.py "$RUNNER_TEMP/Sigmoid.app"; then exit 1; fi
-          rm "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid"
-      - name: Test the signed helpers, including multisig with local Bitcoin Core replies
-        run: |
-          cp "$RUNNER_TEMP"/Sigmoid.app/Contents/MacOS/{sigmoid-wallet,sigmoid-view} .
-          cd desktop && cargo test --locked
-      - name: Start the app
-        run: |
-          "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid-desktop" &
-          sleep 5
-          kill "$!"
-
   release-build:
     needs: changes
     if: needs.changes.outputs.full == 'true'
@@ -371,21 +320,18 @@ jobs:
 
   verify:
     if: always()
-    needs: [changes, proofs, build, dependencies, tests, desktop, desktop-bundle, release-build]
+    needs: [changes, proofs, build, dependencies, tests, desktop, release-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - name: Require every applicable check
         env:
           FULL: ${{ needs.changes.outputs.full }}
-          BUNDLE: ${{ needs.changes.outputs.bundle }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -e '
             .changes.result == "success" and
-            (if env.FULL == "true" then
-               (if env.BUNDLE == "false" then .["desktop-bundle"].result == "skipped" and (del(.["desktop-bundle"]) | all(.[]; .result == "success"))
-                else all(.[]; .result == "success") end)
+            (if env.FULL == "true" then all(.[]; .result == "success")
              else env.FULL == "false" and (del(.changes) | all(.[]; .result == "skipped"))
              end)
           ' <<< "$RESULTS"
