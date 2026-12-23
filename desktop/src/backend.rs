@@ -5,12 +5,19 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
 
 use serde::{Deserialize, de::DeserializeOwned};
+
+mod snapshot;
+pub use snapshot::*;
 
 const READER: &str = "sigmoid-view";
 const WALLET: &str = "sigmoid-wallet";
@@ -75,12 +82,24 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Query {
     Profiles,
+    Balance,
+    History,
+    Evm,
+    Sol,
+    Hyper,
+    Tokens,
 }
 
 impl Query {
     fn command(self) -> &'static str {
         match self {
             Query::Profiles => "list",
+            Query::Balance => "balance",
+            Query::History => "history",
+            Query::Evm => "evm-show",
+            Query::Sol => "sol-show",
+            Query::Hyper => "hyper-show",
+            Query::Tokens => "tokens",
         }
     }
 }
@@ -192,7 +211,7 @@ impl Backend {
     }
 
     pub fn profiles(&self, db: &Path) -> Result<Vec<Profile>, Error> {
-        self.query::<Profiles>(db, Query::Profiles)
+        self.query::<Profiles>(db, Query::Profiles, None)
             .map(|r| r.profiles)
     }
 
@@ -260,37 +279,50 @@ impl Backend {
                 )
             }
         };
-        let output = run(command, timeout).map_err(|e| match e {
+        let output = run(command, Wait::Deadline(timeout)).map_err(|e| match e {
             Error::Reader(text) => Error::Write(format!("{text}. Reload to check the account.")),
             e => e,
         })?;
         if output.status.success() && output.stdout == expected.as_bytes() {
             return Ok(name);
         }
-        let text = String::from_utf8_lossy(&output.stderr);
-        let message: String = text
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(200)
-            .collect();
-        Err(Error::Write(match message.as_str() {
-            "UNIQUE constraint failed: profiles.name" => {
-                "That account name is already in use. Choose another name.".into()
-            }
-            "" => "Unexpected wallet reply. Reload to check the account.".into(),
-            _ => message,
-        }))
+        Err(write_error(&output.stderr))
     }
 
-    fn query<T: DeserializeOwned>(&self, db: &Path, query: Query) -> Result<T, Error> {
+    fn query<T: DeserializeOwned>(
+        &self,
+        db: &Path,
+        query: Query,
+        name: Option<&str>,
+    ) -> Result<T, Error> {
         let mut command = Command::new(&self.reader);
-        command.arg("--db").arg(database(db)?).arg(query.command());
-        let output = run(command, self.timeout)?;
+        command
+            .arg("--db")
+            .arg(database(db)?)
+            .arg(query.command())
+            .args(name);
+        let output = run(command, Wait::Deadline(self.timeout))?;
         decode(output.status.success(), &output.stdout, query.command())
     }
+}
+
+fn write_error(stderr: &[u8]) -> Error {
+    let text = String::from_utf8_lossy(stderr);
+    let message: String = text
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
+    Error::Write(match message.as_str() {
+        "UNIQUE constraint failed: profiles.name" => {
+            "That account name is already in use. Choose another name.".into()
+        }
+        "" => "Unexpected wallet reply. Reload to check the account.".into(),
+        _ => message,
+    })
 }
 
 fn database(db: &Path) -> Result<PathBuf, Error> {
@@ -325,12 +357,44 @@ fn decode<T: DeserializeOwned>(success: bool, output: &[u8], command: &str) -> R
     }
 }
 
-fn run(mut command: Command, timeout: Duration) -> Result<Output, Error> {
-    if command.get_args().any(|arg| secret(&arg.to_string_lossy())) {
+enum Wait<'a> {
+    Deadline(Duration),
+    Sync {
+        cancel: &'a AtomicBool,
+        pin: Option<usize>,
+    },
+}
+
+fn run(mut command: Command, wait: Wait) -> Result<Output, Error> {
+    let (deadline, cancel, pin) = match wait {
+        Wait::Deadline(timeout) => (Some(Instant::now() + timeout), None, None),
+        Wait::Sync { cancel, pin } => (None, Some(cancel), pin),
+    };
+    if command.get_args().enumerate().any(|(i, arg)| {
+        let arg = arg.to_string_lossy();
+        if Some(i) == pin {
+            !trusted_block(&arg)
+        } else {
+            secret(&arg)
+        }
+    }) {
         return Err(Error::Write(WARNING.into()));
     }
     let failed = |e: std::io::Error| Error::Reader(e.to_string());
-    let deadline = Instant::now() + timeout;
+    let remaining = || {
+        if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Err(Error::Write(
+                "Sync cancelled. Reload to check the saved data.".into(),
+            ));
+        }
+        match deadline {
+            None => Ok(Duration::from_millis(50)),
+            Some(end) => end
+                .checked_duration_since(Instant::now())
+                .ok_or_else(|| Error::Reader("The wallet did not answer in time".into())),
+        }
+    };
+    remaining()?;
     let mut child = command
         .env_clear()
         .current_dir("/")
@@ -341,7 +405,7 @@ fn run(mut command: Command, timeout: Duration) -> Result<Output, Error> {
         .map_err(failed)?;
     fn pipe(
         stream: impl Read + Send + 'static,
-        deadline: Instant,
+        remaining: &impl Fn() -> Result<Duration, Error>,
     ) -> impl FnOnce() -> Result<Vec<u8>, Error> {
         let (send, output) = mpsc::channel();
         thread::spawn(move || {
@@ -353,18 +417,21 @@ fn run(mut command: Command, timeout: Duration) -> Result<Output, Error> {
             let _ = send.send(read);
         });
         move || {
-            let bytes = output
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .map_err(|_| Error::Reader("The wallet did not answer in time".into()))?
-                .map_err(|e| Error::Reader(e.to_string()))?;
+            let bytes = loop {
+                match output.recv_timeout(remaining()?) {
+                    Ok(read) => break read.map_err(|e| Error::Reader(e.to_string()))?,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(_) => return Err(Error::Reader("Cannot read wallet output".into())),
+                }
+            };
             if bytes.len() as u64 > LIMIT {
                 return Err(Error::Contract("The reply is too large".into()));
             }
             Ok(bytes)
         }
     }
-    let stdout = pipe(child.stdout.take().unwrap(), deadline);
-    let stderr = pipe(child.stderr.take().unwrap(), deadline);
+    let stdout = pipe(child.stdout.take().unwrap(), &remaining);
+    let stderr = pipe(child.stderr.take().unwrap(), &remaining);
     let finish = || {
         let stdout = stdout()?;
         let stderr = stderr()?;
@@ -377,12 +444,10 @@ fn run(mut command: Command, timeout: Duration) -> Result<Output, Error> {
                         stderr,
                     });
                 }
-                None if Instant::now() >= deadline => {
-                    return Err(Error::Reader(
-                        "The wallet reader did not exit in time".into(),
-                    ));
+                None => {
+                    remaining()?;
+                    thread::sleep(Duration::from_millis(1));
                 }
-                None => thread::sleep(Duration::from_millis(1)),
             }
         }
     };
@@ -525,6 +590,134 @@ mod tests {
         fs::remove_file(fake.dir.join(WALLET)).unwrap();
         std::os::unix::fs::symlink(READER, fake.dir.join(WALLET)).unwrap();
         assert!(matches!(Backend::in_dir(&fake.dir), Err(Error::Reader(_))));
+    }
+
+    #[test]
+    fn only_the_evm_anchor_accepts_a_public_hash() {
+        let fake = Fake::new("printf '%s\\n' \"$@\" > \"${0%/*}/args\"; echo synced");
+        let backend = Backend::in_dir(&fake.dir).unwrap();
+        let db = fake.dir.join("-wallet.db");
+        let anchor = format!("0x{}", "aB".repeat(32));
+        let mut p = Profile {
+            name: "alice".into(),
+            chain: "eth".into(),
+            network: "sepolia".into(),
+            address: "address".into(),
+            path: "path".into(),
+            selected: false,
+            asset: "evm:11155111:native".into(),
+        };
+        let scan = || Scan::Evm {
+            block: anchor.clone(),
+            count: "100".into(),
+        };
+        let cancel = AtomicBool::new(false);
+        backend.sync(&db, &p, "8545", scan(), &cancel).unwrap();
+        let args = fake.dir.join("args");
+        assert_eq!(
+            fs::read_to_string(&args).unwrap(),
+            format!(
+                "--db\n{}\nevm-sync\nalice\n8545\n{anchor}\n100\n",
+                db.display()
+            )
+        );
+        fs::remove_file(&args).unwrap();
+        for bad in [
+            Scan::Evm {
+                block: anchor[2..].into(),
+                count: "100".into(),
+            },
+            Scan::Evm {
+                block: anchor.clone(),
+                count: anchor.clone(),
+            },
+            Scan::Solana {
+                limit: anchor.clone(),
+            },
+            Scan::Core {
+                start: anchor.clone(),
+            },
+            Scan::Bitcoin {
+                cookie: "/cookie".into(),
+                wallet: anchor.clone(),
+                birthday: "0".into(),
+                gap: "20".into(),
+            },
+            Scan::Bitcoin {
+                cookie: "/cookie".into(),
+                wallet: "watch".into(),
+                birthday: anchor.clone(),
+                gap: "20".into(),
+            },
+            Scan::Bitcoin {
+                cookie: "/cookie".into(),
+                wallet: "watch".into(),
+                birthday: "0".into(),
+                gap: anchor.clone(),
+            },
+            Scan::Bitcoin {
+                cookie: anchor.clone().into(),
+                wallet: "watch".into(),
+                birthday: "0".into(),
+                gap: "20".into(),
+            },
+        ] {
+            assert_eq!(
+                backend.sync(&db, &p, "8545", bad, &cancel),
+                Err(Error::Write(WARNING.into()))
+            );
+        }
+        assert_eq!(
+            backend.sync(&db, &p, &anchor, scan(), &cancel),
+            Err(Error::Write(WARNING.into()))
+        );
+        p.name = anchor;
+        assert_eq!(
+            backend.write(&db, Write::Select(p.clone())),
+            Err(Error::Write(WARNING.into()))
+        );
+        assert!(matches!(
+            backend.account(&db, &p, Family::Evm),
+            Err(Error::Write(_))
+        ));
+        assert!(!args.exists());
+    }
+
+    #[test]
+    fn cancels_a_running_sync_even_if_the_wallet_is_silent() {
+        let fake = Fake::new("echo ready > \"${0%/*}/started\"; exec /bin/sleep 30");
+        let backend = Backend::in_dir(&fake.dir).unwrap();
+        let db = fake.dir.join("-wallet.db");
+        let p = Profile {
+            name: "alice".into(),
+            chain: "sol".into(),
+            network: "devnet".into(),
+            address: "address".into(),
+            path: "path".into(),
+            selected: false,
+            asset: "sol:devnet:native".into(),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let signal = cancel.clone();
+        let start = Instant::now();
+        let worker = thread::spawn(move || {
+            backend.sync(
+                &db,
+                &p,
+                "8899",
+                Scan::Solana {
+                    limit: "100".into(),
+                },
+                &signal,
+            )
+        });
+        while !fake.dir.join("started").exists() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::yield_now();
+        }
+        cancel.store(true, Ordering::Relaxed);
+        assert!(matches!(worker.join().unwrap(),Err(Error::Write(e)) if e.contains("cancelled")));
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

@@ -183,11 +183,12 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `list` | `profiles` in name order. Each has `name`, `chain`, `network`, `address`, `path`, `selected` and the native `asset` (HyperEVM for `hype`). No snapshot is read. |
 | All snapshot commands | `name`, `chain`, `network`, policy `asset`, `observation`, `complete` and `reason`. An unknown observation is `null`. The reason is `null` for complete history. |
 | `balance NAME` | Bitcoin `spendable` in satoshis. Bitcoin observations give the checkpoint `hash`. Coverage is for the synced descriptor scan, with its birthday and gap limit. |
-| `history NAME`, `utxos NAME` | Bitcoin `outputs`: `txid`, `vout`, `sats`, `address`, `depth`, `state` and nullable `spender`. `utxos` excludes spent outputs. |
+| `history NAME`, `utxos NAME` | Bitcoin `outputs`: `txid`, `vout`, `sats`, `address`, `depth`, `state` and nullable `spender`. `utxos` excludes spent outputs. If the database has transaction tracking, `history` also lists `unsettled` tracked transactions without confirmations. Each has the fields of `status` below. A transaction can also have an output. Do not add these records to the balance. |
 | `status NAME TXID` | Bitcoin `txid`, `state`, `depth`, `in_pool` and nullable `rival`. |
 | `evm-show NAME` | `balance` and `base_fee` in wei, `pending_nonce`, `genesis`, observation `height` and `hash`, and top-level `history` with `height`, `txid`, `sender`, nullable `recipient` and `wei`. |
 | `sol-show NAME` | `balance` in lamports, observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
 | `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint` and `account`. SPL stores no observation. Neither records token history. |
+| `tokens NAME` | `tokens` lists all saved token snapshots for the account in local ID order. Each has the fields of its token command above, including its policy `asset`. An account without tokens returns an empty array. |
 | `hyper-show NAME` | `available`, `escrow` (held until the account is activated, never part of `available`) and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. No snapshot time is stored. |
 | `plan NAME` | Saved payment `name`, `identity`, `chain`, `network`, `profile`, `address`, `state`, `submitted`, `confirmed`, `payload` and `signer`. |
 
@@ -209,7 +210,13 @@ Choose **Add account** (Command-N). Never enter a recovery phrase or private key
 - **Address:** Choose the chain and network. Enter a name and public address. Check the path against the offline signer. Use Tab to move between fields and Enter on **Save account**. The same address can be valid on more than one network.
 - **Bitcoin descriptors:** Enter both [descriptors](#bitcoin), the local Bitcoin Core port and, for a single hardware account, the first address shown on the device. Choose the cookie file in the file picker. Use Command-Shift-Period to show hidden files. Only the wallet helper reads the cookie. Compare all key fingerprints with the offline signer or device before import. For sorted multisig, leave the device address blank. After import, compare the first receive address with the signer or device. These comparisons are your responsibility. The address identifies the account. Do not use it as a fresh payment address.
 
-The app runs only its bundled `sigmoid-view` and `sigmoid-wallet` helpers. It uses no `PATH` lookup, sends no input and passes an empty environment. It reads the account list again after each successful write.
+The account shows saved data, not a live balance. Choose **View activity** and select a row for the full amounts and identifiers. Read the observation and history coverage separately. A complete scan does not mean that the balance is current. Bitcoin coverage depends on your birthday and gap. Ethereum and HyperEVM show only top-level transfers. HyperEVM can read the balance after the displayed block. Choose **HyperCore** or **HyperEVM** to see each balance separately. Escrow is not available to spend.
+
+Choose **Sync** to update the selected network from a trusted local node or proxy. Settings last only while this wallet is open. For Ethereum and HyperEVM, verify the public block hash independently. Never paste a private key here. The app cannot distinguish it from a block hash. For Bitcoin, choose the cookie file, not its contents. Choose **Cancel sync** to stop the wallet helper. A rescan already running on Bitcoin Core can continue. If sync fails, the app marks the old snapshot **Not updated**. Use **Reload** to read the saved data again.
+
+Sync does not refresh tokens. Use `evm-token` or `sol-token` separately, then reload. Check the network and contract or mint in the asset identifier, not the local alias. Token observations can differ from the account observation. If the decimals are unknown, the app shows only base units.
+
+The app runs only its bundled `sigmoid-view` and `sigmoid-wallet` helpers. It uses no `PATH` lookup, sends no input and passes an empty environment. It reads the account list again after account changes and the snapshot after sync.
 
 ### Exchange a saved plan
 

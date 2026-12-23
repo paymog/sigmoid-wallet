@@ -1,10 +1,18 @@
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding,
     PathPromptOptions, Render, Role, SharedString, Task, TestSupportExt as _, Window, actions,
     component::{
-        ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt,
         alert::Alert,
         button::{Button, ButtonVariants as _},
         spinner::Spinner,
@@ -21,6 +29,12 @@ use gpui_kit::{
     component::input::{Input, InputEvent, InputState},
 };
 
+use crate::backend::{Account, Entry, Family, Record, Scan, trusted_block};
+#[cfg(test)]
+thread_local! {pub static RENDERED:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+mod balances;
+mod sync;
+use sync::Settings;
 mod form;
 use form::Form;
 
@@ -53,6 +67,14 @@ pub struct Shell {
     file: Option<PathBuf>,
     state: State,
     chosen: usize,
+    family: Family,
+    account: Option<Result<Arc<Account>, Error>>,
+    activity: bool,
+    entry: Option<usize>,
+    settings: HashMap<(String, Family), Settings>,
+    configuring: bool,
+    cancel: Option<Arc<AtomicBool>>,
+    snapshot_load: Option<Task<()>>,
     form: Option<Form>,
     error: Option<String>,
     saving: bool,
@@ -76,6 +98,14 @@ impl Shell {
             file,
             state: State::Closed,
             chosen: 0,
+            family: Family::Bitcoin,
+            account: None,
+            activity: false,
+            entry: None,
+            settings: HashMap::new(),
+            configuring: false,
+            cancel: None,
+            snapshot_load: None,
             form: None,
             error: None,
             saving: false,
@@ -92,6 +122,7 @@ impl Shell {
             return;
         }
         self.chosen = 0;
+        self.settings.clear();
         self.state = State::Closed;
         self.file = Some(file);
         self.reload(cx);
@@ -112,6 +143,9 @@ impl Shell {
         self.error = None;
         self.form = None;
         self.load = None;
+        self.snapshot_load = None;
+        self.account = None;
+        self.configuring = false;
         self.state = match (&self.backend, &self.file) {
             (Err(e), _) => State::Failed(e.clone()),
             (Ok(_), None) => State::Closed,
@@ -136,6 +170,10 @@ impl Shell {
                                     }
                                 }
                                 this.chosen = this.chosen.min(profiles.len().saturating_sub(1));
+                                if let Some(p) = profiles.get(this.chosen) {
+                                    this.family = p.family();
+                                    this.load_account(p, cx);
+                                }
                                 State::Ready(profiles.into())
                             }
                             Err(e) => State::Failed(e),
@@ -251,7 +289,7 @@ impl Shell {
     }
 
     fn body(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        if self.saving {
+        if self.saving && self.cancel.is_none() {
             return message(
                 "saving",
                 "Saving account",
@@ -298,18 +336,18 @@ impl Shell {
                 let chosen=self.chosen;
                 let shell=cx.entity().downgrade();
                 let sidebar=div().flex().flex_col().w(px(236.)).flex_shrink_0().h_full().border_r_1().border_color(cx.theme().border)
-                    .child(div().p_3().child(Button::new("add").primary().w_full().label("Add account").on_click(cx.listener(|this,_,window,cx|this.add(window,cx)))))
+                    .child(div().p_3().child(Button::new("add").disabled(self.saving).primary().w_full().label("Add account").on_click(cx.listener(|this,_,window,cx|this.add(window,cx)))))
                     .child(uniform_list("profiles",rows.len(),move |range,_,cx|{
                         range.map(|i|{
                             let shell=shell.clone();
                             row(i,&rows[i],i==chosen,cx).test_support().on_click(move|_,_,cx|{
-                                let _=shell.update(cx,|this,cx|{this.chosen=i;this.error=None;cx.notify();});
+                                let _=shell.update(cx,|this,cx|this.choose_account(i,cx));
                             })
                         }).collect::<Vec<_>>()
                     }).flex_1().min_h_0());
                 let detail=match profiles.get(chosen){
                     None=>message("empty","No accounts yet","Choose Add account to watch a public address or import Bitcoin descriptors.",cx).into_any_element(),
-                    Some(p)=>detail(p,cx).into_any_element(),
+                    Some(p)=>self.detail(p,cx),
                 };
                 div().size_full().flex().child(sidebar).child(div().flex_1().min_w_0().h_full().child(detail)).into_any_element()
             }
@@ -354,29 +392,6 @@ fn chain(code: &str) -> &str {
         "hype" => "Hyperliquid",
         other => other,
     }
-}
-
-fn detail(p: &Profile, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let network = format!("{} {}", chain(&p.chain), p.network);
-    let bitcoin = p.chain == "btc";
-    let selected = p.selected;
-    let mut pane=div().id("detail").role(Role::Group).aria_label(format!("{}, {network}, {}, {}, {}",p.name,p.address,p.path,if selected{"Default"}else{"Not default"})).test_support()
-        .size_full().overflow_y_scroll().p_6().flex().flex_col().gap_4()
-        .child(div().text_xl().font_semibold().child(p.name.clone()))
-        .child(div().font_medium().child(network))
-        .child(value(if bitcoin{"Bitcoin address for comparison only"}else{"Public address"},&p.address,cx))
-        .child(value("Derivation path",&p.path,cx))
-        .child(if bitcoin{"Compare the first receive address and key fingerprints with your offline signer or device. Do not reuse this address for payments."}else{"Compare the address and path with your offline signer."})
-        .child(div().border_t_1().border_color(cx.theme().border).pt_4().child(if selected{"Default for this network"}else{"Not the default for this network"}));
-    if !selected {
-        let profile = p.clone();
-        pane = pane.child(div().flex().child(
-            Button::new("select").label("Make default").on_click(
-                cx.listener(move |this, _, _, cx| this.write(Write::Select(profile.clone()), cx)),
-            ),
-        ));
-    }
-    pane
 }
 
 fn value(label: &'static str, text: &str, cx: &App) -> impl IntoElement + use<> {
