@@ -19,7 +19,6 @@ pub(super) struct View {
     coins: Arc<Vec<Coin>>,
     only: BTreeSet<String>,
     loading: Option<Task<()>>,
-    saved: Option<String>,
 }
 
 fn input(window: &mut Window, cx: &mut Context<Shell>) -> Text {
@@ -103,7 +102,6 @@ impl Shell {
             coins: Arc::default(),
             only: BTreeSet::new(),
             loading,
-            saved: None,
         });
         cx.notify();
     }
@@ -134,8 +132,7 @@ impl Shell {
         else {
             return;
         };
-        if self.saving || event.click_count() != 1 || view.saved.is_some() || view.loading.is_some()
-        {
+        if self.saving || event.click_count() != 1 || view.loading.is_some() {
             return;
         }
         let p = rows[self.chosen].clone();
@@ -157,11 +154,9 @@ impl Shell {
             let result = reply.await;
             let _ = this.update(cx, |this, cx| {
                 this.saving = false;
-                if let Some(view) = &mut this.paying {
-                    match result {
-                        Ok(plan) => view.saved = Some(plan),
-                        Err(e) => this.error = Some(e.to_string()),
-                    }
+                match result {
+                    Ok(plan) => this.review(Some(plan), None, cx),
+                    Err(e) => this.error = Some(e.to_string()),
                 }
                 cx.notify();
             });
@@ -428,17 +423,6 @@ impl View {
                         },
                     ))),
             );
-        if let Some(plan) = &self.saved {
-            return pane
-                .child(
-                    label(
-                        "saved",
-                        format!("Saved plan {plan}. Nothing was signed or sent."),
-                    )
-                    .text_lg(),
-                )
-                .into_any_element();
-        }
         let snapshot = self.account.snapshot.as_ref().unwrap();
         let mut body = div().flex().flex_col().gap_2().child(label(
             "funds",

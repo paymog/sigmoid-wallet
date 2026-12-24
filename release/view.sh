@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-tar cf - view.bend wallet/{queries,result,results,identity,plan,preview-read,preview-binding}.bend decoding.bend bitcoin/{tx,address}.bend \
-  sol/{build,intent,message,address}.bend address.bend amount{,-word}.bend | tar xf - -C "$1"
+tar cf - view.bend wallet/{queries,result,results,identity,plan,preview-read,preview-binding,review,review-btc,account,evidence,fee,keypath,payment}.bend \
+  bitcoin/{tx,address,bip32,psbt,sighash}.bend btc/{address,funding,intent,policy,spend}.bend \
+  evm/{address,deposit,encode,intent,policy,review,token,wire}.bend hype/{address,amount,intent,policy}.bend \
+  sol/{address,asset,ata,build,intent,message,policy,shape,token,wire}.bend sol/curve.{c,js} \
+  spend/{allow,ceiling,decision,facts,ledger,quote,rules,second}.bend \
+  address.bend amount{,-word,-ratio}.bend input.bend policy.bend decoding{,-json}.bend | tar xf - -C "$1"

@@ -169,7 +169,7 @@ Use `--db FILE` to store public addresses and their derivation paths in SQLite. 
 
 ### Read wallet results as JSON
 
-Build the reader with `bend view.bend -o sigmoid-view`. It requires SQLite 3.38 or newer with JSON support. Plan export also uses OpenSSL for SHA-256. Use `sigmoid-view --db FILE COMMAND ...` with an existing public wallet database. The reader sets SQLite to query-only mode. It cannot sign, contact a node or submit a payment. It prints one JSON document and a final LF on stdout. `sigmoid-view --help` returns `result.usage` and `result.commands`.
+Build the reader with `bend view.bend -o sigmoid-view`. It requires SQLite 3.38 or newer with JSON support. Plan export and review use OpenSSL 3 for SHA-256. SPL review also uses libsodium to check token accounts. Use `sigmoid-view --db FILE COMMAND ...` with an existing public wallet database. The reader sets SQLite to query-only mode. It cannot sign, contact a node or submit a payment. It prints one JSON document and a final LF on stdout. `sigmoid-view --help` returns `result.usage` and `result.commands`.
 
 An empty list returns `{"version":1,"ok":true,"command":"list","result":{"profiles":[]}}`. Failure exits nonzero and returns an error, for example `{"version":1,"ok":false,"command":"balance","error":{"code":"no_snapshot","message":"No synced snapshot for savings. Run sync first"}}`. The command is empty when absent or unsafe to repeat.
 
@@ -192,6 +192,8 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `hyper-show NAME` | `available`, `escrow` (held until the account is activated, never part of `available`) and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. No snapshot time is stored. |
 | `plan NAME` | Saved payment `name`, `identity`, `chain`, `network`, `profile`, `address`, `state`, `submitted`, `confirmed`, `payload` and `signer`. |
 | `preview NAME` | Current plan `identity`, `binding`, `report`, `at`, `synced` and `observation`. |
+| `plans ACCOUNT` | `plans` lists unsigned plan names for this account. |
+| `review PLAN` | The plan identity, account, network and state. `outputs` gives each recipient or change address, asset and base units. `fee` gives the exact amount or upper bound and the saved cap, if any. `checks` gives each result and its basis. |
 
 `evm-preview` and `sol-preview` print the report and save it in the public database. Each preview replaces the previous report for that plan. If the database changes during simulation or the save fails, the wallet still prints the report. It writes an error to stderr and exits nonzero.
 
@@ -203,7 +205,7 @@ Quantities in `result` are decimal strings. The nested preview report uses numbe
 
 ### Open a wallet in the desktop app
 
-The macOS app manages public accounts. It cannot sign or send a payment. To build it, use macOS 15 or newer, Rust 1.100 or newer, Bend and the Xcode command line tools. Install `openssl@3` and `secp256k1` with Homebrew for Bitcoin imports. No signed release exists yet.
+The macOS app manages public accounts. It cannot sign or send a payment. To build it, use macOS 15 or newer, Rust 1.100 or newer, Bend and the Xcode command line tools. Use Homebrew to install `openssl@3` for plan identities, `secp256k1` for Bitcoin imports and `libsodium` for SPL token accounts. No signed release exists yet.
 
 ```sh
 bash desktop/bundle.sh && \
@@ -240,7 +242,11 @@ Sync the account. Choose **Pay** beside the saved balance, or **Pay** under a to
 - **Solana:** Enter the trusted public blockhash for the synced cluster. Set the cap in SOL. Include the cost of a new recipient token account if needed. For SPL, enter the recipient owner's address.
 - **HyperCore:** Enter a spot HYPE amount and a zero fee cap.
 
-Choose **Save plan**. The app checks the format of the wallet reply. It does not sign or send anything. A plan can reserve funds or a nonce. If the reply is lost, check the plan by name before trying again.
+Choose **Save plan** to open **Review**. To reopen a payment, choose **Saved plans** on the account. The app does not sign or send anything. A plan can reserve funds or a nonce. If the reply is lost, check the plan by name before trying again.
+
+Compare every recipient and amount with your payment request. Check the full token contract or mint, not just its name. Check Bitcoin change on your signing device. The app checks the saved key origin and recipients. It does not derive the change address. Only Bitcoin stores the total fee cap.
+
+For Ethereum, HyperEVM and Solana, check the local port and choose **Simulate**. The node estimates balance changes. The fee is separate. A missing balance is unknown. A stale report refers to an older observation or a different plan. Choose **Check again** to read the saved data again. A failed check, failed simulation or plan mismatch blocks export. No simulation is a warning, not a refusal. If the node does not answer or the wallet cannot save the report, the app shows the error and keeps any previous report. Export and submission are not available in the app.
 
 For exact conversion without a wallet or node, run `sigmoid-wallet units evm DECIMALS AMOUNT` for a hex quantity or `sigmoid-wallet units sol DECIMALS AMOUNT` for a decimal integer. For example, `sigmoid-wallet units sol 9 0.001` prints `1000000`. Excess decimal places are refused, not rounded.
 

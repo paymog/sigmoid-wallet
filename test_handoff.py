@@ -18,6 +18,7 @@ from test_hype import ACTION
 from test_profiles import ETH, PATH
 from test_results import unique, view
 from test_sol import BLOCKHASH, MESSAGE, PAYER, UNSIGNED
+from test_spl import BLOCK, MINT, OWNER, packet
 from test_wallet import wallet
 
 
@@ -31,7 +32,7 @@ class Handoff(unittest.TestCase):
 
     def result(self, cmd, *args, data=b'', reject=False):
         before = self.db.read_bytes()
-        if cmd == 'plan':
+        if cmd in ('plan', 'plans', 'review'):
             proc = view(*self.args, cmd, *args)
         else:
             proc = subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, cmd, *args],
@@ -50,6 +51,32 @@ class Handoff(unittest.TestCase):
             error = self.result(cmd, '1', 'absent', '0' * 64, 'alice', 'sepolia', *options, reject=True)
             self.assertEqual(error, {'code': 'no_plan', 'message': 'No plan named absent'})
 
+    def compare_review(self, plan, checked):
+        facts = self.result('review', plan['name'])
+        for key in ('identity', 'profile', 'name', 'chain', 'network', 'state'):
+            self.assertEqual(facts[key], plan[key])
+        self.assertIn(plan['name'], self.result('plans', plan['profile'])['plans'])
+        self.assertNotIn('fail', [check['result'] for check in facts['checks']])
+        text = checked.stderr.decode()
+        for output in facts['outputs']:
+            to, amount, asset = output['to'], output['amount'], output['asset']
+            self.assertIn(to, text)
+            if asset['id']:
+                self.assertIn(asset['id'], text)
+            if plan['chain'] == 'btc':
+                self.assertIn(f'{to}  {amount} sat', text)
+                self.assertIn(f"{facts['fee']['amount']} sat", text)
+            elif asset['id'] and asset['id'].startswith('HYPE:'):
+                whole, part = divmod(int(amount), 10**8)
+                self.assertIn(f'{whole}.{part:08d} HYPE to {to}', text)
+            elif asset['id']:
+                self.assertIn(f'Base units: {amount}', text)
+            elif plan['chain'] == 'sol':
+                self.assertIn(f'{to}  {amount} lamports', text)
+            else:
+                self.assertIn(f': {amount} wei', text)
+        return facts
+
     def sign(self, plan, path=None):
         self.assertEqual(plan['state'], 'prepared')
         self.assertIs(plan['submitted'], False)
@@ -67,6 +94,7 @@ class Handoff(unittest.TestCase):
                 args[args.index('FILE')] = path
         checked = command(review[1:], payload)
         self.assertEqual(checked.returncode, 0, checked.stderr)
+        self.compare_review(plan, checked)
         signed = command([*sign[1:-1], checked.stdout.strip().decode()], payload)
         self.assertEqual(signed.returncode, 0, signed.stderr)
         return signed.stdout
@@ -86,8 +114,9 @@ class Handoff(unittest.TestCase):
         keys, _, _, record, build = multisig_plan(self.db.parent, roots)
         unsigned = build('380', record).stdout.decode().strip()
         with sqlite3.connect(self.db) as db:
-            db.execute('CREATE TABLE plans(id TEXT PRIMARY KEY,name TEXT,network TEXT,psbt TEXT,cap TEXT,state TEXT)')
-            db.execute("INSERT INTO plans VALUES('btc','multi','regtest',?,'380','prepared')", (unsigned,))
+            db.execute('CREATE TABLE plans(id TEXT PRIMARY KEY,name TEXT,network TEXT,psbt TEXT,cap TEXT,state TEXT,recipients TEXT)')
+            first = psbt.PSBT.from_base64(unsigned).tx.vout[0].serialize().hex()
+            db.execute("INSERT INTO plans VALUES('btc','multi','regtest',?,'380','prepared',?)", (unsigned, first))
         plan = self.result('plan', 'btc')
         self.assertEqual(plan['payload'], unsigned)
         partial = self.sign(plan, account(pair(keys)[0]))
@@ -95,6 +124,13 @@ class Handoff(unittest.TestCase):
         signed = psbt.PSBT.from_base64(partial.decode().strip())
         self.assertEqual(signed.sign_with(roots[1]), 1)
         self.validate(plan, signed.to_base64().encode())
+        reordered = psbt.PSBT.from_base64(unsigned)
+        reordered.outputs.reverse()
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO plans VALUES('reordered','multi','regtest',?,'380','prepared',?)", (reordered.to_base64(), first))
+        second = self.result('plan', 'reordered')
+        self.sign(second, account(pair(keys)[0]))
+        self.assertEqual([o['role'] for o in self.result('review', 'reordered')['outputs']], ['change', 'recipient'])
         with sqlite3.connect(self.db) as db:
             db.execute("UPDATE plans SET state='abandoned'")
         self.assertEqual(self.result('plan', 'btc'), dict(plan, state='abandoned'))
@@ -152,6 +188,50 @@ class Handoff(unittest.TestCase):
             db.execute('CREATE TABLE sol_attempts(plan TEXT PRIMARY KEY,state TEXT)')
             db.execute("INSERT INTO sol_attempts VALUES('sol',NULL)")
         self.assertEqual(self.result('plan', 'sol'), dict(plan, state='attempting', submitted=None))
+
+    def test_review_varied_payments(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO profiles VALUES('evm','hype','testnet',?,?)", (ETH, PATH))
+            db.execute("INSERT INTO profiles VALUES('sol','sol','devnet',?,?)", (PAYER.decode(), "m/44'/501'/0'/0'"))
+            db.execute('CREATE TABLE evm_plans(id TEXT PRIMARY KEY,name TEXT,sender TEXT,raw TEXT,state TEXT)')
+            db.execute('CREATE TABLE sol_plans(id TEXT PRIMARY KEY,name TEXT,network TEXT,payer TEXT,hash TEXT,message TEXT)')
+            db.execute('CREATE TABLE hyper_plans(id TEXT PRIMARY KEY,network TEXT,sender TEXT,action TEXT,state TEXT)')
+            db.execute('CREATE TABLE spl(name,mint,id,network,scale)')
+            db.execute("INSERT INTO spl VALUES('sol',?,'coin','devnet','9')", (str(MINT),))
+            for i in (1, 17):
+                data = bytes.fromhex('a9059cbb') + bytes(12) + bytes([i])*20 + i.to_bytes(32)
+                for kind, to, value, call in [('deposit', b'\x22'*20, i*10**10, b''),
+                                              ('native', bytes([i])*20, i, b''),
+                                              ('token', b'\x43'*20, 0, data)]:
+                    raw = '0x02' + rlp.encode([998, i, 2, 3, 100000, to, value, call, []]).hex()
+                    db.execute("INSERT INTO evm_plans VALUES(?,'evm',?,?,'prepared')",
+                               (kind+str(i), ETH.lower(), 'erc20:'+raw if call else raw))
+                action = dict(ACTION, amount=f'1.{i:08d}')
+                db.execute("INSERT INTO hyper_plans VALUES(?,'testnet',?,?,'prepared')",
+                           (f'spot{i}', ETH.lower(), json.dumps(action, separators=(',', ':'))))
+                for kind, blockhash, msg in [('sol', BLOCKHASH, MESSAGE[:-8] + i.to_bytes(8, 'little')),
+                                             ('spl', str(BLOCK), base64.b64decode(packet(amount=i)[4:])[65:])]:
+                    encoded = base64.b64encode(msg).decode()
+                    db.execute("INSERT INTO sol_plans VALUES(?,'sol','devnet',?,?,?)",
+                               (kind+str(i), PAYER.decode(), blockhash, 'spl:'+encoded if kind == 'spl' else encoded))
+        for profile in ('evm', 'sol'):
+            names = self.result('plans', profile)['plans']
+            self.assertEqual(len(names), 8 if profile == 'evm' else 4)
+            for name in names:
+                plan = self.result('plan', name)
+                checked = command(plan['signer']['review'][1:], plan['payload'].encode())
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                facts = self.compare_review(plan, checked)
+                if name.startswith('spl'):
+                    self.assertEqual(facts['outputs'][0]['to'], str(OWNER))
+                    self.assertEqual(facts['outputs'][0]['asset'], dict(kind='token', id=str(MINT), decimals=9, name='coin'))
+                if profile == 'evm' and not name.startswith('spot'):
+                    self.assertEqual(facts['fee']['amount'], '300000')
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE evm_plans SET raw='0x02ff' WHERE id='native1'")
+            db.execute("UPDATE spl SET scale='2'")
+        self.assertIsNone(self.result('review', 'spl1')['outputs'][0]['asset']['decimals'])
+        self.assertEqual(self.result('review', 'native1', reject=True)['code'], 'storage')
 
     def test_hypercore(self):
         action = {k: ACTION[k] for k in ('type', 'hyperliquidChain', 'signatureChainId', 'token', 'destination', 'amount', 'time')}

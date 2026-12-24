@@ -2,6 +2,10 @@ use super::*;
 use crate::backend::Kind;
 
 pub(super) fn amount(raw: &str, scale: usize, unit: &str, base: &str) -> String {
+    signed_amount(raw, "", scale, unit, base)
+}
+
+pub(super) fn signed_amount(raw: &str, sign: &str, scale: usize, unit: &str, base: &str) -> String {
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return "Invalid saved amount".into();
     }
@@ -9,7 +13,7 @@ pub(super) fn amount(raw: &str, scale: usize, unit: &str, base: &str) -> String 
     let (whole, fraction) = digits.split_at(digits.len() - scale);
     let fraction = fraction.trim_end_matches('0');
     let dot = if fraction.is_empty() { "" } else { "." };
-    format!("{whole}{dot}{fraction} {unit}  ·  {raw} {base}")
+    format!("{sign}{whole}{dot}{fraction} {unit}  ·  {sign}{raw} {base}")
 }
 
 /// Days to a Gregorian date, counted from March so that leap days come last.
@@ -54,11 +58,16 @@ fn shows_milliseconds_as_utc() {
 }
 
 pub(super) fn native(raw: &str, family: Family, hype: bool) -> String {
+    let (scale, unit, base) = denomination(family, hype);
+    amount(raw, scale, unit, base)
+}
+
+pub(super) fn denomination(family: Family, hype: bool) -> (usize, &'static str, &'static str) {
     match family {
-        Family::Bitcoin => amount(raw, 8, "BTC", "sat"),
-        Family::Evm => amount(raw, 18, if hype { "HYPE" } else { "ETH" }, "wei"),
-        Family::Core => amount(raw, 8, "HYPE", "base units"),
-        Family::Solana => amount(raw, 9, "SOL", "lamports"),
+        Family::Bitcoin => (8, "BTC", "sat"),
+        Family::Evm => (18, if hype { "HYPE" } else { "ETH" }, "wei"),
+        Family::Core => (8, "HYPE", "base units"),
+        Family::Solana => (9, "SOL", "lamports"),
     }
 }
 
@@ -185,6 +194,7 @@ impl Shell {
         self.account = None;
         self.receiving = None;
         self.paying = None;
+        self.reviewing = None;
         self.activity = false;
         self.entry = None;
         let (Ok(backend), Some(file)) = (&self.backend, &self.file) else {
@@ -263,6 +273,9 @@ impl Shell {
     pub(super) fn detail(&self, p: &Profile, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let network = format!("{} {}", chain(&p.chain), p.network);
         let key = (p.name.clone(), self.family);
+        if let Some(view) = &self.reviewing {
+            return view.render(p, &self.settings, cx);
+        }
         if let Some(view) = &self.paying {
             return view.render(p, self.family, &self.settings[&key], cx);
         }
@@ -336,6 +349,13 @@ impl Shell {
                 title = title.child(Tag::secondary().small().child("Default"));
             }
             title = title
+                .child(
+                    Button::new("plans")
+                        .small()
+                        .label("Saved plans")
+                        .disabled(self.account.is_none())
+                        .on_click(cx.listener(|this, _, _, cx| this.review(None, None, cx))),
+                )
                 .child(
                     Button::new("receive")
                         .small()

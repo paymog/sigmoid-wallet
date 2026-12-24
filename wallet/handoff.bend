@@ -8,7 +8,6 @@ import ./identity.bend as I
 import ./plan.bend as Plan
 import ./preflight.bend as Preflight
 import ./result.bend as R
-import ./results.bend as Results
 import ./sol-submit.bend as Sol
 import ./store.bend as Store
 import ../bitcoin/tx.bend as Tx
@@ -103,7 +102,7 @@ def open(submit: Bool, +db: U32, +command: String) -> IO(Unit):
 
 def request(+submit: Bool, +command: String, +file: String, version: String, +id: String, expected: String, profile: String, network: String, +port: String, cookie: String) -> IO(Unit):
   do IO<Unit>:
-    require(command, Bool.not(String.is_empty(file) || String.eq(file, ":memory:")) && Results.public(id, 64n), "Invalid file or plan name")
+    require(command, Bool.not(String.is_empty(file) || String.eq(file, ":memory:")) && R.public(id, 64n), "Invalid file or plan name")
     require(command, Bool.not(submit) || valid(U32.read(port), port), "Invalid RPC port")
     f : File <- R.sql(File, command, File.open(file, "r"))
     File.close(f)

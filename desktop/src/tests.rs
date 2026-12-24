@@ -2,6 +2,7 @@
 //! Needs `sigmoid-wallet` and `sigmoid-view` in the repository root.
 
 mod payments;
+mod review;
 
 use std::{
     fs,
