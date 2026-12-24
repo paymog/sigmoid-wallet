@@ -28,6 +28,7 @@ import ./wallet/evm-sync.bend as EvmSync
 import ./wallet/erc20.bend as ERC
 import ./wallet/token-pay.bend as TokenPay
 import ./wallet/evm-pay.bend as EvmPay
+import ./wallet/evm-preview.bend as EvmPreview
 import ./wallet/evm-speed-up.bend as Speed
 import ./wallet/evm-submit.bend as EvmSubmit
 import ./wallet/sol-sync.bend as SolSync
@@ -164,6 +165,8 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
           EvmPay.deposit(rest, file)
         case Con{"evm-prepare", rest}:
           EvmPay.run(False{}, rest, file)
+        case ["evm-preview", id, port]:
+          EvmPreview.run(file, id, port)
         case Con{"evm-speed-up", rest}:
           Speed.run(False{}, rest, file)
         case Con{"evm-cancel", rest}:

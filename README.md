@@ -642,7 +642,17 @@ For a `hype` profile, use `hyper-deposit NAME PORT PLAN VALUE PRIORITY MAX_FEE_P
 
 The deposit credits the signing address's own HyperCore spot balance. HyperCore uses eight decimal places, so the wallet and signer require a positive multiple of 10,000,000,000 wei. HyperCore would burn the remainder. If you use a recipient allowlist, add `recipients 0x2222222222222222222222222222222222222222` to the native HyperEVM rule. The usual HYPE payment and fee limits apply. An ERC-20 transfer to that address is not a HYPE deposit.
 
-Take the result to the offline signer for review. Preparation does not submit it. After approval, submit the signed hex explicitly. Query the outcome without resubmitting:
+To preview a saved payment, replacement or cancellation without signing or submitting it, run:
+
+```sh
+./sigmoid-wallet --db public.db evm-preview rent 8545
+```
+
+The JSON report shows simulated balance changes in base units at one block. It excludes network fees from each change. `fee.max` is the maximum fee in wei. Token decimals are `null` if you did not track them. A `partial` report lists missing balances. `failed` means the simulated payment failed. `unavailable` means the node could not provide a consistent simulation. Check `status` even when the command exits successfully.
+
+The node must support `eth_simulateV1` with state overrides. The wallet reads balances, not transfer logs. A contract can lie about its balances or behave differently at the simulated gas price of zero. The report does not predict settlement or show a HyperCore spot credit.
+
+Take the unsigned payment from preparation, not the preview report, to the offline signer for review. Preparation does not submit it. After approval, submit the signed hex explicitly. Query the outcome without resubmitting:
 
 ```sh
 ./sigmoid-wallet --db public.db evm-submit rent 8545 < signed.hex && \
