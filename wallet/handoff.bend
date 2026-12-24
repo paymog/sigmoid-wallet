@@ -2,6 +2,7 @@ import Base
 import ./approval.bend as A
 import ./broadcast.bend as Broadcast
 import ./core.bend as Core
+import ./combine.bend as Combine
 import ./evm-submit.bend as Evm
 import ./hyper-submit.bend as Hyper
 import ./identity.bend as I
@@ -78,16 +79,27 @@ def dispatch(family: String, submit: Bool, +mode: A.Mode, +db: U32, file: String
     case _:
       R.fail(Unit, A.command(mode), "unsupported", "Unknown plan family")
 
+def local(progress: Bool, +identity: String, payload: String, family: String, +submit: Bool, db: U32, file: String, id: String, net: String, port: String, cookie: String, signed: String) -> IO(Unit):
+  match progress:
+    case True{}:
+      do IO<Unit>:
+        R.sql(Unit, "cosigners", SQL.db.close(db))
+        require("cosigners", String.eq(family, "bitcoin"), "Expected a multisig plan")
+        plan : P.Psbt <- A.require(P.Psbt, A.Progress{}, P.parse.base64(payload), "Invalid saved PSBT")
+        Combine.progress(plan, signed, identity)
+    case False{}:
+      mode = Bool.pick(A.Mode, submit, A.Submit{identity}, A.Validate{identity})
+      dispatch(family, submit, mode, db, file, id, net, port, cookie, signed)
+
 def guard(saved: Plan.Saved, +submit: Bool, +command: String, db: U32, file: String, version: String, expected: String, profile: String, network: String, port: String, +cookie: String) -> IO(Unit):
-  Plan.Saved{+family, owner, state, I.Plan{_, +net, _, id, _}, _, _, +identity} = saved
+  Plan.Saved{+family, owner, state, I.Plan{_, +net, _, id, payload}, _, _, +identity} = saved
   do IO<Unit>:
     require(command, I.accepts(version, expected, identity), "Wrong version or stale plan identity")
     require(command, String.eq(owner, profile) && String.eq(net, network), "Wrong profile or network")
     require(command, String.eq(state, "prepared"), "Plan is not prepared")
     require(command, Bool.not(submit) || Bool.pick(Bool, String.eq(family, "bitcoin"), Bool.not(String.is_empty(cookie)), String.is_empty(cookie)), "Only Bitcoin requires a cookie file")
     signed : String <- Input.stdin()
-    mode : A.Mode = Bool.pick(A.Mode, submit, A.Submit{identity}, A.Validate{identity})
-    dispatch(family, submit, mode, db, file, id, net, port, cookie, signed)
+    local(String.eq(command, "cosigners"), identity, payload, family, submit, db, file, id, net, port, cookie, signed)
 
 def open(submit: Bool, +db: U32, +command: String) -> IO(Unit):
   match submit:
@@ -117,7 +129,7 @@ def run(+command: String, file: String, args: List<String>) -> IO(Unit):
   match args:
     case [v, id, identity, profile, net]:
       do IO<Unit>:
-        require(command, String.eq(command, "validate-return"), "Submission requires a port")
+        require(command, String.eq(command, "validate-return") || String.eq(command, "cosigners"), "Submission requires a port")
         request(False{}, command, file, v, id, identity, profile, net, "", "")
     case [v, id, identity, profile, net, port]:
       do IO<Unit>:

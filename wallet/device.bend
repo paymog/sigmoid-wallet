@@ -3,7 +3,6 @@ import ./evidence.bend as E
 import ./keypath.bend as K
 import ./public.bend as Public
 import ./store.bend as Store
-import ./tracking.bend as Tracking
 import ./build.bend as Build
 import ./bump.bend as Bump
 import ./sigcheck.bend as Sigcheck
@@ -201,7 +200,6 @@ def export(multisig: Bool, +desc: String, net: Addr.Network, saved: String, id: 
 def run(file: String, +id: String) -> IO(Unit):
   do IO<Unit>:
     +db : U32 <- Store.plan(file, id, "plans")
-    Tracking.schema(db)
     saved : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=? AND state='prepared'", [id])
     +network : String <- Store.scalar(db, "SELECT network FROM plans WHERE id=?", [id])
     +desc : String <- Store.scalar(db, "SELECT receive FROM descriptors JOIN plans USING(name) WHERE id=?", [id])

@@ -13,6 +13,14 @@ def numbers(steps: List<&2, Bip.Step>) -> List<&2, Nat>:
     case Con{Bip.Step{index, hard}, rest}:
       Bip.child.number(hard, index) <> numbers(rest)
 
+def decode(numbers: List<&2, Nat>) -> List<&2, Bip.Step>:
+  match numbers:
+    case Nil{}:
+      []
+    case Con{+n, rest}:
+      +hard = Nat.is_le(2147483648n, n)
+      Bip.Step{Bool.pick(Nat, hard, Nat.sub(n, 2147483648n), n), hard} <> decode(rest)
+
 def steps(xs: List<&2, Bip.Step>) -> Octets:
   match xs:
     case Nil{}:

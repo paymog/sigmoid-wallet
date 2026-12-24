@@ -196,7 +196,7 @@ def route(machine: Bool, +cmd: String, args: List<String>, file: String) -> IO(U
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
-      route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan"), cmd, args, file)
+      route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan") || String.eq(cmd, "cosigners"), cmd, args, file)
     case True{}:
       match args:
         case name <> "--network" <> network <> "--port" <> port <> "--cookie" <> cookie <> rest:

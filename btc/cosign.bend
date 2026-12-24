@@ -30,14 +30,6 @@ def roster(cs: List<&2, M.Cosigner>) -> String:
     case Con{M.Cosigner{fp, _, _}, rest}:
       " " ++ fp ++ roster(rest)
 
-def steps(numbers: List<&2, Nat>) -> List<&2, Bip.Step>:
-  match numbers:
-    case Nil{}:
-      []
-    case Con{+n, rest}:
-      +hard = Nat.is_le(2147483648n, n)
-      Bip.Step{Bool.pick(Nat, hard, Nat.sub(n, 2147483648n), n), hard} <> steps(rest)
-
 # The cosigner entry with this signer's master fingerprint. Two such entries are refused.
 def own(keys: List<&2, MK.Account>, +fp: T.Octets, found: Maybe<&2, MK.Account>) -> IO(MK.Account):
   match keys found:
@@ -61,7 +53,7 @@ def member(origin: Maybe<&2, P.Origin>, expected: T.Octets, +k: Nat, +keys: List
     case None{}:
       IO.die(Account, 1, "Invalid cosigner origin")
     case Some{P.Origin{_, +numbers}}:
-      +path = steps(numbers)
+      +path = K.decode(numbers)
       do IO<Account>:
         child : Bip.Ext <- IO.try(Bip.Ext, Btc.derive(path, root))
         bound : Derive.Signer <- IO.try(Derive.Signer, Btc.signer(child))

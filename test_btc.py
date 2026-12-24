@@ -68,12 +68,15 @@ def fixture(coin=0):
     return request, keys
 
 
-def multisig_plan(tmp, roots):
+def multisig_plan(tmp, roots, accounts=(0, 0, 0)):
     # A regtest 2-of-3 profile with one synthetic coin at receive index 4.
     from multisig_check import pair
     from test_wallet import wallet
     net = networks.NETWORKS['regtest']
-    keys = [f"[{root.my_fingerprint.hex()}/48'/1'/0'/2']{root.derive('m/48h/1h/0h/2h').to_public().to_base58(net['xpub'])}" for root in roots]
+    keys = []
+    for root, number in zip(roots, accounts, strict=True):
+        xpub = root.derive(f'm/48h/1h/{number}h/2h').to_public().to_base58(net['xpub'])
+        keys.append(f"[{root.my_fingerprint.hex()}/48'/1'/{number}'/2']{xpub}")
     receive, change = pair(keys)
     external = descriptor.Descriptor.from_string(receive)
     dest = script.p2wpkh(bip32.HDKey.from_seed(bytes(32)).get_public_key())

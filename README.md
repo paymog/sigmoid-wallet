@@ -246,26 +246,33 @@ Choose **Save plan** to open **Review**. To reopen a payment, choose **Saved pla
 
 Compare every recipient and amount with your payment request. Check the full token contract or mint, not just its name. Check Bitcoin change on your signing device. The app checks the saved key origin and recipients. It does not derive the change address. Only Bitcoin stores the total fee cap.
 
-For Ethereum, HyperEVM and Solana, check the local port and choose **Simulate**. The node estimates balance changes. The fee is separate. A missing balance is unknown. A stale report refers to an older observation or a different plan. Choose **Check again** to read the saved data again. A failed check, failed simulation or plan mismatch blocks export. No simulation is a warning, not a refusal. If the node does not answer or the wallet cannot save the report, the app shows the error and keeps any previous report. Export and submission are not available in the app.
+For Ethereum, HyperEVM and Solana, check the local port and choose **Simulate**. The node estimates balance changes. The fee is separate. A missing balance is unknown. A stale report refers to an older observation or a different plan. Choose **Check again** to read the saved data again. A failed check, failed simulation or plan mismatch blocks export. No simulation is a warning, not a refusal. If the node does not answer or the wallet cannot save the report, the app shows the error and keeps any previous report.
 
 For exact conversion without a wallet or node, run `sigmoid-wallet units evm DECIMALS AMOUNT` for a hex quantity or `sigmoid-wallet units sol DECIMALS AMOUNT` for a decimal integer. For example, `sigmoid-wallet units sol 9 0.001` prints `1000000`. Excess decimal places are refused, not rounded.
 
 ### Exchange a saved plan
 
-A desktop client needs no keys. Use these local commands separately. Neither signed return operation is available through the reader or MCP.
+In **Review**, choose **Export for signing**. Take the file to your device or offline computer. For Bitcoin, the app checks the device data and saves a base64 PSBT. Compare the payment on the signer before you sign. On the offline computer, use the commands shown in the app. Give each command the file as standard input. Replace `CODE` with the review code and `FILE` with your enrolled descriptor file. Save the signing command's output in a new file.
+
+Choose **Import signed file**. For Bitcoin, use base64 text or a binary PSBT. For multisig, select one or more files. The app lists each key fingerprint and shows who signed every input. Add more files as needed. A rejected file does not erase earlier signatures. Each file and the combined input must fit in 1 MiB after conversion. Choose **Save combined PSBT** when the signatures match. Keep your files. The app forgets signatures when you leave or reload the review. It does not send the payment.
+
+For the CLI, use these commands separately. The reader and MCP do not accept signed files.
 
 ```text
 sigmoid-view --db FILE plan NAME
+sigmoid-wallet --db FILE cosigners 1 NAME IDENTITY PROFILE NETWORK
 sigmoid-wallet --db FILE validate-return 1 NAME IDENTITY PROFILE NETWORK
 sigmoid-wallet --db FILE submit-plan 1 NAME IDENTITY PROFILE NETWORK PORT [COOKIE]
 ```
 
-1. Export the plan. Use its profile name, network and identity for both wallet calls. A name must identify one plan across all chains. HyperCore requires one profile for the saved address and network. Export includes inactive plans. Offer signing only for `prepared`.
+1. Export the plan. Use its profile name, network and identity for each wallet call. A name must identify one plan across all chains. HyperCore requires one profile for the saved address and network. Export includes inactive plans. Offer signing only for `prepared`.
 2. Transfer `payload` unchanged to the offline signer. It is a base64 PSBT, EVM hex, a base64 Solana transaction with an empty signature slot, or a HyperCore action as JSON text. Keep any `erc20:` or `spl:` prefix. Use `signer.review` and `signer.sign` as argument arrays, not shell commands. Supply the payload on stdin for both. Check the review on the offline computer. Replace the literal `CODE` there with the review code. For multisig, replace `FILE` with the local enrolled descriptor file and combine enough signatures before validation.
 3. Give the signed result on stdin to `validate-return`. It checks the saved fields and signatures, including Bitcoin quorum. It does not contact a node or change the database. Validation is not approval to send.
 4. Only after a person requests submission of this plan, give the same signed result to `submit-plan`. Supply the loopback port. Only Bitcoin requires the extra cookie file path. Submission runs the chain checks, including Bitcoin finalization and mempool preflight. Only prepared plans qualify. Use the human chain commands for retries.
 
-Both wallet calls use the version 1 envelope. Success returns `identity`, `state`, `txid` (empty when unavailable), `signed`, `submitted` and `confirmed`. `signed` means the local checks passed. `submitted` is `true` for node acceptance or observation, `false` for no recorded send or an explicit rejection, and `null` for an unresolved attempt. `confirmed` requires separate chain evidence. See [the capability inventory](capabilities.json) for each chain.
+For Bitcoin multisig, `cosigners` reads one base64 PSBT per line. With empty input it lists the required signatures. Its version 1 result contains `identity`, `threshold`, `complete` and `cosigners`. Each entry has a `fingerprint`, an account `path` and a `signed` flag for all inputs. The app shows the path when two keys share a fingerprint. `complete` checks the threshold separately for each input. Different sets of cosigners can meet it.
+
+`validate-return` and `submit-plan` use the version 1 envelope. Success returns `identity`, `state`, `txid` (empty when unavailable), `signed`, `submitted` and `confirmed`. `signed` means the local checks passed. `submitted` is `true` for node acceptance or observation, `false` for no recorded send or an explicit rejection, and `null` for an unresolved attempt. `confirmed` requires separate chain evidence. See [the capability inventory](capabilities.json) for each chain.
 
 Refusals return an error envelope. A nonzero exit with empty stdout is a failure outside the contract. The outcome of a submission is then unknown to the caller. Read `plan NAME` again. Do not send again unless the saved state shows that nothing was sent. Check chain status for an unresolved attempt.
 

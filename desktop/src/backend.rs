@@ -2,7 +2,7 @@
 
 use std::{
     fmt,
-    io::Read,
+    io::{Read, Write as _},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::{
@@ -465,6 +465,7 @@ fn decode<T: DeserializeOwned>(success: bool, output: &[u8], command: &str) -> R
 }
 
 enum Wait<'a> {
+    Signed(Arc<str>),
     Deadline(Duration),
     Outpoints(Duration, usize),
     Sync {
@@ -474,16 +475,25 @@ enum Wait<'a> {
 }
 
 fn run(mut command: Command, wait: Wait) -> Result<Output, Error> {
-    let (deadline, cancel, pin) = match wait {
-        Wait::Deadline(timeout) | Wait::Outpoints(timeout, _) => {
-            (Some(Instant::now() + timeout), None, None)
+    let (deadline, cancel, pin) = match &wait {
+        Wait::Signed(input) => {
+            if input.len() > review::MAX_SIGNED {
+                return Err(Error::Write("The signed files exceed 1 MiB.".into()));
+            }
+            (Some(Instant::now() + TIMEOUT), None, None)
         }
-        Wait::Sync { cancel, pin } => (None, Some(cancel), pin),
+        Wait::Deadline(timeout) | Wait::Outpoints(timeout, _) => {
+            (Some(Instant::now() + *timeout), None, None)
+        }
+        Wait::Sync { cancel, pin } => (None, Some(*cancel), *pin),
     };
     if command.get_args().enumerate().any(|(i, arg)| {
         let arg = arg.to_string_lossy();
         if matches!(wait, Wait::Outpoints(_, index) if index == i) {
             !arg.split(',').all(payment::outpoint)
+        } else if matches!(wait, Wait::Signed(_)) && i == 5 {
+            // Only the reviewed plan identity can occupy this position.
+            arg.len() != 64 || !arg.bytes().all(|b| b.is_ascii_hexdigit())
         } else if Some(i) == pin {
             !trusted_block(&arg)
         } else {
@@ -510,7 +520,11 @@ fn run(mut command: Command, wait: Wait) -> Result<Output, Error> {
     let mut child = command
         .env_clear()
         .current_dir("/")
-        .stdin(Stdio::null())
+        .stdin(if matches!(wait, Wait::Signed(_)) {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -542,6 +556,16 @@ fn run(mut command: Command, wait: Wait) -> Result<Output, Error> {
             Ok(bytes)
         }
     }
+    let writer = if let Wait::Signed(input) = wait {
+        let mut stdin = child.stdin.take().unwrap();
+        let (send, receive) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = send.send(stdin.write_all(input.as_bytes()));
+        });
+        Some(receive)
+    } else {
+        None
+    };
     let stdout = pipe(child.stdout.take().unwrap(), &remaining);
     let stderr = pipe(child.stderr.take().unwrap(), &remaining);
     let finish = || {
@@ -550,6 +574,16 @@ fn run(mut command: Command, wait: Wait) -> Result<Output, Error> {
         loop {
             match child.try_wait().map_err(failed)? {
                 Some(status) => {
+                    if let Some(writer) = writer
+                        && status.success()
+                    {
+                        writer
+                            .recv_timeout(remaining()?)
+                            .map_err(|_| {
+                                Error::Write("Cannot give the file to the wallet.".into())
+                            })?
+                            .map_err(failed)?;
+                    }
                     return Ok(Output {
                         status,
                         stdout,
