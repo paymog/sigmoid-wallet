@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 from eth_account import Account
@@ -21,6 +22,13 @@ TO = '0x' + '12' * 20
 CAP = 30_000_000_000
 TIP = 2_000_000_000
 VALUE = 2**80 + 17
+TRANSFER = '6024353354033355602435600435540160043555600160005260206000f3'
+
+
+def token_code(scale=6, transfer=TRANSFER):
+    # Storage is keyed by address. Only the test sender has initial funds.
+    code = '0x60003560e01c8063313ce56714601c576370a0823114602757603456'
+    return code + f'5b60{scale:02x}60005260206000f35b6004355460005260206000f35b' + transfer
 
 
 @contextmanager
@@ -48,24 +56,22 @@ def proxy(reply):
             server.shutdown()
 
 
-class Anvil(unittest.TestCase):
-    def start(self, chain, net, identity):
+class Node(unittest.TestCase):
+    def launch(self, command, listening):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.args = ('--db', str(Path(tmp.name) / 'wallet.db'))
-        node = subprocess.Popen(['anvil', '--host', '127.0.0.1', '--port', '0', '--accounts', '0',
-                                 '--chain-id', str(identity), '--no-mining'], cwd=tmp.name,
-                                stdout=subprocess.PIPE, text=True)
+        node = subprocess.Popen(command, cwd=tmp.name, stdout=subprocess.PIPE, text=True)
         self.addCleanup(node.stdout.close)
         self.addCleanup(node.wait, 5)
         self.addCleanup(node.terminate)
         for line in node.stdout:
-            if 'Listening on 127.0.0.1:' in line:
+            if listening in line:
                 self.port = line.strip().rsplit(':', 1)[1]
-                break
-        else:
-            self.fail('Anvil did not start')
-        self.rpc('anvil_setBalance', ETH, hex(VALUE + CAP * 21000))
+                return
+        self.fail(f'{command[0]} did not start')
+
+    def profile(self, chain, net):
         self.root = self.rpc('eth_getBlockByNumber', '0x0', False)['hash']
         self.ok('create', 'alice', chain, '--network', net, ETH, '--path', PATH)
         self.sync()
@@ -98,10 +104,14 @@ class Anvil(unittest.TestCase):
         self.assertFalse(result.stdout)
         return result.stderr
 
+    def report(self, plan, port):
+        report = json.loads(self.ok('evm-preview', plan, port))
+        stored_preview(self, self.args, plan, report)
+        return report
+
     def preview(self, plan='rent', gas=21000, cap=CAP):
         head = self.rpc('eth_getBlockByNumber', 'latest', False)
-        report = json.loads(self.ok('evm-preview', plan, self.port))
-        stored_preview(self, self.args, plan, report)
+        report = self.report(plan, self.port)
         self.assertEqual(report['status'], 'complete', report)
         self.assertEqual(report['version'], 1)
         self.assertEqual(report['plan'], plan)
@@ -134,6 +144,121 @@ class Anvil(unittest.TestCase):
             self.assertEqual(change, dict(account=recipient if dest else ETH.lower(),
                                          role='recipient' if dest else 'sender', asset=asset,
                                          before=str(a), after=str(b), delta=str(b - a)))
+
+    def submit(self, data, port=None, plan='rent'):
+        return subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'evm-submit', plan, port or self.port],
+                              input=data, capture_output=True, timeout=20)
+
+    def status(self):
+        return self.ok('evm-status', 'rent', self.port).decode().strip()
+
+    def check_payment(self, signed, gas, recipient, token=False):
+        preview = self.preview(gas=gas)
+        before = self.balances(recipient, token)
+        sent = self.submit(signed)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        txid = '0x' + keccak(bytes.fromhex(signed.decode().strip()[2:])).hex()
+        self.assertEqual(sent.stdout.decode().split()[0], txid)
+        receipt = self.mine(txid)
+        self.assertEqual(receipt['status'], '0x1')
+        self.assertIn(txid + ' confirmed at ', self.status())
+        self.assertLessEqual(int(receipt['gasUsed'], 16) * int(receipt['effectiveGasPrice'], 16), gas * CAP)
+        self.compare(preview, receipt, before, recipient, token)
+        expected = ['0', str(-VALUE), str(VALUE)] if token else [str(-VALUE), str(VALUE)]
+        self.assertEqual([row['delta'] for row in preview], expected)
+
+
+class Reth(Node):
+    def start(self, transfer=None):
+        genesis = json.loads(subprocess.check_output(['reth', 'dump-genesis', '--chain', 'dev']))
+        genesis['config']['chainId'] = 11155111
+        genesis['alloc'] = {ETH: dict(balance=hex(VALUE + CAP * 100000))}
+        if transfer:
+            storage = {'0x' + ETH[2:].zfill(64): f'0x{VALUE:064x}'}
+            genesis['alloc'][TO] = dict(balance='0x0', code=token_code(6, transfer), storage=storage)
+        self.launch(['reth', 'node', '--dev', '--chain', json.dumps(genesis), '--datadir', '.',
+                     '--addr', '127.0.0.1', '--netrestrict', '127.0.0.0/8', '--disable-nat',
+                     '--ipcdisable', '--with-unused-ports', '--color', 'never', '--log.file.max-files', '0'],
+                    'RPC HTTP server started url=127.0.0.1:')
+        self.profile('eth', 'sepolia')
+
+    def mine(self, txid):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            receipt = self.rpc('eth_getTransactionReceipt', txid)
+            if receipt:
+                return receipt
+            time.sleep(0.05)
+        self.fail(f'Reth did not mine {txid}')
+
+    def test_native(self):
+        self.start()
+        unsigned = self.ok(*self.prepare())
+
+        def unsupported(method, *params):
+            if method == 'eth_simulateV1':
+                return {'error': {'code': -32601, 'message': 'Method not found'}}
+            return {'result': self.rpc(method, *params)}
+
+        with proxy(unsupported) as port:
+            report = self.report('rent', port)
+            self.assertEqual(report['status'], 'unavailable')
+            self.assertIn('eth_simulateV1', report['reason'])
+            self.assertEqual(report['changes'], [])
+        signed = invoke(['eth', 'sign', '--network', 'sepolia'], unsigned)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.check_payment(signed.stdout, 21000, TO)
+
+    def token(self, transfer):
+        self.start(transfer)
+        self.ok('evm-token', 'alice', self.port, 'coin', TO, '6')
+        return self.ok('evm-token-prepare', 'alice', self.port, 'rent', 'coin', '0x' + '34' * 20,
+                       hex(VALUE), hex(TIP), hex(CAP), hex(CAP * 100000))
+
+    def test_token(self):
+        signed = invoke(['eth', 'sign', '--network', 'sepolia'], self.token(TRANSFER))
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.check_payment(signed.stdout, 100000, '0x' + '34' * 20, True)
+
+    def revert(self, data):
+        # Preparation uses nonzero gas prices. Revert only in the zero-price preview.
+        size = len(data) // 2
+        success = '600160005260206000f3'
+        self.token(f'3a15604457{success}5b60{size:02x}605160003960{size:02x}6000fd{data}')
+        calls = []
+
+        def capture(method, *params):
+            result = self.rpc(method, *params)
+            if method == 'eth_simulateV1':
+                calls.append(result[0]['calls'][3])
+            return {'result': result}
+
+        with proxy(capture) as port:
+            report = self.report('rent', port)
+        self.assertEqual(calls[0]['status'], '0x0')
+        self.assertEqual(calls[0]['error']['code'], 3)
+        self.assertEqual(calls[0]['error'].get('data', '0x'), '0x' + data)
+        self.assertEqual(report['status'], 'failed', report)
+        self.assertEqual(report['changes'], [])
+
+    def test_empty_revert(self):
+        self.revert('')
+
+    def test_revert_reason(self):
+        self.revert('08c379a0' + f'{32:064x}{6:064x}' + b'denied'.hex().ljust(64, '0'))
+
+
+class Anvil(Node):
+    def start(self, chain, net, identity):
+        self.launch(['anvil', '--host', '127.0.0.1', '--port', '0', '--accounts', '0',
+                     '--chain-id', str(identity), '--no-mining'], 'Listening on 127.0.0.1:')
+        self.rpc('anvil_setBalance', ETH, hex(VALUE + CAP * 21000))
+        self.profile(chain, net)
+
+    def mine(self, txid):
+        self.assertEqual(self.status(), txid + ' pending')
+        self.rpc('evm_mine')
+        return self.rpc('eth_getTransactionReceipt', txid)
 
     def test_hyper_deposit(self):
         self.start('hype', 'testnet', 998)
@@ -260,16 +385,7 @@ class Anvil(unittest.TestCase):
         self.assertEqual(signed.returncode, 0, signed.stderr)
         self.assertIn(f'Gas limit: {gas}\n'.encode(), signed.stderr)
         self.assertIn(f'Total fee bound: {budget} wei\n'.encode(), signed.stderr)
-        preview = self.preview(gas=gas)
-        before = self.balances(TO)
-        sent = self.submit(signed.stdout)
-        self.assertEqual(sent.returncode, 0, sent.stderr)
-        self.rpc('evm_mine')
-        txid = sent.stdout.decode().split()[0]
-        self.assertIn(txid + ' confirmed at ', self.status())
-        receipt = self.rpc('eth_getTransactionReceipt', txid)
-        self.assertLessEqual(int(receipt['gasUsed'], 16) * int(receipt['effectiveGasPrice'], 16), budget)
-        self.compare(preview, receipt, before, TO)
+        self.check_payment(signed.stdout, gas, TO)
         self.assertEqual(int(self.rpc('eth_getBalance', TO, 'latest'), 16), VALUE)
 
     def payment(self, chain, net, identity):
@@ -296,17 +412,10 @@ class Anvil(unittest.TestCase):
         self.assertEqual(self.rpc('eth_getTransactionCount', ETH, 'pending'), '0x0')
         return result.stdout
 
-    def submit(self, data, port=None, plan='rent'):
-        return subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'evm-submit', plan, port or self.port],
-                              input=data, capture_output=True, timeout=20)
-
     def plan(self, name):
         doc = json.loads(view(*self.args, 'plan', name).stdout)
         self.assertTrue(doc['ok'], doc)
         return doc['result']
-
-    def status(self):
-        return self.ok('evm-status', 'rent', self.port).decode().strip()
 
     def lifecycle(self, chain, net, identity):
         signed = self.payment(chain, net, identity)
@@ -507,11 +616,8 @@ class Anvil(unittest.TestCase):
         plan = ('evm-token-prepare', 'alice', self.port, 'rent', 'coin', recipient,
                 hex(VALUE), hex(TIP), hex(CAP), hex(CAP * 100000))
 
-        def install(scale=6, transfer='6024353354033355602435600435540160043555600160005260206000f3'):
-            # Storage is keyed by address. Only the test sender has initial funds.
-            code = '60003560e01c8063313ce56714601c576370a0823114602757603456'
-            code += '5b60' + f'{scale:02x}' + '60005260206000f35b6004355460005260206000f3'
-            self.rpc('anvil_setCode', TO, '0x' + code + '5b' + transfer)
+        def install(scale=6, transfer=TRANSFER):
+            self.rpc('anvil_setCode', TO, token_code(scale, transfer))
             self.rpc('evm_mine')
 
         self.rpc('anvil_setStorageAt', TO, '0x' + ETH[2:].zfill(64), '0x' + f'{VALUE+5:064x}')
@@ -549,17 +655,7 @@ class Anvil(unittest.TestCase):
         self.assertNotEqual(self.submit(signed.stdout).returncode, 0)
         self.assertEqual(self.rpc('eth_getTransactionCount', ETH, 'pending'), '0x0')
         install()
-        before = self.balances(recipient, True)
-        preview = self.preview(gas=100000)
-        sent = self.submit(signed.stdout)
-        self.assertEqual(sent.returncode, 0, sent.stderr)
-        txid = '0x' + keccak(bytes.fromhex(signed.stdout.decode().strip()[2:])).hex()
-        self.assertEqual(self.status(), txid + ' pending')
-        self.rpc('evm_mine')
-        receipt = self.rpc('eth_getTransactionReceipt', txid)
-        self.assertEqual(receipt['status'], '0x1')
-        self.assertIn(txid + ' confirmed at ', self.status())
-        self.compare(preview, receipt, before, recipient, True)
+        self.check_payment(signed.stdout, 100000, recipient, True)
         for owner, units in ((ETH, 0), (recipient, VALUE)):
             data = '0x70a08231' + owner[2:].zfill(64)
             self.assertEqual(int(self.rpc('eth_call', {'to': TO, 'data': data}, 'latest'), 16), units)
@@ -568,9 +664,7 @@ class Anvil(unittest.TestCase):
     def test_preview_token_behavior(self):
         self.start('eth', 'sepolia', 11155111)
         recipient = '0x' + '34' * 20
-        # Report six decimals and use each account address as its storage key.
-        code = '0x60003560e01c8063313ce56714601c576370a0823114602757603456'
-        code += '5b600660005260206000f35b6004355460005260206000f35b'
+        code = token_code(transfer='')
         success = '600160005260206000f3'
         # Emit Transfer(sender, recipient, value) without updating storage.
         log = '602435600052600435337f' + keccak(text='Transfer(address,address,uint256)').hex() + '60206000a3'
