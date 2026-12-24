@@ -31,6 +31,7 @@ impl Shell {
         if self.saving
             || self.configuring
             || self.receiving.is_some()
+            || self.paying.is_some()
             || !matches!(self.state, State::Ready(_))
         {
             return;
@@ -140,11 +141,12 @@ impl Shell {
                 && let Some(path) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |this, cx| {
-                    let slot = if this.configuring || this.receiving.is_some() {
-                        this.current_settings().map(|s| &mut s.cookie)
-                    } else {
-                        this.form.as_mut().map(|f| &mut f.cookie)
-                    };
+                    let slot =
+                        if this.configuring || this.receiving.is_some() || this.paying.is_some() {
+                            this.current_settings().map(|s| &mut s.cookie)
+                        } else {
+                            this.form.as_mut().map(|f| &mut f.cookie)
+                        };
                     if let Some(cookie) = slot {
                         if secret(&path.to_string_lossy()) {
                             *cookie = None;
@@ -403,11 +405,11 @@ fn descriptor(
         )
 }
 
-pub(super) fn field(
-    id: &'static str,
+pub(super) fn field<I: Into<gpui_kit::ElementId>>(
+    id: I,
     label: &'static str,
     state: &Entity<InputState>,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement + use<I> {
     div()
         .flex()
         .flex_col()

@@ -1,6 +1,8 @@
 //! Drives the shipped view in headless windows against the real reader.
 //! Needs `sigmoid-wallet` and `sigmoid-view` in the repository root.
 
+mod payments;
+
 use std::{
     fs,
     path::{Path, PathBuf},

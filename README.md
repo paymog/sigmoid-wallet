@@ -224,6 +224,19 @@ The app remembers the last reservation for each account while the wallet stays o
 
 The app runs only its bundled `sigmoid-view` and `sigmoid-wallet` helpers. It uses no `PATH` lookup, sends no input and passes an empty environment. It reads the account list again after account changes and the snapshot after sync.
 
+### Compose a payment in the app
+
+Sync the account. Choose **Pay** beside the saved balance, or **Pay** under a token with known decimals. Check the network, observation and token contract or mint. The balance can be stale. Enter a unique plan name, the local port, the recipient and the exact amount in the displayed unit. Set a maximum total fee.
+
+- **Bitcoin:** Choose the Core cookie file. Enter the rate in sat/vB and the cap in satoshis. **Add recipient** adds another address and amount. By default the wallet selects inputs. **Use input** restricts it to the selected outputs. It can use a subset. Remove an input from the selection before you freeze it. **Freeze** and **Unfreeze** update the wallet immediately. Change goes to the next internal address if it is large enough. Otherwise the extra satoshis go to the fee only within your cap.
+- **Ethereum and HyperEVM:** Enter the priority and maximum price in gwei per gas. Enter the total cap in ETH or HYPE, even for token transfers. **Deposit to HyperCore** credits the same address and requires a HYPE amount with at most eight significant fractional places.
+- **Solana:** Enter the trusted public blockhash for the synced cluster. Set the cap in SOL. Include the cost of a new recipient token account if needed. For SPL, enter the recipient owner's address.
+- **HyperCore:** Enter a spot HYPE amount and a zero fee cap.
+
+Choose **Save plan**. The app checks the format of the wallet reply. It does not sign or send anything. A plan can reserve funds or a nonce. If the reply is lost, check the plan by name before trying again.
+
+For exact conversion without a wallet or node, run `sigmoid-wallet units evm DECIMALS AMOUNT` for a hex quantity or `sigmoid-wallet units sol DECIMALS AMOUNT` for a decimal integer. For example, `sigmoid-wallet units sol 9 0.001` prints `1000000`. Excess decimal places are refused, not rounded.
+
 ### Exchange a saved plan
 
 A desktop client needs no keys. Use these local commands separately. Neither signed return operation is available through the reader or MCP.
