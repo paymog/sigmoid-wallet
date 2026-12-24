@@ -2,7 +2,7 @@ use super::*;
 use serde_json::json;
 
 const TO: &str = "0x1111111111111111111111111111111111111111";
-const RAW: &str =
+pub(super) const RAW: &str =
     "0x02ea83aa36a7070214825208941111111111111111111111111111111111111111880de0b6b3a764000180c0";
 
 fn wallet() -> Wallet {
@@ -31,6 +31,35 @@ fn open(cx: &mut TestAppContext, wallet: &Wallet) -> WindowHandle<Root> {
         w.click(("review", 0usize), cx);
     });
     window
+}
+
+#[gpui_kit::test]
+fn payments_use_one_read_and_isolate_damage(cx: &mut TestAppContext) {
+    let wallet = wallet();
+    sql(
+        &wallet,
+        "INSERT INTO evm_plans SELECT 'bad',name,sender,genesis,'0x02ff',state,'8' FROM evm_plans",
+    );
+    let (window, _) = show(cx, Ok(exchange::recorded(&wallet)), Some(wallet.file()));
+    frame(cx, window, |w, cx| w.click(("profile", 1usize), cx));
+    cx.run_until_parked();
+    let log = wallet.dir.join("commands");
+    let offset = fs::metadata(&log).unwrap().len() as usize;
+    frame(cx, window, |w, cx| w.click("plans", cx));
+    frame(cx, window, |w, cx| {
+        assert_eq!(&fs::read_to_string(log).unwrap()[offset..], "payments\n");
+        assert_eq!(
+            w.find(("payment", 0usize)).label(),
+            Some("bad · Cannot read this payment.")
+        );
+        assert!(w.try_find(("review", 0usize)).is_none());
+        assert!(w.try_find(("status", 0usize)).is_none());
+        assert_eq!(w.find(("payment", 1usize)).label(), Some("rent · unsent"));
+        w.click(("review", 1usize), cx);
+    });
+    frame(cx, window, |w, _| {
+        assert!(w.find(("output", 0usize)).label().unwrap().contains(TO));
+    });
 }
 
 #[gpui_kit::test]

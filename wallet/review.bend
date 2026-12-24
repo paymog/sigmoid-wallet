@@ -22,19 +22,18 @@ import ../hype/intent.bend as Hyper
 def optional(ok: Bool, sql: String) -> String:
   Bool.pick(String, ok, " UNION ALL SELECT id FROM " ++ sql, "")
 
-def plans(+db: U32, name: String, +command: String) -> IO(String):
+def plans(+db: U32, name: String) -> IO(String):
   do IO<String>:
-    +t : String <- R.scalar(db, command, "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
-    +unsigned : Bool = String.eq(command, "plans")
-    +prepared : String = Bool.pick(String, unsigned, " AND state='prepared'", "")
-    evm : String = Bool.pick(String, unsigned && Plan.has(t, "evm_attempts"), " AND NOT EXISTS(SELECT 1 FROM evm_attempts WHERE plan=e.id)", "")
-    sol : String = Bool.pick(String, unsigned && Plan.has(t, "sol_attempts"), " AND NOT EXISTS(SELECT 1 FROM sol_attempts WHERE plan=s.id)", "")
+    +t : String <- R.scalar(db, "plans", "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
+    +prepared : String = " AND state='prepared'"
+    evm : String = Bool.pick(String, Plan.has(t, "evm_attempts"), " AND NOT EXISTS(SELECT 1 FROM evm_attempts WHERE plan=e.id)", "")
+    sol : String = Bool.pick(String, Plan.has(t, "sol_attempts"), " AND NOT EXISTS(SELECT 1 FROM sol_attempts WHERE plan=s.id)", "")
     sql : String = "SELECT json_object('plans',json_group_array(id)) FROM (SELECT '' AS id WHERE 0 AND ?1 IS NULL" ++
       optional(Plan.has(t, "plans"), "plans WHERE name=?1" ++ prepared) ++
       optional(Plan.has(t, "evm_plans"), "evm_plans e WHERE name=?1" ++ prepared ++ evm) ++
       optional(Plan.has(t, "sol_plans"), "sol_plans s WHERE name=?1" ++ sol) ++
       optional(Plan.has(t, "hyper_plans"), "hyper_plans JOIN profiles USING(network) WHERE name=?1 AND chain='hype' AND lower(address)=sender" ++ prepared) ++ " ORDER BY id)"
-    R.scalar(db, command, sql, [name])
+    R.scalar(db, "plans", sql, [name])
 
 def accept(-X: Data, result: Result<&2, &2, String, X>) -> IO(X):
   match result:
@@ -119,6 +118,10 @@ def spot(accepted: Spot.Accepted, main: Bool) -> String:
   asset = "{\"kind\":\"token\",\"name\":\"HYPE\",\"id\":" ++ R.quote(Hyper.token(main)) ++ ",\"decimals\":8}"
   facts(f, asset, Bitcoin.signed("HyperCore spot transfer and network"))
 
+def evm_network(chain: String, network: String) -> Eth.Network:
+  +main = String.eq(network, "mainnet")
+  Bool.pick(Eth.Network, String.eq(chain, "eth"), Bool.pick(Eth.Network, main, Eth.Ethereum{}, Eth.Sepolia{}), Bool.pick(Eth.Network, main, Eth.HyperEVMMainnet{}, Eth.HyperEVM{}))
+
 def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: String, plan: I.Plan, hash: String, path: String) -> IO(String):
   match spot_send bitcoin evm_payment:
     case True{} _ _:
@@ -131,8 +134,7 @@ def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: 
     case _ _ True{}:
       I.Plan{+chain, +network, signer, name, +text} = plan
       +token = String.starts_with(text, "erc20:0x")
-      +main = String.eq(network, "mainnet")
-      net = Bool.pick(Eth.Network, String.eq(chain, "eth"), Bool.pick(Eth.Network, main, Eth.Ethereum{}, Eth.Sepolia{}), Bool.pick(Eth.Network, main, Eth.HyperEVMMainnet{}, Eth.HyperEVM{}))
+      net = evm_network(chain, network)
       do IO<String>:
         R.require(token || String.starts_with(text, "0x"), "review", "storage", "Invalid saved EVM payment")
         R.require(Nat.is_le(String.length(text), Bool.pick(Nat, token, 390n, 354n)), "review", "storage", "Oversize EVM request")

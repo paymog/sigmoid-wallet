@@ -7,7 +7,8 @@
       "signs": false,
       "limits": [
         "Snapshot replies include refreshed_at, the wallet clock in Unix seconds, or null for an unknown refresh time. Each token has its own refresh time. This is not a block or transfer time.",
-        "The outcome reply includes checked_at, the wallet time of the last successful payment status check in Unix seconds as a string, or null if unknown."
+        "The outcome reply includes checked_at, the wallet time of the last successful payment status check in Unix seconds as a string, or null if unknown.",
+        "The payments reply lists plan names in plans and corresponding outcome results in rows from one saved snapshot. An unreadable payment has only name and error text."
       ],
       "commands": [
         "balance",

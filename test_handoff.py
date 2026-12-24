@@ -32,7 +32,7 @@ class Handoff(unittest.TestCase):
 
     def result(self, cmd, *args, data=b'', reject=False):
         before = self.db.read_bytes()
-        if cmd in ('plan', 'plans', 'review', 'outcome'):
+        if cmd in ('plan', 'plans', 'payments', 'review', 'outcome'):
             proc = view(*self.args, cmd, *args)
         else:
             proc = subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, cmd, *args],
@@ -43,6 +43,18 @@ class Handoff(unittest.TestCase):
         doc = json.loads(proc.stdout, object_pairs_hook=unique)
         self.assertEqual((doc['version'], doc['command'], doc['ok']), (1, cmd, not reject))
         return doc['error' if reject else 'result']
+
+    def check_payments(self, profile, good, bad):
+        result = self.result('payments', profile)
+        self.assertEqual(result['plans'], sorted(good + bad))
+        self.assertEqual([r['name'] for r in result['rows']], result['plans'])
+        for row in result['rows']:
+            name = row['name']
+            if name in good:
+                self.assertEqual(row, self.result('outcome', name))
+            else:
+                self.assertEqual(set(row), {'name', 'error'})
+                self.assertTrue(row['error'])
 
     def test_missing_plan(self):
         self.assertEqual(wallet(*self.args, 'create', 'alice', 'eth', '--network', 'sepolia', ETH,
@@ -171,6 +183,11 @@ class Handoff(unittest.TestCase):
             db.execute("UPDATE plans SET state='abandoned'")
         self.assertEqual(self.result('plan', 'btc'), dict(plan, state='abandoned'))
         self.validate(plan, signed.to_base64().encode(), reject=True)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE plans SET state='prepared' WHERE id='reordered'")
+            db.execute("INSERT INTO plans VALUES('broken','multi','regtest','bad','380','prepared','')")
+            db.execute("INSERT INTO plans VALUES('other','multi','signet',?,'380','prepared','')", (unsigned,))
+        self.check_payments('multi', ['btc', 'reordered'], ['broken', 'other'])
 
     def test_evm_guard(self):
         with sqlite3.connect(self.db) as db:
@@ -285,6 +302,22 @@ class Handoff(unittest.TestCase):
             db.execute("UPDATE spl SET scale='2'")
         self.assertIsNone(self.result('review', 'spl1')['outputs'][0]['asset']['decimals'])
         self.assertEqual(self.result('review', 'native1', reject=True)['code'], 'storage')
+        with sqlite3.connect(self.db) as db:
+            db.executescript("""
+                CREATE TABLE evm_attempts(plan TEXT PRIMARY KEY,txid TEXT);
+                INSERT INTO evm_attempts VALUES('native17','hash');
+                UPDATE evm_plans SET state='submitted' WHERE id='native17';
+                UPDATE evm_plans SET sender='other' WHERE id='deposit1';
+                CREATE TABLE sol_attempts(plan TEXT PRIMARY KEY,state TEXT,signature TEXT);
+                INSERT INTO sol_attempts VALUES('sol17','finalized','signature');
+                UPDATE sol_plans SET message='AAAA' WHERE id='sol1';
+                UPDATE sol_plans SET message='!' WHERE id='spl1';
+                UPDATE hyper_plans SET state='accepted' WHERE id='spot17';
+                UPDATE hyper_plans SET action='{}' WHERE id='spot1';
+            """)
+        self.check_payments('evm', ['native17', 'deposit17', 'token1', 'token17', 'spot17'],
+                            ['native1', 'deposit1', 'spot1'])
+        self.check_payments('sol', ['sol17', 'spl17'], ['sol1', 'spl1'])
 
     def test_hypercore(self):
         action = {k: ACTION[k] for k in ('type', 'hyperliquidChain', 'signatureChainId', 'token', 'destination', 'amount', 'time')}

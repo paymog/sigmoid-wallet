@@ -5,8 +5,15 @@ mod submit;
 pub use submit::*;
 
 #[derive(Deserialize)]
-struct Plans {
-    plans: Vec<String>,
+struct Payments {
+    rows: Vec<PaymentRow>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum PaymentRow {
+    Unreadable { name: String, error: String },
+    Saved(Box<Outcome>),
 }
 
 #[derive(Clone, Deserialize, PartialEq)]
@@ -164,17 +171,19 @@ fn identifier(name: &str) -> bool {
 }
 
 impl Backend {
-    pub fn payments(&self, db: &Path, profile: &Profile) -> Result<Vec<Outcome>, Error> {
-        let names = self
-            .query::<Plans>(db, Query::Payments, Some(&profile.name))?
-            .plans;
-        if !names.iter().all(|s| identifier(s)) {
-            return Err(Error::Contract("Invalid saved plan name.".into()));
+    pub fn payments(&self, db: &Path, profile: &Profile) -> Result<Vec<PaymentRow>, Error> {
+        let mut payments: Payments = self.query(db, Query::Payments, Some(&profile.name))?;
+        for row in &mut payments.rows {
+            if let PaymentRow::Saved(item) = row
+                && (!identifier(&item.name) || !item.matches(profile))
+            {
+                *row = PaymentRow::Unreadable {
+                    name: std::mem::take(&mut item.name),
+                    error: "Cannot read this payment.".into(),
+                };
+            }
         }
-        names
-            .iter()
-            .map(|name| self.outcome(db, profile, name))
-            .collect()
+        Ok(payments.rows)
     }
 
     pub fn review(

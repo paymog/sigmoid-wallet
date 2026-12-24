@@ -97,3 +97,25 @@ def name(value: Outcome) -> String:
     case Failed{}: "failed"
     case Replaced{}: "replaced"
     case Expired{}: "expired"
+
+type ResultRow is Data:
+  Row{outcome: Outcome, detail: String, txid: String, actions: String}
+
+def Decision() -> Data:
+  Result<&2, &2, String, ResultRow>
+
+type Related is Data:
+  Related{name: String, kind: String, outcome: Outcome}
+
+type Group is Data:
+  Group{main: Decision, related: List<&2, Related>}
+
+def add(item: Decision, own: Bool, name: String, kind: String, acc: Group) -> Group:
+  match item own:
+    case Fail{_} False{}: acc
+    case Done{Row{value, _, _, _}} False{}:
+      Group{main, related} = acc
+      Group{main, Related{name, kind, value} <> related}
+    case result True{}:
+      Group{_, related} = acc
+      Group{result, related}
