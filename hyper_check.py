@@ -15,7 +15,7 @@ from check import PHRASE, check_substitution, invoke
 
 from test_hype import ACTION, MAINNET_ACTION
 from test_profiles import ETH, PATH
-from test_results import check_refresh, view
+from test_results import check_payment_time, check_refresh, view
 from test_wallet import wallet
 
 
@@ -137,6 +137,11 @@ class Hyper(unittest.TestCase):
                 retry = subprocess.run(args, input=signed, capture_output=True, timeout=5)
                 self.assertEqual(json.loads(retry.stdout)['error']['code'], 'usage')
                 self.assertEqual(self.posts, [json.loads(signed)])
+                saved = check_payment_time(self.args, 'rent', 'hyper-status', 'rent', self.port)
+                self.action = MAINNET_ACTION
+                self.assertNotEqual(wallet(*self.args, 'hyper-status', 'rent', self.port).returncode, 0)
+                self.assertEqual(json.loads(view(*self.args, 'outcome', 'rent').stdout)['result'], saved)
+                self.action = ACTION
                 self.posts.clear()
 
     def test_lost(self):

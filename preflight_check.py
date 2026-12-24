@@ -67,7 +67,7 @@ def check(db, port, cookie, address):
 
     mixed, _ = fixture(1)
     with sqlite3.connect(db) as conn:
-        conn.execute("INSERT INTO plans VALUES('mixed','wpkh','regtest','synthetic','','1','1000',?,'prepared')", (mixed.to_base64(),))
+        conn.execute("INSERT INTO plans(id,name,network,tip,recipients,rate,cap,psbt,state) VALUES('mixed','wpkh','regtest','synthetic','','1','1000',?,'prepared')", (mixed.to_base64(),))
     signed = sign(mixed.to_base64().encode())
     preflight('mixed', signed, b'Mempool rejected')
     mixed.inputs.reverse()

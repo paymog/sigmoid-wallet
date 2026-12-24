@@ -30,6 +30,7 @@ def record(+db: U32, +name: String) -> IO(Unit):
     Store.execute(db, "INSERT INTO tracked SELECT ?,txid,doc->'$.decoded.vin',0,doc->>'confirmations',(doc->>'confirmations')=0,'',0 FROM observed WHERE true ON CONFLICT(name,txid) DO UPDATE SET depth=excluded.depth,pool=excluded.pool", [name])
     Store.execute(db, "UPDATE tracked AS t SET (rival,confirmed)=(SELECT spender,(o.doc->>'confirmations')>0 FROM json_each(t.inputs) i JOIN spends s ON s.prev=i.value->>'txid' AND s.idx=i.value->>'vout' JOIN observed o ON o.txid=s.spender WHERE s.spender<>t.txid ORDER BY 2 DESC,1 LIMIT 1) WHERE name=? AND depth=0 AND pool=0", [name])
     reconcile(db, name)
+    Store.payment_check(False{}, db, "plans", "name=? AND id IN (SELECT plan FROM submissions)", name)
 
 def format(parts: List<&2, String>) -> IO(String):
   match parts:

@@ -10,6 +10,7 @@ import sys
 from threading import Thread
 
 from check import command, invoke
+from test_results import check_payment_time, view
 from embit import psbt
 from embit.transaction import Transaction
 
@@ -115,6 +116,10 @@ def check(db, port, cookie, address, profile, scan):
             assert conn.execute('SELECT count(*) FROM reservations WHERE plan=?', (plan,)).fetchone() == (locks,)
 
     assert report('balance').endswith('Spendable: 0 sat')
+    saved = check_payment_time(('--db', db), plan, 'sync', profile, *node, scan, '0', '3')
+    wrong = subprocess.run([*wallet, 'sync', profile, '--network', 'mainnet', *node[2:], scan, '0', '3'],
+                           capture_output=True, timeout=20)
+    assert wrong.returncode and json.loads(view('--db', db, 'outcome', plan).stdout)['result'] == saved
     snapshot('pending', 1)
     def bump(fee, cap, error=None):
         result = subprocess.run([*wallet, 'bump', plan, *node, child, str(fee), str(cap)],

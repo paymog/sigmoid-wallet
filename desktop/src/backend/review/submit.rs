@@ -18,6 +18,7 @@ pub struct Outcome {
     network: String,
     pub outcome: String,
     pub detail: String,
+    pub checked_at: Option<String>,
     pub txid: String,
     pub actions: Vec<String>,
     pub related: Vec<Related>,
