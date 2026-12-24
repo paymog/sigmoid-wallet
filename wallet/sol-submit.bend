@@ -102,6 +102,7 @@ def process(mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +d
     +state : String <- Store.scalar(write, "SELECT CASE WHEN s='null' THEN 'missing' WHEN json_type(s,'$.err')='null' THEN s->>'confirmationStatus' ELSE 'failed' END FROM (SELECT ?1->'$.value[0]' AS s) WHERE json_array_length(?1,'$.value')=1 AND (s='null' OR (s->>'confirmationStatus' IN ('processed','confirmed','finalized') AND json_type(s,'$.err') IN ('object','text','null')))", [Rpc.json(result)])
     +status : String <- reconcile(String.eq(state, "missing"), state, submit, write, id, node, signature)
     Store.execute(write, "UPDATE sol_attempts SET state=? WHERE plan=?", [status, id])
+    Store.payment_check(submit, write, "sol_plans", "id=?", id)
     Store.finish(write)
     A.done(mode, signature, status, signature ++ " " ++ status)
 

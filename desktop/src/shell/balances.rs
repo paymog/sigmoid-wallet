@@ -78,15 +78,15 @@ pub(super) fn denomination(family: Family, hype: bool) -> (usize, &'static str, 
     }
 }
 
+pub(super) fn last_checked(time: Option<&str>, unknown: &str) -> String {
+    time.and_then(|s| s.parse().ok()).map_or_else(
+        || unknown.to_owned(),
+        |s| format!("Last checked · {}", utc_seconds(s)),
+    )
+}
+
 pub(super) fn coverage(r: &Record) -> String {
-    let refresh = r
-        .refreshed_at
-        .as_ref()
-        .and_then(|s| s.parse().ok())
-        .map_or_else(
-            || "Refresh time unknown".to_owned(),
-            |s| format!("Last checked · {}", utc_seconds(s)),
-        );
+    let refresh = last_checked(r.refreshed_at.as_deref(), "Refresh time unknown");
     let point = match &r.observation {
         None => "No observation is stored".to_string(),
         Some(o) => match &o.height {
