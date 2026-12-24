@@ -24,6 +24,32 @@ def view(*args):
                           capture_output=True, timeout=5)
 
 
+def check_fee_cap(args, plan, cap):
+    result = json.loads(view(*args, 'review', plan).stdout)['result']
+    assert result['fee']['cap'] == (None if cap is None else str(cap)), result
+    checks = [c for c in result['checks'] if c['name'] == 'Fee is within the saved cap']
+    expected = 'pass' if cap is None or int(result['fee']['amount']) <= cap else 'fail'
+    assert [c['result'] for c in checks] == ([] if cap is None else [expected]), result
+    return result['identity']
+
+
+def check_bad_caps(args, table, bits):
+    with sqlite3.connect(args[1]) as db:
+        def change(value):
+            db.execute(f"UPDATE {table} SET fee_cap=? WHERE id='rent'", (value,))
+            db.commit()
+
+        original, = db.execute(f"SELECT fee_cap FROM {table} WHERE id='rent'").fetchone()
+        identity = check_fee_cap(args, 'rent', int(original))
+        change('1')
+        assert check_fee_cap(args, 'rent', 1) == identity
+        for bad in ('', '01', '-1', '1.0', '1e9', '99999999\x00x', b'99999999', str(1 << bits)):
+            change(bad)
+            result = view(*args, 'review', 'rent')
+            assert result.returncode and json.loads(result.stdout)['error']['code'] == 'storage', (bad, result)
+        change(original)
+
+
 def check_refresh(args, sync, query, table):
     def saved():
         result = json.loads(view(*args, *query).stdout)['result']
@@ -487,11 +513,13 @@ class Results(unittest.TestCase):
         sol = self.result('sol-show', 'bob')
         self.assertEqual(sol['asset'], 'sol:devnet:native')
         self.assertEqual(sol['history'][0]['slot'], BIG)
+        self.assertIsNone(sol['slot'])
         self.assertIs(sol['complete'], True)
         self.assertIsNone(sol['reason'])
         spl = self.result('sol-token-show', 'bob', 'coin')
         self.assertEqual(spl['asset'], 'sol:devnet:spl:MINT')
         self.assertIsNone(spl['observation'])
+        self.assertIsNone(spl['slot'])
         self.assertEqual(spl['balance'], BIG)
         self.assertEqual(self.result('tokens', 'bob'), {'tokens': [spl]})
         with sqlite3.connect(self.db) as db:

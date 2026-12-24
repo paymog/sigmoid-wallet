@@ -8,7 +8,8 @@
       "limits": [
         "Snapshot replies include refreshed_at, the wallet clock in Unix seconds, or null for an unknown refresh time. Each token has its own refresh time. This is not a block or transfer time.",
         "The outcome reply includes checked_at, the wallet time of the last successful payment status check in Unix seconds as a string, or null if unknown.",
-        "The payments reply lists plan names in plans and corresponding outcome results in rows from one saved snapshot. An unreadable payment has only name and error text."
+        "The payments reply lists plan names in plans and corresponding outcome results in rows from one saved snapshot. An unreadable payment has only name and error text.",
+        "Review returns fee.amount separately from fee.cap, the chosen total fee limit in satoshis, wei or lamports as a decimal string. The cap is null when not saved. A malformed cap stops review. A fee above the cap fails a wallet check."
       ],
       "commands": [
         "balance",
@@ -405,6 +406,7 @@
       "limits": [
         "Check the cluster and recent blockhash independently. Sign again after expiry.",
         "History needs a short, unpruned page.",
+        "Review warns if the SOL balance slot is missing or older than the simulation. Refresh the balance.",
         "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
       ]
     },
@@ -433,6 +435,7 @@
       "limits": [
         "Check the cluster and recent blockhash independently. Sign again after expiry.",
         "Classic SPL only. Token-2022 is unsupported. Recheck associated accounts.",
+        "Review checks the SOL and source token balance slots. Refresh both balances if either slot is missing or older than the simulation.",
         "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."
       ]
     },

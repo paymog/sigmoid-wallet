@@ -199,7 +199,7 @@ impl Shell {
         let p = rows[i].clone();
         self.chosen = i;
         self.error = None;
-        self.configuring = false;
+        self.configuring = None;
         self.prompt = None;
         self.family = p.family();
         self.load_account(&p, cx);
@@ -289,7 +289,7 @@ impl Shell {
         let network = format!("{} {}", chain(&p.chain), p.network);
         let key = (p.name.clone(), self.family);
         if let Some(view) = &self.reviewing {
-            return view.render(p, &self.settings, cx);
+            return view.render(p, &self.settings, &self.confirmation, cx);
         }
         if let Some(view) = &self.paying {
             return view.render(p, self.family, &self.settings[&key], cx);
@@ -297,8 +297,16 @@ impl Shell {
         if let Some(view) = &self.receiving {
             return view.render(p, self.family, self.settings.get(&key), cx);
         }
-        if self.configuring {
-            return self.settings[&key].render(p, self.family, cx);
+        if let Some(target) = self.configuring {
+            let token = match target {
+                Target::Account => None,
+                Target::Token(i) => self
+                    .account
+                    .as_ref()
+                    .and_then(|a| a.as_ref().ok())
+                    .map(|a| &a.tokens[i]),
+            };
+            return self.settings[&key].render(p, self.family, token, cx);
         }
         let hype = p.chain == "hype";
         let mut pane = div()
@@ -383,7 +391,9 @@ impl Shell {
                         .primary()
                         .label("Sync…")
                         .disabled(self.account.is_none())
-                        .on_click(cx.listener(Self::configure)),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.configure(Target::Account, window, cx)
+                        })),
                 );
         }
         pane = pane.child(title);
@@ -548,6 +558,51 @@ impl Shell {
                         .border_color(cx.theme().border)
                         .pt_3(),
                     );
+                    if self.family == Family::Evm
+                        && let Some(snapshot) = &account.snapshot
+                        && snapshot.record.observation.as_ref().map(|o| &o.hash)
+                            != t.record.observation.as_ref().map(|o| &o.hash)
+                    {
+                        body = body.child(label(("different-block", i),
+                            "The account and token blocks differ. Sync the account and refresh this token before you pay.".into()));
+                    }
+                    if let Some(slot) = &t.slot {
+                        body = body.child(label(("slot", i), format!("Finalized slot {slot}")));
+                    }
+                    if let Some(error) = self
+                        .settings
+                        .get(&key)
+                        .and_then(|s| s.token_failures.get(&t.id))
+                    {
+                        let text = format!("Old balance. Refresh failed. {error}");
+                        body = body.child(
+                            div()
+                                .id(("token-error", i))
+                                .role(Role::Alert)
+                                .aria_label(text.clone())
+                                .test_support()
+                                .text_sm()
+                                .flex_shrink_0()
+                                .text_color(cx.theme().danger)
+                                .child(text),
+                        );
+                    }
+                    let missing = self.family == Family::Evm && account.snapshot.is_none();
+                    if missing {
+                        body = body.child(label(
+                            ("sync-first", i),
+                            "Sync this account before you refresh the token.".into(),
+                        ));
+                    }
+                    let mut actions = div().flex().gap_2().flex_shrink_0().child(
+                        Button::new(("refresh-token", i))
+                            .small()
+                            .label(format!("Refresh {}…", t.id))
+                            .disabled(missing || self.saving)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.configure(Target::Token(i), window, cx)
+                            })),
+                    );
                     let kind = if self.family == Family::Solana {
                         Kind::Spl
                     } else {
@@ -558,17 +613,16 @@ impl Shell {
                         && kind.supported(p, self.family)
                         && t.identity().is_some()
                     {
-                        body = body.child(
-                            div().flex().flex_shrink_0().child(
-                                Button::new(("pay-token", i))
-                                    .small()
-                                    .label(format!("Pay {}", t.id))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.pay(kind, Some(i), window, cx)
-                                    })),
-                            ),
+                        actions = actions.child(
+                            Button::new(("pay-token", i))
+                                .small()
+                                .label(format!("Pay {}", t.id))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.pay(kind, Some(i), window, cx)
+                                })),
                         );
                     }
+                    body = body.child(actions);
                 }
             }
         }

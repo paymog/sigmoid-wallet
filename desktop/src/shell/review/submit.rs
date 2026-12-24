@@ -216,6 +216,8 @@ impl Shell {
             return;
         }
         e.confirming = true;
+        self.confirmation = ScrollHandle::new();
+        self.confirmation.scroll_to_bottom();
         self.error = None;
         self.focus.focus(window, cx);
         cx.notify();

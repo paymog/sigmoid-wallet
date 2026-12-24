@@ -153,7 +153,7 @@ def run(+cancel: Bool, args: List<String>, file: String) -> IO(Unit):
         candidate : S.Payment <- replace(cancel, net, node, stateTag, sender, p, originalGas, tip, price, limit, funds)
         +unsigned : String <- simulate(db, parent, id, net, node, block, candidate)
         kind : String = Bool.pick(String, cancel, "cancellation", "speed-up")
-        Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind) SELECT ?,name,genesis,sender,nonce,?,?,chain_id,id,? FROM evm_plans WHERE id=?", [id, block, unsigned, kind, parent])
+        Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind,fee_cap) SELECT ?,name,genesis,sender,nonce,?,?,chain_id,id,?,? FROM evm_plans WHERE id=?", [id, block, unsigned, kind, Amount.decimal(limit), parent])
         Store.finish(db)
         warning(cancel, parent)
         IO.print(unsigned)

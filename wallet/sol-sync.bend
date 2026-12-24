@@ -4,6 +4,7 @@ import ./watch.bend as W
 import ./core.bend as Core
 import ./store.bend as Store
 import ./snapshot.bend as Snapshot
+import ./preview-binding.bend as P
 import ../input.bend as Input
 import ../sol/address.bend as Sol
 import ../decoding.bend as D
@@ -39,6 +40,18 @@ def amount(+text: String) -> IO(Int.U64):
     +n : Int.U64 <- Input.require(Int.U64, Int.U64.read(text), "Invalid Solana quantity")
     Input.check(String.eq(text, Int.U64.show(n)), "Noncanonical Solana quantity")
     return n
+
+def slot(db: U32, doc: String) -> IO(String):
+  do IO<String>:
+    +text : String <- Store.scalar(db, "SELECT coalesce(?1->'$.context.slot','')", [doc])
+    _ : Int.U64 <- Input.require(Int.U64, P.slot(text), "Invalid Solana slot")
+    return text
+
+def columns(+db: U32, +table: String) -> IO(Unit):
+  do IO<Unit>:
+    Store.refresh_column(db, table)
+    count : String <- Store.scalar(db, "SELECT CAST(count(*) AS TEXT) FROM pragma_table_info(?) WHERE name='slot'", [table])
+    Bool.pick(Unit -> IO(Unit), String.eq(count, "0"), _ => Store.execute(db, "ALTER TABLE " ++ table ++ " ADD COLUMN slot TEXT", []), _ => IO.pure(Unit, Unit{}))(Unit{})
 
 def finalized() -> Json.Val:
   Json.Obj{[(Json.utf8("commitment"), W.string("finalized"))]}
@@ -95,7 +108,9 @@ def run(file: String, +name: String, port: String, +count: String) -> IO(Unit):
     +expiry : String <- Store.scalar(db, "SELECT ?1->'$.value.lastValidBlockHeight'", [doc])
     _ : Int.U64 <- amount(expiry)
     funds : Json.Val <- Rpc.get(node, "getBalance", [W.string(address), finalized()])
-    +balance : String <- Store.scalar(db, "SELECT ?1->'value'", [Rpc.json(funds)])
+    +reply : String = Rpc.json(funds)
+    at : String <- slot(db, reply)
+    +balance : String <- Store.scalar(db, "SELECT ?1->'value'", [reply])
     _ : Int.U64 <- amount(balance)
     floor : Json.Val <- Rpc.get(node, "getFirstAvailableBlock", [])
     first : Nat <- Input.require(Nat, Nat.read(Rpc.json(floor)), "Invalid first available slot")
@@ -103,6 +118,6 @@ def run(file: String, +name: String, port: String, +count: String) -> IO(Unit):
     page : Json.Val <- Rpc.get(node, "getSignaturesForAddress", [W.string(address), options])
     Store.execute(db, "DELETE FROM sol_history WHERE name=?", [name])
     signatures : List<&2, String> <- history(page, db, name, limit)
-    Store.refresh_column(db, "sol_accounts")
-    Store.execute(db, "INSERT OR REPLACE INTO sol_accounts VALUES(?,?,?,?,?,unixepoch())", Snapshot.sol(name, balance, hash, expiry, first, limit, signatures))
+    columns(db, "sol_accounts")
+    Store.execute(db, "INSERT OR REPLACE INTO sol_accounts VALUES(?2,?3,?4,?5,?6,unixepoch(),?1)", at <> Snapshot.sol(name, balance, hash, expiry, first, limit, signatures))
     show(db, name)

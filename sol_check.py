@@ -20,7 +20,7 @@ from solders.signature import Signature
 
 from evm_check import Replay
 from test_profiles import SOL
-from test_results import check_payment_time, check_refresh, stored_preview, view, without_previews
+from test_results import check_bad_caps, check_fee_cap, check_payment_time, check_refresh, stored_preview, view, without_previews
 from test_wallet import wallet
 
 DEV = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -44,6 +44,7 @@ class Solana(unittest.TestCase):
         self.genesis = DEV
         self.first = 0
         self.balance = 2**64 - 1
+        self.slot = 50
         self.fee = 5000
         self.block = BLOCK
         self.height = 190
@@ -58,7 +59,7 @@ class Solana(unittest.TestCase):
         return {'getGenesisHash': self.genesis, 'getFirstAvailableBlock': self.first,
                 'getBlockHeight': self.height, 'isBlockhashValid': dict(value=self.valid),
                 'getFeeForMessage': dict(value=self.fee), 'simulateTransaction': dict(value=self.simulation),
-                'getBalance': dict(context=dict(slot=50), value=self.balance),
+                'getBalance': dict(context=dict(slot=self.slot), value=self.balance),
                 'getLatestBlockhash': dict(context=dict(slot=50), value=dict(blockhash=self.block,
                     lastValidBlockHeight=190))}[method]
 
@@ -92,7 +93,7 @@ class Solana(unittest.TestCase):
             metadata = dict(isInitialized=True, decimals=scale)
             if symbol:
                 metadata['symbol'] = symbol
-            return dict(value=[
+            return dict(context=dict(slot=self.slot), value=[
                 dict(owner=program, space=82, data=dict(parsed=dict(type='mint', info=metadata))),
                 dict(owner=program, space=165, data=dict(parsed=dict(type='account', info=info)))])
 
@@ -104,6 +105,7 @@ class Solana(unittest.TestCase):
         symbol = 'USD'
         check_refresh(self.args, track, ('sol-token-show', 'payer', 'one'), 'spl')
         saved = track()
+        self.slot = 51
         self.assertIn(f'devnet mint: {mint} account: {account} decimals: 0 base units: {units}'.encode(),
                       saved.stdout, saved.stderr)
         scale, units = 255, 0
@@ -121,6 +123,7 @@ class Solana(unittest.TestCase):
         actual, self.genesis = owner, MAIN
         self.assertNotEqual(track().returncode, 0)
         self.assertEqual(wallet(*self.args, 'sol-token-show', 'payer', 'one').stdout, saved.stdout)
+        self.assertEqual(self.result('sol-token-show', 'payer', 'one')['slot'], '50')
 
     def test_restore(self):
         for net, self.genesis in [('mainnet', MAIN), ('devnet', DEV)]:
@@ -182,6 +185,15 @@ class Solana(unittest.TestCase):
         self.assertNotEqual(self.prepare(self.balance + 1, cap=0).returncode, 0)
         self.assertNotEqual(self.prepare(self.balance, cap=0).returncode, 0)
         self.assertEqual(self.prepare(self.balance - 5000).returncode, 0)
+        identity = check_fee_cap(self.args, 'rent', 5000)
+        check_bad_caps(self.args, 'sol_plans', 64)
+        with sqlite3.connect(self.args[1]) as db:
+            db.execute('ALTER TABLE sol_plans DROP COLUMN fee_cap')
+        self.assertEqual(check_fee_cap(self.args, 'rent', None), identity)
+        result = wallet(*self.args, 'sol-prepare', 'payer', self.port, 'new', str(OWNER), '1', str(2**64 - 1), BLOCK)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(check_fee_cap(self.args, 'rent', None), identity)
+        check_fee_cap(self.args, 'new', 2**64 - 1)
 
     def test_extended_payments(self):
         self.create('extended')
@@ -207,7 +219,7 @@ class Solana(unittest.TestCase):
 
         def respond(method, params):
             if method == 'getMultipleAccounts':
-                return dict(value=accounts)
+                return dict(context=dict(slot=51), value=accounts)
             if method == 'getSignatureStatuses':
                 return dict(value=[None])
             if method == 'sendTransaction':
@@ -254,8 +266,10 @@ class Solana(unittest.TestCase):
         self.assertEqual(submit.returncode, 0, submit.stderr)
         check_payment_time(self.args, 'priority', 'sol-status', 'priority', self.port)
         self.fee = 5000
-        existing = wallet(*self.args, *token[:3], 'again', *token[4:], '5000', BLOCK)
+        existing = wallet(*self.args, *token[:3], 'again', *token[4:], str(2**64 - 1), BLOCK)
         self.assertEqual(existing.stdout.strip(), packet(amount=1), existing.stderr)
+        check_fee_cap(self.args, 'again', 2**64 - 1)
+        check_fee_cap(self.args, 'first', 2044282)
         plan = json.loads(view(*self.args, 'plan', 'again').stdout)['result']
         self.assertEqual(plan['payload'].encode(), existing.stdout.strip())
         signed = invoke(args, existing.stdout)
@@ -304,8 +318,8 @@ class Solana(unittest.TestCase):
             self.assertEqual(without_previews(self.args[1]), saved)
             report = json.loads(result.stdout)
             stored = stored_preview(self, self.args, 'rent', report)
-            self.assertIsNone(stored['synced'])
-            self.assertEqual(stored['observation'], 'unknown')
+            self.assertEqual(stored['synced'], {'id': '50'})
+            self.assertEqual(stored['observation'], 'stale' if report['point'] else 'unknown')
             self.assertEqual(report['status'], status, report)
             if status in ('failed', 'unavailable'):
                 self.assertTrue(report['reason'])
@@ -357,6 +371,85 @@ class Solana(unittest.TestCase):
         with sqlite3.connect(self.args[1]) as db:
             db.execute('UPDATE sol_plans SET hash=?', ('1' * 32,))
         self.assertNotEqual(wallet(*self.args, 'sol-preview', 'rent', self.port).returncode, 0)
+
+    def result(self, *args):
+        proc = view(*self.args, *args)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)['result']
+
+    def test_balance_slots(self):
+        self.create('slots')
+        self.assertEqual(self.sync().returncode, 0)
+        self.assertEqual(self.prepare(100).returncode, 0)
+        token_slot = 50
+
+        def respond(method, params):
+            if method != 'getMultipleAccounts':
+                return self.respond(method, params)
+            info = dict(mint=str(MINT), owner=str(PAYER), state='initialized',
+                        tokenAmount=dict(amount='10', decimals=9))
+            return dict(context=dict(slot=token_slot), value=[
+                dict(owner=str(PROGRAM), space=82, data=dict(parsed=dict(
+                    type='mint', info=dict(isInitialized=True, decimals=9)))),
+                dict(owner=str(PROGRAM), space=165, data=dict(parsed=dict(type='account', info=info)))])
+
+        self.server.respond = respond
+
+        def track():
+            return wallet(*self.args, 'sol-token', 'payer', self.port, 'coin', str(MINT), str(ata(PAYER)))
+
+        self.assertEqual(track().returncode, 0)
+        msg = bytes(Transaction.from_bytes(base64.b64decode(packet(amount=1)[4:])).message)
+        with sqlite3.connect(self.args[1]) as db:
+            db.execute('INSERT INTO sol_plans(id,name,network,payer,hash,expiry,message) VALUES(?,?,?,?,?,?,?)',
+                       ('pay', 'payer', 'devnet', str(PAYER), BLOCK, '190', 'spl:' + base64.b64encode(msg).decode()))
+            db.execute('CREATE TABLE previews(plan TEXT PRIMARY KEY,identity TEXT,at INTEGER,report TEXT)')
+            db.execute('ALTER TABLE sol_accounts DROP COLUMN slot')
+            db.execute('ALTER TABLE spl DROP COLUMN slot')
+            db.commit()
+            for plan in ('rent', 'pay'):
+                report = dict(version=1, plan=plan, status='partial', reason=None, changes=[],
+                              missing=[dict(account=str(PAYER), asset=dict(kind='native', id=None, decimals=9),
+                                            reason='Missing')], fee=dict(max='5000'), point=None)
+                identity = self.result('plan', plan)['identity']
+                db.execute('INSERT INTO previews VALUES(?,?,123,?)', (plan, identity, json.dumps(report)))
+
+        def check(sim, native, token):
+            point = dict(kind='slot', id=str(sim), height=str(sim))
+            with sqlite3.connect(self.args[1]) as db:
+                db.execute("UPDATE previews SET report=json_set(report,'$.point',json(?))", (json.dumps(point),))
+            original = Path(self.args[1]).read_bytes()
+            for plan, age, saved in [('rent', native, self.slot), ('pay', token, min(self.slot, token_slot))]:
+                result = self.result('preview', plan)
+                self.assertEqual(result['observation'], age, result)
+                self.assertEqual(result['synced'], None if age == 'unknown' else dict(id=str(saved)))
+            self.assertEqual(Path(self.args[1]).read_bytes(), original)
+
+        check(50, 'unknown', 'unknown')
+        self.assertEqual(track().returncode, 0)
+        check(50, 'unknown', 'unknown')
+        for n in (2**53, 2**64 - 2):
+            self.slot = n
+            self.assertEqual(self.sync().returncode, 0)
+            self.assertEqual(self.result('sol-show', 'payer')['slot'], str(n))
+            check(n, 'fresh', 'stale')
+            token_slot = n + 1
+            self.assertEqual(track().returncode, 0)
+            self.assertEqual(self.result('sol-token-show', 'payer', 'coin')['slot'], str(n + 1))
+            check(n + 1, 'stale', 'stale')
+            check(n, 'fresh', 'fresh')
+            check(n - 1, 'fresh', 'fresh')
+        self.slot += 1
+        self.assertEqual(self.sync().returncode, 0)
+        check(2**64 - 1, 'fresh', 'fresh')
+        self.balance -= 1
+        for self.slot in (None, -1, '51', 1.5, 2**64):
+            token_slot = self.slot
+            self.assertNotEqual(self.sync().returncode, 0)
+            self.assertNotEqual(track().returncode, 0)
+        saved = self.result('sol-show', 'payer')
+        self.assertEqual((saved['balance'], saved['slot']), (str(2**64 - 1), str(2**64 - 1)))
+        self.assertEqual(self.result('sol-token-show', 'payer', 'coin')['slot'], str(2**64 - 1))
 
     def test_token_preview(self):
         self.create('token-preview')

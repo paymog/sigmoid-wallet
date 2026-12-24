@@ -5,6 +5,7 @@ mod exchange;
 mod payments;
 mod review;
 mod settlement;
+mod tokens;
 
 use std::{
     fs,
@@ -946,7 +947,7 @@ fn sync_reads_the_new_snapshot_from_loopback(cx: &mut TestAppContext) {
         [
             json!("EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"),
             json!({"value":{"blockhash":"11111111111111111111111111111111","lastValidBlockHeight":505}}),
-            json!({"value":123456789}),
+            json!({"context":{"slot":503},"value":123456789}),
             json!(1),
             json!([]),
         ],
@@ -975,6 +976,7 @@ fn sync_reads_the_new_snapshot_from_loopback(cx: &mut TestAppContext) {
     });
     server.join().unwrap();
     assert!(wallet.result("sol-show", "Solana")["refreshed_at"].is_string());
+    assert_eq!(wallet.result("sol-show", "Solana")["slot"], "503");
     let (reopened, _) = show(cx, reader(), Some(wallet.file()));
     frame(cx, reopened, |w, cx| w.click(("profile", 4usize), cx));
     frame(cx, reopened, |w, _| {

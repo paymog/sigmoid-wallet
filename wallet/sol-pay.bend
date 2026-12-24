@@ -86,17 +86,18 @@ def simulate(db: U32, node: Core.Node, raw: String) -> IO(Unit):
     ok : String <- Store.scalar(db, "SELECT CASE WHEN json_type(?1,'$.value.err')='null' AND coalesce(json_type(?1,'$.value.replacementBlockhash'),'null')='null' THEN 'ok' ELSE 'failed' END", [Rpc.json(reply)])
     Input.check(String.eq(ok, "ok"), "Solana simulation failed or replaced the blockhash")
 
-def save(+db: U32, id: String, name: String, +network: String, address: String, +hash: String, expiry: String, encoded: String, raw: String) -> IO(Unit):
+def save(+db: U32, id: String, name: String, +network: String, address: String, +hash: String, expiry: String, encoded: String, raw: String, cap: String) -> IO(Unit):
   do IO<Unit>:
     Store.execute(db, "CREATE TABLE IF NOT EXISTS sol_plans(id TEXT PRIMARY KEY,name TEXT,network TEXT,payer TEXT,hash TEXT,expiry TEXT,message TEXT,UNIQUE(network,message))", [])
-    Store.execute(db, "INSERT INTO sol_plans(id,name,network,payer,hash,expiry,message) VALUES(?,?,?,?,?,?,?)", [id, name, network, address, hash, expiry, encoded])
+    Store.add_column(db, "sol_plans", "fee_cap", "TEXT")
+    Store.execute(db, "INSERT INTO sol_plans(id,name,network,payer,hash,expiry,message,fee_cap) VALUES(?,?,?,?,?,?,?,?)", [id, name, network, address, hash, expiry, encoded, cap])
     Store.finish(db)
     IO.print_err("Review on " ++ network ++ " with --blockhash " ++ hash)
     IO.print(raw)
 
 def run(args: List<String>, file: String) -> IO(Unit):
   match args:
-    case +name <> port <> +id <> recipient <> value <> cap <> +hash <> rest:
+    case +name <> port <> +id <> recipient <> value <> +cap <> +hash <> rest:
       do IO<Unit>:
         +b : H.Budget <- options(rest)
         Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
@@ -117,6 +118,6 @@ def run(args: List<String>, file: String) -> IO(Unit):
         budget(db, node, address, encoded, Some{amount}, cap, H.Existing{}, b)
         simulate(db, node, raw)
         live(node, hash, expiry)
-        save(db, id, name, network, address, hash, expiry, encoded, raw)
+        save(db, id, name, network, address, hash, expiry, encoded, raw, cap)
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN RECIPIENT LAMPORTS FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")

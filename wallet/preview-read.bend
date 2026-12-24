@@ -2,12 +2,20 @@ import Base
 import ./preview-binding.bend as P
 import ./plan.bend as Plan
 import ./result.bend as R
+import ./queries.bend as Q
+import ./identity.bend as I
+import ../sol/policy.bend as S
+import ../sol/token.bend as T
+import ../sol/message.bend as M
+import ../sol/shape.bend as H
 
 def observation(o: P.Observation) -> String:
   match o:
     case P.Unknown{}: "unknown"
     case P.Same{}: "same"
     case P.Changed{}: "changed"
+    case P.Fresh{}: "fresh"
+    case P.Stale{}: "stale"
 
 def fields(result: P.Binding) -> String:
   match result:
@@ -46,7 +54,7 @@ def valid(evm: Bool) -> String:
     rows("missing", "(SELECT count(*) FROM json_each(item.value))=3 AND json_type(value,'$.reason')='text' AND length(value->>'reason')>0"),
     "THEN r ELSE '' END ELSE '' END FROM data"], " ")
 
-def checked(report: String, +db: U32, +id: String, identity: String, tip: String) -> IO(P.Binding):
+def checked(report: String, +db: U32, +id: String, identity: String, +tip: String, evm: Bool) -> IO(P.Binding):
   match report:
     case "": IO.pure(P.Binding, P.Mismatch{})
     case +text:
@@ -54,23 +62,45 @@ def checked(report: String, +db: U32, +id: String, identity: String, tip: String
         stored : String <- R.scalar(db, "preview", "SELECT identity FROM previews WHERE plan=?", [id])
         at : String <- R.scalar(db, "preview", "SELECT CAST(at AS TEXT) FROM previews WHERE plan=?", [id])
         name : String <- R.scalar(db, "preview", "SELECT ?->>'plan'", [text])
-        point : String <- R.scalar(db, "preview", "SELECT coalesce(?->>'$.point.id','')", [text])
-        return P.bind(stored, identity, name, id, text, at, point, tip)
+        +point : String <- R.scalar(db, "preview", "SELECT coalesce(?->>'$.point.id','')", [text])
+        o : P.Observation = Bool.pick(Unit -> P.Observation, evm, _ => P.observe(point, tip), _ => P.slots(P.slot(tip), P.slot(point)))(Unit{})
+        return P.bind(stored, identity, name, id, text, at, o)
 
-def lookup(found: Bool, +db: U32, +id: String, identity: String, tip: String, evm: Bool) -> IO(P.Binding):
+def lookup(found: Bool, +db: U32, +id: String, identity: String, tip: String, +evm: Bool) -> IO(P.Binding):
   match found:
     case False{}: IO.pure(P.Binding, P.Absent{})
     case True{}:
       do IO<P.Binding>:
         text : String <- R.scalar(db, "preview", valid(evm), [id])
-        checked(text, db, id, identity, tip)
+        checked(text, db, id, identity, tip, evm)
+
+def sol_tip(packet: Result<&2, &2, String, S.Input>, tokens: Bool, db: U32, profile: String, network: String, native: String) -> IO(String):
+  match packet tokens:
+    case Done{S.Packet{False{}, _}} _: IO.pure(String, native)
+    case Done{S.Packet{True{}, +msg}} True{}:
+      source = M.address(T.key(msg, 36n))
+      do IO<String>:
+        token : String <- R.scalar(db, "preview", "SELECT coalesce((SELECT slot FROM " ++ Q.saved("spl") ++ " WHERE name=? AND network=? AND account=? AND mint=?),'')", [profile,network,source,M.address(H.mint(msg))])
+        return P.oldest(P.slot(native), P.slot(token))
+    case _ _: IO.pure(String, "")
+
+def synced_tip(family: String, +tables: String, +db: U32, +profile: String, plan: I.Plan) -> IO(String):
+  match family:
+    case "evm":
+      Bool.pick(Unit -> IO(String), Plan.has(tables,"evm_accounts"), _ => R.scalar(db, "preview", "SELECT coalesce((SELECT tip FROM evm_accounts WHERE name=? AND typeof(tip)='text' AND length(CAST(tip AS BLOB))=66 AND " ++ hash("tip") ++ "),'')", [profile]), _ => IO.pure(String,""))(Unit{})
+    case "solana":
+      I.Plan{_, network, _, _, payload} = plan
+      do IO<String>:
+        native : String <- Bool.pick(Unit -> IO(String), Plan.has(tables,"sol_accounts"), _ => R.scalar(db, "preview", "SELECT coalesce((SELECT slot FROM " ++ Q.saved("sol_accounts") ++ " WHERE name=?),'')", [profile]), _ => IO.pure(String,""))(Unit{})
+        sol_tip(S.packet(payload), Plan.has(tables,"spl"), db, profile, network, native)
+    case _: IO.pure(String,"")
 
 def read(saved: Plan.Saved, +db: U32, +id: String) -> IO(String):
-  Plan.Saved{+family, profile, _, _, _, _, +identity} = saved
+  Plan.Saved{+family, profile, _, plan, _, _, +identity} = saved
   +evm = String.eq(family, "evm")
   do IO<String>:
     +tables : String <- R.scalar(db, "preview", "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
-    +tip : String <- Bool.pick(Unit -> IO(String), evm && Plan.has(tables,"evm_accounts"), _ => R.scalar(db, "preview", "SELECT coalesce((SELECT tip FROM evm_accounts WHERE name=? AND typeof(tip)='text' AND length(CAST(tip AS BLOB))=66 AND " ++ hash("tip") ++ "),'')", [profile]), _ => IO.pure(String,""))(Unit{})
+    +tip : String <- synced_tip(family, tables, db, profile, plan)
     found : Bool <- Bool.pick(Unit -> IO(Bool), evm || String.eq(family,"solana"), _ => R.present(~(h => c => s => a => R.scalar(h,c,s,a)), db, "preview", "previews", "plan=?", [id]), _ => IO.pure(Bool,False{}))(Unit{})
     binding : P.Binding <- lookup(found, db, id, identity, tip, evm)
     synced : String = Bool.pick(String, String.is_empty(tip), "null", "{\"id\":" ++ R.quote(tip) ++ "}")

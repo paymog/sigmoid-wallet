@@ -165,6 +165,9 @@ fn simulation(
     let freshness = match preview.observation.as_str() {
         "changed" => "Stale. The wallet has synced a different block.",
         "same" => "The block matches the last sync.",
+        "stale" => "Stale balance. The simulation used a later slot. Refresh the balance.",
+        "fresh" => "The balance is at least as recent as the simulation.",
+        _ if r.family == Family::Solana => "Balance age unknown. Refresh the balance.",
         _ => "The wallet cannot verify freshness.",
     };
     let status = match report.status.as_str() {
@@ -244,6 +247,7 @@ impl View {
         &self,
         p: &Profile,
         settings: &HashMap<(String, Family), Settings>,
+        scroll: &ScrollHandle,
         cx: &mut Context<Shell>,
     ) -> gpui_kit::AnyElement {
         let mut body = div()
@@ -323,6 +327,9 @@ impl View {
                 }
             }
             Self::Payment(name, r, exchange) => {
+                if exchange.confirming {
+                    body = body.track_scroll(scroll);
+                }
                 title = format!("Review · {} · {}", p.name, network_name(p, r.family));
                 let allowed = r.allowed(r.identity(), exchange.retry);
                 if exchange.confirming {

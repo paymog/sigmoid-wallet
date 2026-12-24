@@ -1,5 +1,12 @@
 use super::*;
+use crate::backend::Token;
 use gpui_kit::component::input::Paste;
+
+#[derive(Clone, Copy)]
+pub(super) enum Target {
+    Account,
+    Token(usize),
+}
 
 struct Field {
     id: &'static str,
@@ -11,6 +18,7 @@ pub(super) struct Settings {
     fields: Vec<Field>,
     pub cookie: Option<PathBuf>,
     pub failure: Option<String>,
+    pub token_failures: HashMap<String, String>,
     pub reserved: Option<(String, String, Rc<receive::Destination>)>,
 }
 
@@ -29,7 +37,7 @@ impl Shell {
 
     pub(super) fn configure(
         &mut self,
-        _: &ClickEvent,
+        target: Target,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -55,7 +63,7 @@ impl Shell {
             .or_insert_with(|| Settings::new(p, self.family, anchor, window, cx));
         settings.fields[0].input.focus_handle(cx).focus(window, cx);
         self.error = None;
-        self.configuring = true;
+        self.configuring = Some(target);
         cx.notify();
     }
 
@@ -75,8 +83,8 @@ impl Shell {
         }
     }
 
-    fn start(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving || !self.configuring {
+    fn start(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving || event.click_count() != 1 {
             return;
         }
         let (State::Ready(rows), Ok(backend), Some(file)) =
@@ -86,7 +94,27 @@ impl Shell {
         };
         let p = rows[self.chosen].clone();
         let settings = &self.settings[&(p.name.clone(), self.family)];
-        let (port, scan) = match settings.request(self.family, cx) {
+        let mut token_id = None;
+        let request = match self.configuring {
+            None => return,
+            Some(Target::Account) => settings.request(self.family, cx),
+            Some(Target::Token(index)) => {
+                let Some(Ok(account)) = &self.account else {
+                    return;
+                };
+                token_id = Some(account.tokens[index].id.clone());
+                settings.port(cx).map(|port| {
+                    (
+                        port,
+                        Scan::Token {
+                            account: account.clone(),
+                            index,
+                        },
+                    )
+                })
+            }
+        };
+        let (port, scan) = match request {
             Ok(request) => request,
             Err(message) => {
                 self.error = Some(message.into());
@@ -95,7 +123,7 @@ impl Shell {
             }
         };
         self.focus.focus(window, cx);
-        self.configuring = false;
+        self.configuring = None;
         self.error = None;
         self.saving = true;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -110,14 +138,23 @@ impl Shell {
             let _ = this.update(cx, |this, cx| {
                 this.cancel = None;
                 this.saving = false;
-                this.current_settings().unwrap().failure =
-                    result.as_ref().err().map(|err| match err {
-                        Error::Write(text) if text == "Missing or invalid RPC response" => {
-                            "Check the local node and port. The node did not return a valid reply."
-                                .into()
-                        }
-                        _ => err.to_string(),
-                    });
+                let failure = result.as_ref().err().map(|err| match err {
+                    Error::Write(text) if text == "Missing or invalid RPC response" => {
+                        "Check the local node and port. The node did not return a valid reply."
+                            .into()
+                    }
+                    _ => err.to_string(),
+                });
+                let settings = this.current_settings().unwrap();
+                match (token_id, failure) {
+                    (Some(id), Some(error)) => {
+                        settings.token_failures.insert(id, error);
+                    }
+                    (Some(id), None) => {
+                        settings.token_failures.remove(&id);
+                    }
+                    (None, error) => settings.failure = error,
+                }
                 if let Ok(account) = result {
                     this.account = Some(Ok(account));
                 }
@@ -217,6 +254,7 @@ impl Settings {
             fields,
             cookie: None,
             failure: None,
+            token_failures: HashMap::new(),
             reserved: None,
         }
     }
@@ -310,27 +348,55 @@ impl Settings {
         &self,
         p: &Profile,
         family: Family,
+        token: Option<&Token>,
         cx: &mut Context<Shell>,
     ) -> gpui_kit::AnyElement {
         let network = network_name(p, family);
-        let mut fields=div().flex().flex_col().gap_3().child(div().text_lg().font_semibold().child(format!("Sync {} · {network}",p.name)))
+        let fields = div().flex().flex_col().gap_3();
+        let fields = if let Some(t) = token {
+            let detail = match &t.account {
+                Some(source) => format!("Mint {}\nToken account {source}", t.contract),
+                None => {
+                    let note = if p.chain == "hype" {
+                        "The node reads at or after the last synced block. Sync again if that block is old."
+                    } else {
+                        "This reads the latest block. If the account is older, sync it and refresh this token at the same block before you pay."
+                    };
+                    format!("Contract {}\n{note}", t.contract)
+                }
+            };
+            fields
+                .child(balances::label(
+                    "refresh-detail",
+                    format!("Refresh {} · {} · {network}\n{detail}", t.id, p.name),
+                ))
+                .child(self.port_field())
+        } else {
+            let mut fields=fields.child(div().text_lg().font_semibold().child(format!("Sync {} · {network}",p.name)))
             .child(match family {
                 Family::Bitcoin=>"A scan can take two hours. Choose the cookie file from Bitcoin Core.",
                 Family::Evm=>"Use a hash from an independent source. The first sync pins it. Token balances do not update.",
                 Family::Solana=>"Only finalized activity is saved. Token balances do not update.",
                 Family::Core=>"A later start or 2,000 transfers leaves history incomplete.",
             });
-        for f in &self.fields {
-            fields = fields.child(form::field(f.id, f.label, &f.input));
-        }
-        if family == Family::Bitcoin {
-            fields = fields.child(self.cookie_field(cx));
-        }
+            for f in &self.fields {
+                fields = fields.child(form::field(f.id, f.label, &f.input));
+            }
+            if family == Family::Bitcoin {
+                fields = fields.child(self.cookie_field(cx));
+            }
+            fields
+        };
         div()
             .size_full()
             .flex()
             .flex_col()
             .capture_action(cx.listener(Shell::paste_sync))
+            .capture_key_down(|event, _, cx| {
+                if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                }
+            })
             .child(
                 div()
                     .id("sync-fields")
@@ -349,12 +415,12 @@ impl Settings {
                     .child(
                         Button::new("start-sync")
                             .primary()
-                            .label("Sync")
+                            .label(if token.is_some() { "Refresh" } else { "Sync" })
                             .on_click(cx.listener(Shell::start)),
                     )
                     .child(Button::new("cancel").label("Cancel").on_click(cx.listener(
                         |this, _, window, cx| {
-                            this.configuring = false;
+                            this.configuring = None;
                             this.error = None;
                             this.prompt = None;
                             this.focus.focus(window, cx);
