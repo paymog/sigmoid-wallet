@@ -834,7 +834,17 @@ bend sigmoid.bend -o sigmoid && \
 
 CI runs `rpc_check`, `evm_check`, `sol_check` and `hyper_check` against local replay servers. These tests cover failures such as stale metadata and lost replies. HyperCore uses replayed responses, not a live exchange.
 
-The [Anvil tests](anvil_check.py) exercise native EVM and ERC-20 payments. The [Agave tests](validator_check.py) exercise SOL and classic SPL payments. They check signed transactions, receipts and balances on disposable chains. The Solana test bridge supplies the expected devnet identity because the validator creates a fresh genesis. Neither test sends funds to a public network.
+The [EVM tests](anvil_check.py) compare native and ERC-20 previews with payments mined by Anvil and Reth. The [Agave tests](validator_check.py) exercise SOL and classic SPL payments. They check signed transactions, receipts and balances on disposable chains. The Solana test bridge supplies the expected devnet identity because the validator creates a fresh genesis. No test sends funds to a public network.
+
+On an Apple silicon Mac with Anvil 1.5.1 on `PATH`, run the EVM checks with [Reth 2.12.1](https://github.com/paradigmxyz/reth/releases/tag/v2.12.1):
+
+```sh
+tools=$(mktemp -d) && \
+  curl -fsSL https://github.com/paradigmxyz/reth/releases/download/v2.12.1/reth-v2.12.1-aarch64-apple-darwin.tar.gz -o "$tools/reth.tar.gz" && \
+  echo "d876d37d6f174eb6e93ec759e849bbdbe91fc3e7bacdd88b6e795452f388a975  $tools/reth.tar.gz" | shasum -a 256 -c - && \
+  tar -xzf "$tools/reth.tar.gz" -C "$tools" reth && \
+  PATH="$tools:$PATH" /tmp/sigmoid-tests/bin/python -m unittest anvil_check
+```
 
 For an end-to-end Bitcoin test, put Bitcoin Core 30.2 binaries and `jq` on PATH:
 
