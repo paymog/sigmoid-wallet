@@ -247,6 +247,15 @@ jobs:
           test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/anvil.tgz" | openssl base64 -A)" = '17AQOAcW1/iLQ9batoTWNMDp6hcCvh5rH0f5fkEzvsiv50Sq6Q4jyyGB30YEdQnHFkkmmQNKsZz/R1RhuyxJkg=='
           tar -xzf "$RUNNER_TEMP/anvil.tgz" -C "$RUNNER_TEMP" package/bin/anvil
           echo "$RUNNER_TEMP/package/bin" >> "$GITHUB_PATH"
+      - name: Install Reth 2.12.1
+        if: matrix.suite == 'evm'
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 https://github.com/paradigmxyz/reth/releases/download/v2.12.1/reth-v2.12.1-x86_64-unknown-linux-gnu.tar.gz -o "$RUNNER_TEMP/reth.tar.gz"
+          echo "21ebe839da74fe03389a7b178f8d37cdd37c3cade5d4d0ede5e8d89cb49c179c  $RUNNER_TEMP/reth.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/reth"
+          tar -xzf "$RUNNER_TEMP/reth.tar.gz" -C "$RUNNER_TEMP/reth" reth
+          echo "$RUNNER_TEMP/reth" >> "$GITHUB_PATH"
       - name: Install Bitcoin Core
         if: matrix.suite == 'bitcoin'
         shell: bash
