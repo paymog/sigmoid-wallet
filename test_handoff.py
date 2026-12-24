@@ -32,7 +32,7 @@ class Handoff(unittest.TestCase):
 
     def result(self, cmd, *args, data=b'', reject=False):
         before = self.db.read_bytes()
-        if cmd in ('plan', 'plans', 'review'):
+        if cmd in ('plan', 'plans', 'review', 'outcome'):
             proc = view(*self.args, cmd, *args)
         else:
             proc = subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, cmd, *args],
@@ -207,6 +207,14 @@ class Handoff(unittest.TestCase):
         self.assertEqual(self.result('plan', 'rent'), dict(plan, state='attempting', submitted=None))
         self.result('submit-plan', *args, '8545', data=signed, reject=True)
         with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE evm_plans SET state='missing' WHERE id='rent'")
+            db.execute("UPDATE evm_attempts SET signed=?", (signed.decode().strip(),))
+            db.commit()
+            self.result('validate-return', *args, data=signed, reject=True)
+            self.result('validate-return', *args, '--retry', data=signed)
+            db.execute("UPDATE evm_attempts SET signed='different'")
+            db.commit()
+            self.result('validate-return', *args, '--retry', data=signed, reject=True)
             db.execute("UPDATE evm_plans SET state='confirmed at 3 hash'")
         self.assertEqual(self.result('plan', 'rent'), dict(plan, state='confirmed at 3 hash', submitted=True, confirmed=True))
 
@@ -221,9 +229,18 @@ class Handoff(unittest.TestCase):
         self.validate(plan, self.sign(plan))
         self.validate(plan, plan['payload'].encode(), reject=True)
         with sqlite3.connect(self.db) as db:
-            db.execute('CREATE TABLE sol_attempts(plan TEXT PRIMARY KEY,state TEXT)')
-            db.execute("INSERT INTO sol_attempts VALUES('sol',NULL)")
+            db.execute('CREATE TABLE sol_attempts(plan TEXT PRIMARY KEY,state TEXT,signature TEXT)')
+            db.execute("INSERT INTO sol_attempts VALUES('sol',NULL,'signature')")
         self.assertEqual(self.result('plan', 'sol'), dict(plan, state='attempting', submitted=None))
+        with sqlite3.connect(self.db) as db:
+            for state, outcome, actions in [(None, 'uncertain', []), ('submitted', 'submitted', []),
+                                            ('processed', 'submitted', []), ('confirmed', 'confirmed', []),
+                                            ('finalized', 'finalized', []), ('failed', 'failed', []),
+                                            ('missing', 'uncertain', ['retry']), ('expired', 'expired', ['new_plan'])]:
+                db.execute('UPDATE sol_attempts SET state=?', (state,))
+                db.commit()
+                result = self.result('outcome', 'sol')
+                self.assertEqual((result['outcome'], result['actions']), (outcome, actions))
 
     def test_review_varied_payments(self):
         with sqlite3.connect(self.db) as db:
@@ -281,6 +298,12 @@ class Handoff(unittest.TestCase):
         self.validate(plan, signed)
         self.validate(plan, signed.replace(b'1.23456789', b'1.23456788'), reject=True)
         with sqlite3.connect(self.db) as db:
+            for state, outcome in [('prepared', 'unsent'), ('accepted', 'submitted'), ('ambiguous', 'uncertain'),
+                                   ('rejected', 'failed'), ('confirmed', 'finalized')]:
+                db.execute('UPDATE hyper_plans SET state=?', (state,))
+                db.commit()
+                result = self.result('outcome', 'rent')
+                self.assertEqual((result['outcome'], result['actions']), (outcome, []))
             db.execute("INSERT INTO profiles SELECT 'bob',chain,network,address,path FROM profiles")
         self.assertEqual(self.result('plan', 'rent', reject=True)['code'], 'usage')
         with sqlite3.connect(self.db) as db:

@@ -8,7 +8,10 @@ pub(in crate::shell) struct Exchange {
     instructions: Option<(String, Commands)>,
     error: Option<String>,
     receipt: Option<String>,
-    busy: bool,
+    pub(super) busy: bool,
+    pub(super) retry: bool,
+    pub(super) confirming: bool,
+    pub(super) pending: Option<Task<()>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -45,6 +48,9 @@ impl Exchange {
             (Action::Import, "import", "Import signed file"),
             (Action::Save, "save-combined", "Save combined PSBT"),
         ] {
+            if self.retry && action != Action::Import {
+                continue;
+            }
             if action == Action::Save
                 && (self.signatures.signed.is_none() || self.signatures.progress.is_none())
             {
@@ -62,6 +68,15 @@ impl Exchange {
                         |b| b.primary(),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.exchange(action, cx))),
+            );
+        }
+        if self.signatures.signed.is_some() {
+            buttons = buttons.child(
+                Button::new("send")
+                    .label(if self.retry { "Retry" } else { "Send payment" })
+                    .primary()
+                    .disabled(self.busy)
+                    .on_click(cx.listener(Shell::confirm_payment)),
             );
         }
         let mut section = div()
@@ -148,11 +163,17 @@ impl Shell {
         else {
             return;
         };
-        if state.busy || !review.may_export(review.identity()) {
+        if state.busy
+            || state.confirming
+            || !review.allowed(review.identity(), state.retry)
+            || (state.retry && action != Action::Import)
+        {
             return;
         }
         let family = review.family;
-        let multi = family == Family::Bitcoin && profiles[self.chosen].path.starts_with("m/48'");
+        let multi = !state.retry
+            && family == Family::Bitcoin
+            && profiles[self.chosen].path.starts_with("m/48'");
         let (db, backend, plan, name) = (
             file.clone(),
             backend.clone(),

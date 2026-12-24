@@ -9,15 +9,20 @@ pub(super) fn signed_amount(raw: &str, sign: &str, scale: usize, unit: &str, bas
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return "Invalid saved amount".into();
     }
+    let value = decimal(raw, scale);
+    format!("{sign}{value} {unit}  ·  {sign}{raw} {base}")
+}
+
+pub(super) fn decimal(raw: &str, scale: usize) -> String {
     let digits = format!("{raw:0>width$}", width = scale + 1);
     let (whole, fraction) = digits.split_at(digits.len() - scale);
     let fraction = fraction.trim_end_matches('0');
     let dot = if fraction.is_empty() { "" } else { "." };
-    format!("{sign}{whole}{dot}{fraction} {unit}  ·  {sign}{raw} {base}")
+    format!("{whole}{dot}{fraction}")
 }
 
 /// Days to a Gregorian date, counted from March so that leap days come last.
-fn utc(ms: &str) -> String {
+pub(super) fn utc(ms: &str) -> String {
     let Some(seconds) = ms.parse::<u64>().ok().map(|ms| ms / 1000) else {
         return "Unknown time".into();
     };
@@ -352,7 +357,7 @@ impl Shell {
                 .child(
                     Button::new("plans")
                         .small()
-                        .label("Saved plans")
+                        .label("Payments")
                         .disabled(self.account.is_none())
                         .on_click(cx.listener(|this, _, _, cx| this.review(None, None, cx))),
                 )

@@ -4,6 +4,7 @@
 mod exchange;
 mod payments;
 mod review;
+mod settlement;
 
 use std::{
     fs,
@@ -161,12 +162,21 @@ fn show(
     backend: Result<Backend, Error>,
     file: Option<PathBuf>,
 ) -> (WindowHandle<Root>, Entity<Shell>) {
+    show_height(cx, backend, file, 640.)
+}
+
+fn show_height(
+    cx: &mut TestAppContext,
+    backend: Result<Backend, Error>,
+    file: Option<PathBuf>,
+    height: f32,
+) -> (WindowHandle<Root>, Entity<Shell>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         shell::bind_keys(cx);
     });
     let mut view = None;
-    let window = cx.open_window(size(px(960.), px(640.)), |window, cx| {
+    let window = cx.open_window(size(px(960.), px(height)), |window, cx| {
         let shell = cx.new(|cx| Shell::new(backend, file, window, cx));
         view = Some(shell.clone());
         Root::new(shell, window, cx)

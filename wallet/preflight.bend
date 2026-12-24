@@ -85,7 +85,8 @@ def parse(+mode: A.Mode, signed: String) -> IO(P.Psbt & Tx.Tx):
 def validate(+mode: A.Mode, +db: U32, +id: String, network: String, parsed: P.Psbt & Tx.Tx) -> IO(Tx.Tx):
   (psbt, actual) = parsed
   do IO<Tx.Tx>:
-    text : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=? AND network=? AND state='prepared'", [id, network])
+    state : String = Bool.pick(String, String.is_empty(A.command(mode)), "state='prepared'", "state IN ('prepared','attempting')")
+    text : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=? AND network=? AND " ++ state, [id, network])
     cap : String <- Store.scalar(db, "SELECT cap FROM plans WHERE id=?", [id])
     +saved : P.Psbt <- A.require(P.Psbt, mode, P.parse.base64(text), "Invalid saved PSBT")
     +expected : Tx.Tx <- A.require(Tx.Tx, mode, P.tx(saved), "Missing saved transaction")

@@ -257,7 +257,21 @@ impl Settings {
             )
     }
 
-    fn request(&self, family: Family, cx: &App) -> Result<(String, Scan), &'static str> {
+    pub(super) fn bitcoin_fields(&self, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(
+                self.fields
+                    .iter()
+                    .skip(1)
+                    .map(|f| form::field(f.id, f.label, &f.input)),
+            )
+            .child(self.cookie_field(cx))
+    }
+
+    pub(super) fn request(&self, family: Family, cx: &App) -> Result<(String, Scan), &'static str> {
         if self
             .fields
             .iter()

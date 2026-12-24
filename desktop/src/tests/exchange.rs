@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 
 const COMPLETE: &str = "Signatures match this plan. Nothing was sent.";
 
-fn recorded(wallet: &Wallet) -> Backend {
+pub(super) fn recorded(wallet: &Wallet) -> Backend {
     // Ubuntu's system OpenSSL lacks KECCAK-256. The helper starts with an empty environment.
     if let Some(lib) = std::env::var_os("BEND_LIBCRYPTO") {
         std::os::unix::fs::symlink(lib, wallet.dir.join("libcrypto.so.3")).unwrap();
@@ -15,7 +15,8 @@ fn recorded(wallet: &Wallet) -> Backend {
             format!(
                 r#"#!/bin/sh
 case "$3" in
-    validate-return|cosigners) [ "$#" = 8 ] || exit 2 ;;
+    validate-return) [ "$#" = 8 ] || {{ [ "$#" = 9 ] && [ "$9" = --retry ]; }} || exit 2 ;;
+    cosigners) [ "$#" = 8 ] || exit 2 ;;
     combine|export-device) [ "$#" = 4 ] || exit 2 ;;
 esac
 echo "$3" >> "${{0%/*}}/commands"
@@ -32,7 +33,7 @@ exec "{}/{helper}" "$@"
     Backend::in_dir(&wallet.dir).unwrap()
 }
 
-fn import(
+pub(super) fn import(
     cx: &mut TestAppContext,
     window: WindowHandle<Root>,
     wallet: &Wallet,
@@ -48,7 +49,12 @@ fn import(
     frame(cx, window, |w, _| assert!(w.find("saved").visible()));
 }
 
-fn save(cx: &mut TestAppContext, window: WindowHandle<Root>, button: &'static str, path: PathBuf) {
+pub(super) fn save(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    button: &'static str,
+    path: PathBuf,
+) {
     frame(cx, window, |w, cx| w.click(button, cx));
     cx.run_until_parked();
     assert!(cx.did_prompt_for_new_path());
@@ -56,7 +62,11 @@ fn save(cx: &mut TestAppContext, window: WindowHandle<Root>, button: &'static st
     cx.run_until_parked();
 }
 
-fn text(cx: &mut TestAppContext, window: WindowHandle<Root>, id: &'static str) -> String {
+pub(super) fn text(
+    cx: &mut TestAppContext,
+    window: WindowHandle<Root>,
+    id: &'static str,
+) -> String {
     let mut result = String::new();
     frame(cx, window, |w, _| {
         result = w.find(id).label().unwrap().to_owned()
@@ -64,7 +74,7 @@ fn text(cx: &mut TestAppContext, window: WindowHandle<Root>, id: &'static str) -
     result
 }
 
-fn open(cx: &mut TestAppContext, window: WindowHandle<Root>, index: usize) {
+pub(super) fn open(cx: &mut TestAppContext, window: WindowHandle<Root>, index: usize) {
     frame(cx, window, |w, cx| w.click(("profile", index), cx));
     frame(cx, window, |w, cx| w.click("plans", cx));
     frame(cx, window, |w, cx| w.click(("review", 0usize), cx));
@@ -114,7 +124,7 @@ fn exchange_refusals(cx: &mut TestAppContext) {
     assert_eq!(fs::read_to_string(path).unwrap(), expected);
 }
 
-fn offline(wallet: &Wallet, name: Option<&str>) {
+pub(super) fn offline(wallet: &Wallet, name: Option<&str>) {
     assert!(
         Command::new("python3")
             .current_dir(root())
@@ -233,7 +243,8 @@ fn exchange_with_offline_signer(cx: &mut TestAppContext) {
                 cmd,
                 "list"
                     | "tokens"
-                    | "plans"
+                    | "payments"
+                    | "outcome"
                     | "review"
                     | "preview"
                     | "plan"

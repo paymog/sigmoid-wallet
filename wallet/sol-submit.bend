@@ -95,6 +95,7 @@ def process(mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +d
     +node : Core.Node <- S.connect(network, port)
     Store.execute(db, "CREATE TABLE IF NOT EXISTS sol_attempts(plan TEXT PRIMARY KEY,signature TEXT UNIQUE,raw TEXT,state TEXT)", [])
     +signature : String <- attempt(checked, submit, db, id)
+    Store.execute(db, "UPDATE sol_attempts SET state=NULL WHERE plan=? AND ?='yes'", [id, Bool.pick(String, submit, "yes", "no")])
     Store.finish(db)
     +write : U32 <- Store.open(file)
     result : Json.Val <- Rpc.get(node, "getSignatureStatuses", [Json.Arr{[W.string(signature)]}, Json.Obj{[(Json.utf8("searchTransactionHistory"), Json.Flag{True{}})]}])

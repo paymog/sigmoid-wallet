@@ -60,7 +60,7 @@ Operations name `sigmoid-wallet` commands. For account chains, preparation also 
 
 ### Workflows and sources
 
-These examples compare specific workflows. They do not rank wallet security. Sigmoid has no graphical interface, hardware wallet integration or dapp connection.
+These examples compare specific workflows. They do not rank wallet security. Sigmoid has a macOS app. It exchanges files with signing devices and does not connect to dapps.
 
 | If you need… | Other tools | How Sigmoid differs |
 | --- | --- | --- |
@@ -193,6 +193,8 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `plan NAME` | Saved payment `name`, `identity`, `chain`, `network`, `profile`, `address`, `state`, `submitted`, `confirmed`, `payload` and `signer`. |
 | `preview NAME` | Current plan `identity`, `binding`, `report`, `at`, `synced` and `observation`. |
 | `plans ACCOUNT` | `plans` lists unsigned plan names for this account. |
+| `payments ACCOUNT` | `plans` lists all saved plan names for this account. |
+| `outcome PLAN` | `identity`, `name`, `profile`, `chain`, `network`, `outcome`, `detail`, `txid` (empty if unavailable), `related` plans with their `name`, `kind` and `outcome`, and `actions`. The reader does not contact the network. |
 | `review PLAN` | The plan identity, account, network and state. `outputs` gives each recipient or change address, asset and base units. `fee` gives the exact amount or upper bound and the saved cap, if any. `checks` gives each result and its basis. |
 
 `evm-preview` and `sol-preview` print the report and save it in the public database. Each preview replaces the previous report for that plan. If the database changes during simulation or the save fails, the wallet still prints the report. It writes an error to stderr and exits nonzero.
@@ -205,7 +207,7 @@ Quantities in `result` are decimal strings. The nested preview report uses numbe
 
 ### Open a wallet in the desktop app
 
-The macOS app manages public accounts. It cannot sign or send a payment. To build it, use macOS 15 or newer, Rust 1.100 or newer, Bend and the Xcode command line tools. Use Homebrew to install `openssl@3` for plan identities, `secp256k1` for Bitcoin imports and `libsodium` for SPL token accounts. No signed release exists yet.
+The macOS app manages public accounts and sends payments you sign elsewhere. It cannot sign. To build it, use macOS 15 or newer, Rust 1.100 or newer, Bend and the Xcode command line tools. Use Homebrew to install `openssl@3` for plan identities, `secp256k1` for Bitcoin imports and `libsodium` for SPL token accounts. No signed release exists yet.
 
 ```sh
 bash desktop/bundle.sh && \
@@ -231,7 +233,7 @@ For Bitcoin, sync first to check for used addresses. **Receive** uses the same l
 
 The app remembers the last reservation for each account while the wallet stays open. Choose **New address…** to prepare another reservation. After you reopen the wallet, reserve a new address. The app cannot recover the last one from the account list.
 
-The app runs only its bundled `sigmoid-view` and `sigmoid-wallet` helpers. It uses no `PATH` lookup, sends no input and passes an empty environment. It reads the account list again after account changes and the snapshot after sync.
+The app runs only its bundled `sigmoid-view` and `sigmoid-wallet` helpers. It uses no `PATH` lookup and passes an empty environment. Signed data goes to the wallet helper through standard input. It reads the account list again after account changes and the snapshot after sync.
 
 ### Compose a payment in the app
 
@@ -242,7 +244,7 @@ Sync the account. Choose **Pay** beside the saved balance, or **Pay** under a to
 - **Solana:** Enter the trusted public blockhash for the synced cluster. Set the cap in SOL. Include the cost of a new recipient token account if needed. For SPL, enter the recipient owner's address.
 - **HyperCore:** Enter a spot HYPE amount and a zero fee cap.
 
-Choose **Save plan** to open **Review**. To reopen a payment, choose **Saved plans** on the account. The app does not sign or send anything. A plan can reserve funds or a nonce. If the reply is lost, check the plan by name before trying again.
+Choose **Save plan** to open **Review**. To reopen a payment, choose **Payments** on the account. Saving the plan does not sign or send it. A plan can reserve funds or a nonce. If the reply is lost, check the plan by name before trying again.
 
 Compare every recipient and amount with your payment request. Check the full token contract or mint, not just its name. Check Bitcoin change on your signing device. The app checks the saved key origin and recipients. It does not derive the change address. Only Bitcoin stores the total fee cap.
 
@@ -254,7 +256,21 @@ For exact conversion without a wallet or node, run `sigmoid-wallet units evm DEC
 
 In **Review**, choose **Export for signing**. Take the file to your device or offline computer. For Bitcoin, the app checks the device data and saves a base64 PSBT. Compare the payment on the signer before you sign. On the offline computer, use the commands shown in the app. Give each command the file as standard input. Replace `CODE` with the review code and `FILE` with your enrolled descriptor file. Save the signing command's output in a new file.
 
-Choose **Import signed file**. For Bitcoin, use base64 text or a binary PSBT. For multisig, select one or more files. The app lists each key fingerprint and shows who signed every input. Add more files as needed. A rejected file does not erase earlier signatures. Each file and the combined input must fit in 1 MiB after conversion. Choose **Save combined PSBT** when the signatures match. Keep your files. The app forgets signatures when you leave or reload the review. It does not send the payment.
+Choose **Import signed file**. For Bitcoin, use base64 text or a binary PSBT. For multisig, select one or more files. The app lists each key fingerprint and shows who signed every input. Add more files as needed. A rejected file does not erase earlier signatures. Each file and the combined input must fit in 1 MiB after conversion. Choose **Save combined PSBT** when the signatures match. Keep your files. Importing a file does not send the payment.
+
+### Send and check a payment
+
+Choose **Send payment**. Check the plan name, identity, network, recipients, amounts, fee and simulation warning again. Use a trusted local port. For Bitcoin, choose the Core cookie file. Choose **Confirm payment** once. With the keyboard, press Tab to focus the button, then press Enter once. The app checks the plan and signatures again before it asks the wallet to send.
+
+If the wallet records no attempt, the app keeps your signatures. Check the node and port before you confirm again. If the result is uncertain, **do not send again**. Choose **Payments**, **Status**, then **Refresh**. For Bitcoin, enter the same scan settings you use for sync. Opening a payment never sends it. The app does not poll or retry automatically. After a restart, the last check time is unknown.
+
+- **Unsent** means the wallet has no recorded attempt. **Uncertain** means an attempt exists but the result is unknown. **Submitted** means the node accepted or saw the payment.
+- **Confirmed** is not final. Bitcoin shows the confirmation count and EVM shows the block. A reorganization can remove a confirmation. **Finalized** requires Solana finality or a matching HyperCore ledger entry.
+- **Failed** distinguishes rejection from failed execution. **Replaced** identifies the winner. For an **expired** Solana payment, choose **Prepare again**. Check the amount and fee. Enter a new name and trusted blockhash.
+
+If **Retry** is available, use only the original signed file. Import it again after a restart. Check the payment and confirm the retry separately. HyperCore never retries.
+
+**Speed up**, **Cancel payment** and **Bump fee** prepare competing payments. The original can still confirm first. A successful cancellation costs a fee. **Child fee** spends pending Bitcoin change. Each change requires a new name, review, export, signature and confirmation.
 
 For the CLI, use these commands separately. The reader and MCP do not accept signed files.
 
@@ -268,7 +284,7 @@ sigmoid-wallet --db FILE submit-plan 1 NAME IDENTITY PROFILE NETWORK PORT [COOKI
 1. Export the plan. Use its profile name, network and identity for each wallet call. A name must identify one plan across all chains. HyperCore requires one profile for the saved address and network. Export includes inactive plans. Offer signing only for `prepared`.
 2. Transfer `payload` unchanged to the offline signer. It is a base64 PSBT, EVM hex, a base64 Solana transaction with an empty signature slot, or a HyperCore action as JSON text. Keep any `erc20:` or `spl:` prefix. Use `signer.review` and `signer.sign` as argument arrays, not shell commands. Supply the payload on stdin for both. Check the review on the offline computer. Replace the literal `CODE` there with the review code. For multisig, replace `FILE` with the local enrolled descriptor file and combine enough signatures before validation.
 3. Give the signed result on stdin to `validate-return`. It checks the saved fields and signatures, including Bitcoin quorum. It does not contact a node or change the database. Validation is not approval to send.
-4. Only after a person requests submission of this plan, give the same signed result to `submit-plan`. Supply the loopback port. Only Bitcoin requires the extra cookie file path. Submission runs the chain checks, including Bitcoin finalization and mempool preflight. Only prepared plans qualify. Use the human chain commands for retries.
+4. Only after a person requests submission of this plan, give the same signed result to `submit-plan`. Supply the loopback port. Only Bitcoin requires the extra cookie file path. Submission runs the chain checks, including Bitcoin finalization and mempool preflight. Only prepared plans qualify for a first send. If `outcome` lists `retry`, append `--retry` to both `validate-return` and `submit-plan` for an explicit retry. The wallet requires the same signed transaction and checks eligibility again.
 
 For Bitcoin multisig, `cosigners` reads one base64 PSBT per line. With empty input it lists the required signatures. Its version 1 result contains `identity`, `threshold`, `complete` and `cosigners`. Each entry has a `fingerprint`, an account `path` and a `signed` flag for all inputs. The app shows the path when two keys share a fingerprint. `complete` checks the threshold separately for each input. Different sets of cosigners can meet it.
 

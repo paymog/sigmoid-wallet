@@ -137,7 +137,8 @@ enum Query {
     History,
     Utxos,
     Plan,
-    Plans,
+    Payments,
+    Outcome,
     Review,
     Preview,
     Evm,
@@ -154,7 +155,8 @@ impl Query {
             Query::History => "history",
             Query::Utxos => "utxos",
             Query::Plan => "plan",
-            Query::Plans => "plans",
+            Query::Payments => "payments",
+            Query::Outcome => "outcome",
             Query::Review => "review",
             Query::Preview => "preview",
             Query::Evm => "evm-show",
@@ -480,7 +482,16 @@ fn run(mut command: Command, wait: Wait) -> Result<Output, Error> {
             if input.len() > review::MAX_SIGNED {
                 return Err(Error::Write("The signed files exceed 1 MiB.".into()));
             }
-            (Some(Instant::now() + TIMEOUT), None, None)
+            let timeout = if command
+                .get_args()
+                .nth(2)
+                .is_some_and(|c| c == "submit-plan")
+            {
+                Duration::from_secs(180)
+            } else {
+                TIMEOUT
+            };
+            (Some(Instant::now() + timeout), None, None)
         }
         Wait::Deadline(timeout) | Wait::Outpoints(timeout, _) => {
             (Some(Instant::now() + *timeout), None, None)

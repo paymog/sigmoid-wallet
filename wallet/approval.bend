@@ -4,14 +4,14 @@ import ./plan.bend as Plan
 
 type Mode is Data:
   Human{}
-  Validate{identity: String}
+  Validate{identity: String, saved: String}
   Progress{}
   Submit{identity: String}
 
 def command(mode: Mode) -> String:
   match mode:
     case Human{}: ""
-    case Validate{_}: "validate-return"
+    case Validate{_, _}: "validate-return"
     case Progress{}: "cosigners"
     case Submit{_}: "submit-plan"
 
@@ -51,6 +51,6 @@ def success(cmd: String, identity: String, state: String, txid: String) -> IO(Un
 def done(mode: Mode, txid: String, state: String, human: String) -> IO(Unit):
   match mode:
     case Human{}: IO.print(human)
-    case Validate{identity}: success("validate-return", identity, "prepared", txid)
+    case Validate{identity, saved}: success("validate-return", identity, saved, txid)
     case Progress{}: fail(Unit, Progress{}, "Expected a cosigner report")
     case Submit{identity}: success("submit-plan", identity, state, txid)
