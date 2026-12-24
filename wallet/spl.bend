@@ -58,6 +58,7 @@ def run(file: String, +name: String, port: String, +id: String, +mint: String, +
     +scale : String <- decimals(db, doc)
     units : String <- balance(db, doc, "1", mint, owner, scale)
     Store.execute(db, "CREATE TABLE IF NOT EXISTS spl(name TEXT,id TEXT,network TEXT,mint TEXT,account TEXT,scale TEXT,units TEXT,PRIMARY KEY(name,id),UNIQUE(name,network,account))", [])
-    Store.execute(db, "INSERT INTO spl VALUES(?,?,?,?,?,?,?) ON CONFLICT(name,id) DO UPDATE SET units=excluded.units WHERE (network,mint,account,scale)=(excluded.network,excluded.mint,excluded.account,excluded.scale)", [name,id,network,mint,account,scale,units])
+    Store.refresh_column(db, "spl")
+    Store.execute(db, "INSERT INTO spl VALUES(?,?,?,?,?,?,?,unixepoch()) ON CONFLICT(name,id) DO UPDATE SET units=excluded.units,refreshed_at=excluded.refreshed_at WHERE (network,mint,account,scale)=(excluded.network,excluded.mint,excluded.account,excluded.scale)", [name,id,network,mint,account,scale,units])
     _ : String <- Store.scalar(db, "SELECT 'ok' WHERE changes()=1", [])
     show(db, name, id)

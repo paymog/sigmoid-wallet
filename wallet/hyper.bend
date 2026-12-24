@@ -82,5 +82,6 @@ def run(file: String, +name: String, port: String, +since: String) -> IO(Unit):
     rows : Nat <- Input.require(Nat, Nat.read(length), "Invalid ledger length")
     Store.execute(db, "DELETE FROM hyper_history WHERE name=?", [name])
     Store.execute(db, "INSERT INTO hyper_history SELECT ?1,value->>'time',value->>'hash',lower(value->>'$.delta.user'),lower(value->>'$.delta.destination'),value->>'$.delta.amount' FROM json_each(?2) WHERE value->>'$.delta.type'='spotTransfer' AND value->>'$.delta.token'='HYPE' AND (lower(value->>'$.delta.user')=?3 OR lower(value->>'$.delta.destination')=?3)", [name, doc, user])
-    Store.execute(db, "INSERT OR REPLACE INTO hyper_snapshots VALUES(?,?,?,?,?,?)", Snapshot.hyper(name, main, index, units, Int.U64.show(held), start, rows))
+    Store.refresh_column(db, "hyper_snapshots")
+    Store.execute(db, "INSERT OR REPLACE INTO hyper_snapshots VALUES(?,?,?,?,?,?,unixepoch())", Snapshot.hyper(name, main, index, units, Int.U64.show(held), start, rows))
     show(db, name)

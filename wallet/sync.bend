@@ -64,7 +64,8 @@ def publish(+db: U32, +name: String, +tip: String) -> IO(Unit):
     Store.execute(db, "CREATE TABLE IF NOT EXISTS ledger(name TEXT,txid TEXT,vout INTEGER,sats INTEGER NOT NULL CHECK(sats BETWEEN 0 AND 2100000000000000),address TEXT NOT NULL,depth INTEGER NOT NULL,status TEXT NOT NULL,spender TEXT,PRIMARY KEY(name,txid,vout))", [])
     Store.execute(db, "DELETE FROM ledger WHERE name=?", [name])
     Store.execute(db, "INSERT INTO ledger SELECT d.name,o.txid,v.key,CAST(replace(v.value->'value','.','') AS INTEGER),a.address,o.doc->>'confirmations',CASE WHEN s.spender IS NOT NULL THEN 'spent' WHEN o.doc->>'confirmations'=0 THEN 'pending' WHEN o.doc->>'generated'=1 AND o.doc->>'confirmations'<=100 THEN 'immature' ELSE 'confirmed' END,s.spender FROM observed o,json_each(o.doc,'$.decoded.vout') v JOIN activity a ON a.address=json_extract(v.value,'$.scriptPubKey.address') JOIN descriptors d ON a.desc IN (d.receive,d.change) LEFT JOIN spends s ON s.prev=o.txid AND s.idx=v.key WHERE d.name=?", [name])
-    Store.execute(db, "INSERT OR REPLACE INTO checkpoints VALUES(?,?)", [name, tip])
+    Store.refresh_column(db, "checkpoints")
+    Store.execute(db, "INSERT OR REPLACE INTO checkpoints VALUES(?,?,unixepoch())", [name, tip])
 
 def run(+file: String, +name: String, +network: String, +port: String, +cookie: String, +wallet: String, +birthday: String, +gap: String) -> IO(Unit):
   do IO<Unit>:

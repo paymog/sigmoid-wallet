@@ -181,7 +181,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | Command | Fields in `result` |
 | --- | --- |
 | `list` | `profiles` in name order. Each has `name`, `chain`, `network`, `address`, `path`, `selected` and the native `asset` (HyperEVM for `hype`). No snapshot is read. |
-| All snapshot commands | `name`, `chain`, `network`, policy `asset`, `observation`, `complete` and `reason`. An unknown observation is `null`. The reason is `null` for complete history. |
+| All snapshot commands | `name`, `chain`, `network`, policy `asset`, `refreshed_at`, `observation`, `complete` and `reason`. `refreshed_at` is the local time of the last successful refresh in Unix seconds, or `null` for an older snapshot with no saved time. An unknown observation is `null`. The reason is `null` for complete history. |
 | `balance NAME` | Bitcoin `spendable` in satoshis. Bitcoin observations give the checkpoint `hash`. Coverage is for the synced descriptor scan, with its birthday and gap limit. |
 | `history NAME`, `utxos NAME` | Bitcoin `outputs`: `txid`, `vout`, `sats`, `address`, `depth`, `state` and nullable `spender`. `utxos` excludes spent outputs. If the database has transaction tracking, `history` also lists `unsettled` tracked transactions without confirmations. Each has the fields of `status` below. A transaction can also have an output. Do not add these records to the balance. |
 | `status NAME TXID` | Bitcoin `txid`, `state`, `depth`, `in_pool` and nullable `rival`. |
@@ -189,7 +189,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `sol-show NAME` | `balance` in lamports, observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
 | `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint` and `account`. SPL stores no observation. Neither records token history. |
 | `tokens NAME` | `tokens` lists all saved token snapshots for the account in local ID order. Each has the fields of its token command above, including its policy `asset`. An account without tokens returns an empty array. |
-| `hyper-show NAME` | `available`, `escrow` (held until the account is activated, never part of `available`) and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. No snapshot time is stored. |
+| `hyper-show NAME` | `available`, `escrow` (held until the account is activated, never part of `available`) and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. Transfer times come from the node, not the wallet clock. |
 | `plan NAME` | Saved payment `name`, `identity`, `chain`, `network`, `profile`, `address`, `state`, `submitted`, `confirmed`, `payload` and `signer`. |
 | `preview NAME` | Current plan `identity`, `binding`, `report`, `at`, `synced` and `observation`. |
 | `plans ACCOUNT` | `plans` lists unsigned plan names for this account. |
@@ -224,6 +224,8 @@ Choose **Add account** (Command-N). Never enter a recovery phrase or private key
 The account shows saved data, not a live balance. Choose **View activity** and select a row for the full amounts and identifiers. Read the observation and history coverage separately. A complete scan does not mean that the balance is current. Bitcoin coverage depends on your birthday and gap. Ethereum and HyperEVM show only top-level transfers. HyperEVM can read the balance after the displayed block. Choose **HyperCore** or **HyperEVM** to see each balance separately. Escrow is not available to spend.
 
 Choose **Sync** to update the selected network from a trusted local node or proxy. Settings last only while this wallet is open. For Ethereum and HyperEVM, verify the public block hash independently. Never paste a private key here. The app cannot distinguish it from a block hash. For Bitcoin, choose the cookie file, not its contents. Choose **Cancel sync** to stop the wallet helper. A rescan already running on Bitcoin Core can continue. If sync fails, the app marks the old snapshot **Not updated**. Use **Reload** to read the saved data again.
+
+**Last checked** shows when the wallet saved each balance, in UTC. Older balances show **Refresh time unknown** until you refresh them. A failed refresh keeps the previous balance and time.
 
 Sync does not refresh tokens. Use `evm-token` or `sol-token` separately, then reload. Check the network and contract or mint in the asset identifier, not the local alias. Token observations can differ from the account observation. If the decimals are unknown, the app shows only base units.
 

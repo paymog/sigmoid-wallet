@@ -21,11 +21,13 @@ pub(super) fn decimal(raw: &str, scale: usize) -> String {
     format!("{whole}{dot}{fraction}")
 }
 
-/// Days to a Gregorian date, counted from March so that leap days come last.
 pub(super) fn utc(ms: &str) -> String {
-    let Some(seconds) = ms.parse::<u64>().ok().map(|ms| ms / 1000) else {
-        return "Unknown time".into();
-    };
+    ms.parse::<u64>()
+        .map_or_else(|_| "Unknown time".into(), |ms| utc_seconds(ms / 1000))
+}
+
+/// Days to a Gregorian date, counted from March so that leap days come last.
+fn utc_seconds(seconds: u64) -> String {
     let days = seconds / 86400 + 719468;
     let (era, day) = (days / 146097, days % 146097);
     let year = (day - day / 1460 + day / 36524 - day / 146096) / 365;
@@ -77,6 +79,14 @@ pub(super) fn denomination(family: Family, hype: bool) -> (usize, &'static str, 
 }
 
 pub(super) fn coverage(r: &Record) -> String {
+    let refresh = r
+        .refreshed_at
+        .as_ref()
+        .and_then(|s| s.parse().ok())
+        .map_or_else(
+            || "Refresh time unknown".to_owned(),
+            |s| format!("Last checked · {}", utc_seconds(s)),
+        );
     let point = match &r.observation {
         None => "No observation is stored".to_string(),
         Some(o) => match &o.height {
@@ -93,9 +103,9 @@ pub(super) fn coverage(r: &Record) -> String {
         )
     };
     if r.chain == "hype" && r.observation.is_some() {
-        format!("{point}\nBalance read at or after this block\n{history}")
+        format!("{refresh}\n{point}\nBalance read at or after this block\n{history}")
     } else {
-        format!("{point}\n{history}")
+        format!("{refresh}\n{point}\n{history}")
     }
 }
 
