@@ -35,6 +35,19 @@ def unicode(bytes: Bytes.Bytes) -> String:
   Bytes.Bytes{+len, buf} = bytes
   text(U32.to_nat(len), at(Bytes.peek(buf, 0), len, 0), len, 0)
 
+def identifier(text: String) -> Bool:
+  match text:
+    case SNil{}:
+      True{}
+    case SCon{Chr{+c}, rest}:
+      digit = U32.is_le(48, c) && U32.is_le(c, 57)
+      lower = U32.is_le(97, c) && U32.is_le(c, 122)
+      upper = U32.is_le(65, c) && U32.is_le(c, 90)
+      (digit || lower || upper || U32.is_eq(c, 45) || U32.is_eq(c, 95)) && identifier(rest)
+
+def public(+text: String, limit: Nat) -> Bool:
+  Bool.not(String.eq(text, "") || String.starts_with(text, "xprv") || String.starts_with(text, "tprv")) && Nat.is_le(String.length(text), limit) && identifier(text)
+
 def quote(value: String) -> String:
   unicode(Json.encode.bytes(Json.Str{Json.utf8(value)}))
 

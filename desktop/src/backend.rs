@@ -18,6 +18,8 @@ use serde::{Deserialize, de::DeserializeOwned};
 
 mod payment;
 pub use payment::*;
+mod review;
+pub use review::*;
 mod snapshot;
 pub use snapshot::*;
 
@@ -135,6 +137,9 @@ enum Query {
     History,
     Utxos,
     Plan,
+    Plans,
+    Review,
+    Preview,
     Evm,
     Sol,
     Hyper,
@@ -149,6 +154,9 @@ impl Query {
             Query::History => "history",
             Query::Utxos => "utxos",
             Query::Plan => "plan",
+            Query::Plans => "plans",
+            Query::Review => "review",
+            Query::Preview => "preview",
             Query::Evm => "evm-show",
             Query::Sol => "sol-show",
             Query::Hyper => "hyper-show",

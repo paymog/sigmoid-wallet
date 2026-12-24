@@ -32,6 +32,7 @@ impl Shell {
             || self.configuring
             || self.receiving.is_some()
             || self.paying.is_some()
+            || self.reviewing.is_some()
             || !matches!(self.state, State::Ready(_))
         {
             return;

@@ -16,8 +16,10 @@ app=$work/Sigmoid.app/Contents
 mkdir -p "$app/MacOS" "$out"
 install -m 755 "$root/desktop/target/release/sigmoid-desktop" "$work/view/sigmoid-view" "$work/public/sigmoid-wallet" "$app/MacOS/"
 install -m 644 "$root/desktop/Info.plist" "$app/Info.plist"
-codesign --force --options runtime --sign - "$app/MacOS/sigmoid-view"
-codesign --force --options runtime --sign - --entitlements "$root/desktop/wallet.plist" "$app/MacOS/sigmoid-wallet"
+# Both helpers load OpenSSL 3 to compute plan identities.
+for helper in sigmoid-view sigmoid-wallet; do
+  codesign --force --options runtime --sign - --entitlements "$root/desktop/wallet.plist" "$app/MacOS/$helper"
+done
 codesign --force --options runtime --sign - "$work/Sigmoid.app"
 rm -rf "$out/Sigmoid.app"
 mv "$work/Sigmoid.app" "$out/"

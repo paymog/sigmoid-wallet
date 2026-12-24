@@ -1,5 +1,5 @@
 import Base
-import bend-kit-json@0.7.3.2/json.bend as Json
+import bend-kit-json@0.7.3.3/json.bend as Json
 import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
 import bend-kit-int@0.2.0.0/int.bend as Int
 

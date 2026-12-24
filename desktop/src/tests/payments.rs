@@ -446,6 +446,18 @@ fn token_uses_the_saved_precision(cx: &mut TestAppContext) {
         ],
     );
     server.join().unwrap();
+    review::sql(
+        &wallet,
+        "INSERT INTO erc20 SELECT name,id,domain,genesis,'0xabababababababababababababababababababab','2',units,block FROM erc20",
+    );
+    frame(cx, window, |w, cx| w.click("recheck", cx));
+    frame(cx, window, |w, _| {
+        let row = w.find(("output", 0usize));
+        let text = row.label().unwrap();
+        assert!(text.contains("1.23 coin  ·  1230000 base units"));
+        assert!(text.contains("0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"));
+        assert!(!text.contains("0xabab"));
+    });
 }
 
 #[gpui_kit::test]
@@ -505,6 +517,27 @@ fn bitcoin_freeze_selection_and_change(cx: &mut TestAppContext) {
         ],
     );
     server.join().unwrap();
+    frame(cx, window, |w, _| {
+        assert!(w.find(("output", 0usize)).label().unwrap().contains(FIRST));
+        assert!(
+            w.find(("output", 1usize))
+                .label()
+                .unwrap()
+                .starts_with("Change")
+        );
+        assert!(w.find("fee").label().unwrap().contains("1000 sat"));
+    });
+    review::sql(&wallet, "UPDATE plans SET cap='1'");
+    frame(cx, window, |w, cx| w.click("recheck", cx));
+    frame(cx, window, |w, _| {
+        assert!(w.find("saved").label().unwrap().contains("Export blocked"));
+        assert!(
+            w.find(("check", 2usize))
+                .label()
+                .unwrap()
+                .contains("Failed: Fee")
+        );
+    });
 }
 
 #[gpui_kit::test]

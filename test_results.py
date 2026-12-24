@@ -85,7 +85,18 @@ class Results(unittest.TestCase):
                    'wallet/preview-binding.bend', 'wallet/preview-read.bend',
                    'wallet/plan.bend', 'wallet/identity.bend', 'decoding.bend', 'bitcoin/tx.bend',
                    'sol/build.bend', 'sol/intent.bend', 'sol/message.bend', 'sol/address.bend',
-                   'address.bend', 'amount.bend', 'amount-word.bend', 'bitcoin/address.bend'}
+                   'address.bend', 'amount.bend', 'amount-word.bend', 'amount-ratio.bend', 'bitcoin/address.bend',
+                   'input.bend', 'policy.bend', 'decoding-json.bend'}
+        for folder, modules in {
+            'wallet': 'account evidence fee keypath payment review review-btc',
+            'bitcoin': 'bip32 psbt sighash',
+            'btc': 'address funding intent policy spend',
+            'evm': 'address deposit encode intent policy review token wire',
+            'hype': 'address amount intent policy',
+            'sol': 'asset ata policy shape token wire',
+            'spend': 'allow ceiling decision facts ledger quote rules second',
+        }.items():
+            allowed.update(f'{folder}/{name}.bend' for name in modules.split())
         todo = [root / 'view.bend']
         seen = set()
         while todo:
@@ -95,6 +106,8 @@ class Results(unittest.TestCase):
             seen.add(path)
             self.assertIn(str(path.relative_to(root)), allowed)
             for module in re.findall(r'^\s*import\s+(\S+)', path.read_text(), re.MULTILINE):
+                if path == root / 'sol/ata.bend' and module in ('"./curve.c"', '"./curve.js"'):
+                    continue
                 if module.startswith('.'):
                     todo.append((path.parent / module).resolve())
                 else:
@@ -109,7 +122,7 @@ class Results(unittest.TestCase):
         doc = json.loads(proc.stdout, object_pairs_hook=unique, parse_float=reject, parse_constant=reject)
         self.assertEqual(doc, {'version': 1, 'ok': True, 'command': 'help', 'result': doc['result']})
         self.assertIn('sigmoid-view --db FILE', doc['result']['usage'])
-        self.assertCountEqual(doc['result']['commands'], ['list', 'plan', 'preview', 'balance', 'history', 'utxos', 'status',
+        self.assertCountEqual(doc['result']['commands'], ['list', 'plan', 'plans', 'preview', 'review', 'balance', 'history', 'utxos', 'status',
                               'evm-show', 'evm-token-show', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
         self.assertEqual(self.db.read_bytes(), before)
 

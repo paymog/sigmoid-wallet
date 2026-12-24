@@ -35,6 +35,7 @@ thread_local! {pub static RENDERED:std::cell::Cell<usize>=const{std::cell::Cell:
 mod balances;
 mod pay;
 mod receive;
+mod review;
 mod sync;
 use sync::Settings;
 mod form;
@@ -77,6 +78,7 @@ pub struct Shell {
     configuring: bool,
     receiving: Option<receive::View>,
     paying: Option<pay::View>,
+    reviewing: Option<review::View>,
     cancel: Option<Arc<AtomicBool>>,
     snapshot_load: Option<Task<()>>,
     form: Option<Form>,
@@ -110,6 +112,7 @@ impl Shell {
             configuring: false,
             receiving: None,
             paying: None,
+            reviewing: None,
             cancel: None,
             snapshot_load: None,
             form: None,
@@ -152,6 +155,7 @@ impl Shell {
         self.snapshot_load = None;
         self.receiving = None;
         self.paying = None;
+        self.reviewing = None;
         self.prompt = None;
         self.account = None;
         self.configuring = false;
@@ -349,7 +353,7 @@ impl Shell {
                 let chosen=self.chosen;
                 let shell=cx.entity().downgrade();
                 let sidebar=div().flex().flex_col().w(px(236.)).flex_shrink_0().h_full().border_r_1().border_color(cx.theme().border)
-                    .child(div().p_3().child(Button::new("add").disabled(self.saving || self.receiving.is_some() || self.paying.is_some()).primary().w_full().label("Add account").on_click(cx.listener(|this,_,window,cx|this.add(window,cx)))))
+                    .child(div().p_3().child(Button::new("add").disabled(self.saving || self.receiving.is_some() || self.paying.is_some() || self.reviewing.is_some()).primary().w_full().label("Add account").on_click(cx.listener(|this,_,window,cx|this.add(window,cx)))))
                     .child(uniform_list("profiles",rows.len(),move |range,_,cx|{
                         range.map(|i|{
                             let shell=shell.clone();

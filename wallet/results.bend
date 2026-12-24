@@ -1,6 +1,7 @@
 import Base
 import ./plan.bend as Plan
 import ./preview-read.bend as Preview
+import ./review.bend as Review
 import ./queries.bend as Q
 import ./result.bend as R
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
@@ -46,14 +47,15 @@ def report(db: U32, command: String) -> IO(String):
       IO.pure(String, other)
 
 def plan_command(+command: String) -> Bool:
-  String.eq(command, "plan") || String.eq(command, "preview")
+  String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review")
 
 def select(plan: Bool, token: Bool, frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match plan token values:
-    case True{} _ Con{id, Nil{}}:
-      Bool.pick(Unit -> IO(String), String.eq(command, "plan"), _ => Plan.export(db, id), _ => Preview.run(db, id))(Unit{})
-    case _ True{} Con{name, Nil{}}:
-      tokens(db, name)
+    case True{} _ Con{+id, Nil{}}:
+      Bool.pick(Unit -> IO(String), String.eq(command, "review"), _ => Review.review(db, id), _ =>
+        Bool.pick(Unit -> IO(String), String.eq(command, "plan"), _ => Plan.export(db, id), _ => Preview.run(db, id))(Unit{}))(Unit{})
+    case _ True{} Con{+name, Nil{}}:
+      Bool.pick(Unit -> IO(String), String.eq(command, "plans"), _ => Review.plans(db, name), _ => tokens(db, name))(Unit{})
     case _ _ Con{+name, rest}:
       do IO<String>:
         R.snapshot(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, command, name, sync(command))
@@ -71,9 +73,9 @@ def empty(plan: Bool, command: String, values: List<&2, String>) -> IO(String):
 def snapshot(version: String, db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match version:
     case "1":
-      select(plan_command(command), String.eq(command, "tokens"), False{}, db, command, values)
+      select(plan_command(command), String.eq(command, "tokens") || String.eq(command, "plans"), False{}, db, command, values)
     case "1f":
-      select(plan_command(command), String.eq(command, "tokens"), True{}, db, command, values)
+      select(plan_command(command), String.eq(command, "tokens") || String.eq(command, "plans"), True{}, db, command, values)
     case "0":
       empty(plan_command(command), command, values)
     case _:
@@ -100,45 +102,33 @@ def read(+file: String, +command: String, values: List<&2, String>) -> IO(Unit):
     R.sql(Unit, command, SQL.db.close(db))
     emit(value, command)
 
-def identifier(text: String) -> Bool:
-  match text:
-    case SNil{}:
-      True{}
-    case SCon{Chr{+c}, rest}:
-      digit = U32.is_le(48, c) && U32.is_le(c, 57)
-      lower = U32.is_le(97, c) && U32.is_le(c, 122)
-      upper = U32.is_le(65, c) && U32.is_le(c, 90)
-      (digit || lower || upper || U32.is_eq(c, 45) || U32.is_eq(c, 95)) && identifier(rest)
-
-def public(+text: String, limit: Nat) -> Bool:
-  Bool.not(String.eq(text, "") || String.starts_with(text, "xprv") || String.starts_with(text, "tprv")) && Nat.is_le(String.length(text), limit) && identifier(text)
-
 def valid(args: List<&2, String>, arity: U32) -> Bool:
   match args arity:
     case [] 0:
       True{}
     case [name] 1:
-      public(name, 32n)
+      R.public(name, 32n)
     case [name, id] 2:
-      public(name, 32n) && public(id, 64n)
+      R.public(name, 32n) && R.public(id, 64n)
     case _ _:
       False{}
 
 def arity(+command: String) -> U32:
-  single = String.eq(command, "tokens") || String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
+  single = String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") ||
+           String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
            String.eq(command, "evm-show") || String.eq(command, "sol-show") || String.eq(command, "hyper-show")
   pair = String.eq(command, "status") || String.eq(command, "evm-token-show") || String.eq(command, "sol-token-show")
   Bool.pick(U32, String.eq(command, "list"), 0, Bool.pick(U32, single, 1, Bool.pick(U32, pair, 2, 3)))
 
 def plan_name(args: List<&2, String>) -> Bool:
   match args:
-    case [id]: public(id, 64n)
+    case [id]: R.public(id, 64n)
     case _: False{}
 
 def dispatch(count: U32, +file: String, +command: String, +args: List<&2, String>) -> IO(Unit):
   match count:
     case 3:
-      R.fail(Unit, Bool.pick(String, public(command, 32n), command, ""), "unsupported", "Unsupported view command")
+      R.fail(Unit, Bool.pick(String, R.public(command, 32n), command, ""), "unsupported", "Unsupported view command")
     case n:
       ok = (valid(args, n) || (plan_command(command) && plan_name(args))) && Bool.not(String.eq(file, "") || String.eq(file, ":memory:"))
       Bool.pick(Unit -> IO(Unit), ok, _ => read(file, command, args), _ => R.fail(Unit, command, "usage", "Invalid wallet account command or arguments"))(Unit{})
