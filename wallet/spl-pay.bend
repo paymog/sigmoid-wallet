@@ -37,11 +37,17 @@ def validate(+db: U32, node: Core.Node, transfer: T.Transfer) -> IO(H.Creation):
     Input.check(Budget.units(M.amount.word(units), funds), "Zero amount or insufficient SPL balance")
     destination(String.eq(kind, "null"), db, doc, mint, M.address(owner), scale)
 
-def saved(fields: H.Fields, +message: B.Bytes, +db: U32, +node: Core.Node, raw: String) -> IO(Unit):
-  H.Fields{block, units, decimals, +c, b} = fields
-  do IO<Unit>:
+def reconstruct(fields: H.Fields, +message: B.Bytes) -> IO(T.Transfer):
+  H.Fields{block, units, decimals, c, b} = fields
+  do IO<T.Transfer>:
     +t : T.Transfer <- Checked.transfer(T.key(message, 4n), H.mint(message), H.owner(message), block, units, decimals)
     Input.check(M.same(message, H.token_message(t, c, b)), "Invalid token plan")
+    return t
+
+def saved(+fields: H.Fields, message: B.Bytes, +db: U32, +node: Core.Node, raw: String) -> IO(Unit):
+  H.Fields{_, _, _, c, _} = fields
+  do IO<Unit>:
+    t : T.Transfer <- reconstruct(fields, message)
     now : H.Creation <- validate(db, node, t)
     Input.check(H.creates(c) || Bool.not(H.creates(now)), "Missing SPL recipient account")
     Pay.simulate(db, node, raw)

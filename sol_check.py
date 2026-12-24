@@ -1,5 +1,6 @@
 import base64
 import json
+import sqlite3
 import subprocess
 from http.server import HTTPServer
 from pathlib import Path
@@ -253,6 +254,131 @@ class Solana(unittest.TestCase):
         self.assertIs(result['submitted'], True)
         self.assertIs(result['confirmed'], False)
         self.assertEqual(sent[-1], signed.stdout.decode().strip())
+
+    def test_preview(self):
+        self.create('preview')
+        self.assertEqual(self.sync().returncode, 0)
+        raw = self.prepare(100)
+        self.assertEqual(raw.returncode, 0, raw.stderr)
+        payer = SOL.split(':')[3]
+        dest, msg, _ = self.reference(100)
+        before = [dict(lamports=self.balance), None]
+        after = [dict(lamports=self.balance-5100), dict(lamports=100)]
+        simulation = dict(err=None, accounts=after)
+        slot, reads = 52, []
+
+        def respond(method, params):
+            if method == 'getMultipleAccounts':
+                reads.append(params)
+                return dict(context=dict(slot=50 if len(reads) == 1 else 53),
+                            value=before if len(reads) == 1 else again)
+            if method == 'simulateTransaction':
+                return dict(context=dict(slot=slot), value=simulation)
+            if method == 'getFeeForMessage':
+                return dict(context=dict(slot=51), value=self.fee)
+            return self.respond(method, params)
+
+        self.server.respond = respond
+        again = before
+        saved = Path(self.args[1]).read_bytes()
+
+        def preview(status):
+            reads.clear()
+            result = wallet(*self.args, 'sol-preview', 'rent', self.port)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(Path(self.args[1]).read_bytes(), saved)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['status'], status, report)
+            if status in ('failed', 'unavailable'):
+                self.assertTrue(report['reason'])
+                self.assertEqual(report['changes'], [])
+            return report
+
+        report = preview('complete')
+        self.assertEqual(report['point'], {'kind': 'slot', 'id': '52', 'height': '52'})
+        self.assertEqual({r['account']: r['delta'] for r in report['changes']}, {payer: '-100', dest: '100'})
+        self.assertEqual(reads[1][1]['minContextSlot'], 52)
+        self.assertEqual(reads[0][0], [payer, dest])
+        self.assertIn(('simulateTransaction', [raw.stdout.decode().strip(), dict(
+            encoding='base64', commitment='finalized', minContextSlot=51, sigVerify=False,
+            replaceRecentBlockhash=False, accounts=dict(encoding='base64', addresses=[payer, dest]))]),
+            self.server.calls)
+        self.assertIn(('getFeeForMessage', [base64.b64encode(bytes(msg)).decode(),
+                      dict(commitment='finalized', minContextSlot=50)]), self.server.calls)
+        for slot in (49, 54, -1, None):
+            preview('unavailable')
+        slot = 52
+        again = [dict(lamports=self.balance-1), None]
+        preview('unavailable')
+        again = before
+        simulation['replacementBlockhash'] = {}
+        preview('unavailable')
+        del simulation['replacementBlockhash']
+        simulation['err'] = 'AccountNotFound'
+        preview('failed')
+        simulation['err'] = 'BlockhashNotFound'
+        preview('unavailable')
+        simulation['err'] = None
+        simulation['accounts'] = after[:1]
+        preview('unavailable')
+        simulation['accounts'] = after
+        for after[1] in (None, {}, dict(lamports='100'), dict(lamports=2**64)):
+            report = preview('partial')
+            self.assertEqual([r['account'] for r in report['missing']], [dest])
+            self.assertEqual([r['account'] for r in report['changes']], [payer])
+        after[1] = dict(lamports=100)
+        for self.fee in (5001, 4999, '5000', None):
+            report = preview('partial')
+            self.assertEqual([r['account'] for r in report['missing']], [payer])
+        self.height += 1
+        preview('unavailable')
+        self.genesis = MAIN
+        self.assertNotEqual(wallet(*self.args, 'sol-preview', 'rent', self.port).returncode, 0)
+        self.genesis = DEV
+        self.assertNotEqual(wallet(*self.args, 'sol-preview', 'unknown', self.port).returncode, 0)
+        with sqlite3.connect(self.args[1]) as db:
+            db.execute('UPDATE sol_plans SET hash=?', ('1' * 32,))
+        self.assertNotEqual(wallet(*self.args, 'sol-preview', 'rent', self.port).returncode, 0)
+
+    def test_token_preview(self):
+        self.create('token-preview')
+        self.assertEqual(self.sync().returncode, 0)
+        msg = bytes(Transaction.from_bytes(base64.b64decode(packet(amount=1)[4:])).message)
+        with sqlite3.connect(self.args[1]) as db:
+            db.execute('CREATE TABLE sol_plans(id,name,network,payer,hash,expiry,message)')
+            db.execute('INSERT INTO sol_plans VALUES(?,?,?,?,?,?,?)', ('pay', 'payer', 'devnet',
+                       str(PAYER), BLOCK, '190', 'spl:' + base64.b64encode(msg).decode()))
+
+        def account(owner, units, mint=MINT, state=1):
+            data = bytes(mint) + bytes(owner) + units.to_bytes(8, 'little') + bytes(36) + bytes([state]) + bytes(56)
+            return dict(owner=str(PROGRAM), space=165, data=[base64.b64encode(data).decode(), 'base64'])
+
+        before = [dict(lamports=5001), account(PAYER, 1), account(OWNER, 0)]
+        after = [dict(lamports=1), account(PAYER, 0), account(OWNER, 1)]
+
+        def respond(method, params):
+            if method == 'getMultipleAccounts':
+                return dict(context=dict(slot=51), value=before)
+            if method == 'simulateTransaction':
+                return dict(context=dict(slot=51), value=dict(err=None, accounts=after))
+            if method == 'getFeeForMessage':
+                return dict(context=dict(slot=51), value=5000)
+            return self.respond(method, params)
+
+        self.server.respond = respond
+        for after[2] in (account(PAYER, 1), account(OWNER, 1, PAYER), account(OWNER, 1, state=2),
+                         dict(account(OWNER, 1), owner=str(PAYER)), None, {}):
+            result = wallet(*self.args, 'sol-preview', 'pay', self.port)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['status'], 'partial', report)
+            self.assertEqual([r['account'] for r in report['missing']], [str(OWNER)])
+            self.assertEqual([r['account'] for r in report['changes']], [str(PAYER)] * 2)
+        before[2], after[2] = None, account(OWNER, 1)
+        result = wallet(*self.args, 'sol-preview', 'pay', self.port)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['status'], 'partial')
+        self.assertEqual([r['account'] for r in report['missing']], [str(OWNER)])
 
     def test_payment_errors(self):
         self.create('invalid')

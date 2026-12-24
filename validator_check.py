@@ -138,6 +138,38 @@ class Validator(unittest.TestCase):
         return subprocess.run([BINARY.with_name('sigmoid-wallet'), '--db', self.db, 'sol-submit', plan, self.port],
                               input=data, capture_output=True, timeout=20)
 
+    def preview(self, plan):
+        saved = Path(self.db).read_bytes()
+        report = json.loads(self.ok('sol-preview', plan, self.port))
+        self.assertEqual(Path(self.db).read_bytes(), saved)
+        self.assertEqual(report['status'], 'complete', report)
+        self.assertEqual(report['missing'], [])
+        self.assertEqual(report['plan'], plan)
+        self.assertEqual(report['point']['kind'], 'slot')
+        return report
+
+    def compare(self, report, sig):
+        receipt = self.rpc('getTransaction', sig, {'commitment': 'finalized', 'encoding': 'json'})
+        meta = receipt['meta']
+        self.assertIsNone(meta['err'])
+        self.assertEqual(report['fee'], {'max': str(meta['fee'])})
+        self.assertLessEqual(int(report['point']['id']), receipt['slot'])
+        keys = receipt['transaction']['message']['accountKeys']
+        payer = keys[0]
+        expected = {(payer, None): (meta['preBalances'][0], meta['postBalances'][0] + meta['fee'])}
+        if meta['postTokenBalances']:
+            before = {r['accountIndex']: int(r['uiTokenAmount']['amount']) for r in meta['preTokenBalances']}
+            for row in meta['postTokenBalances']:
+                expected[row['owner'], row['mint']] = (before.get(row['accountIndex'], 0),
+                                                       int(row['uiTokenAmount']['amount']))
+        else:
+            expected[keys[1], None] = (meta['preBalances'][1], meta['postBalances'][1])
+        for change in report['changes']:
+            a, b = expected.pop((change['account'], change['asset']['id']))
+            self.assertEqual(change['role'], 'sender' if change['account'] == payer else 'recipient')
+            self.assertEqual((change['before'], change['after'], change['delta']), (str(a), str(b), str(b-a)))
+        self.assertFalse(expected)
+
     def test_spl(self):
         track = ('sol-token', 'payer', self.port, 'coin', str(MINT), str(ata(PAYER)))
         self.assertIn('base units: 1000000', self.ok(*track))
@@ -151,6 +183,7 @@ class Validator(unittest.TestCase):
         self.assertIsNone(simulation['value']['err'], simulation)
         raw = self.ok(*prepare, '42', '5000', block).encode()
         self.assertEqual(raw, expected)
+        preview = self.preview('rent')
         signed = invoke(['sol', 'sign', '--network', 'devnet', '--blockhash', block], raw)
         self.assertEqual(signed.returncode, 0, signed.stderr)
         tx = Transaction.from_bytes(base64.b64decode(signed.stdout))
@@ -170,6 +203,7 @@ class Validator(unittest.TestCase):
         receipt = self.rpc('getTransaction', sig, {'commitment': 'finalized', 'encoding': 'json'})
         self.assertIsNone(receipt['meta']['err'])
         self.assertEqual(receipt['meta']['fee'], 5000)
+        self.compare(preview, sig)
         for owner, units in ((PAYER, '999958'), (OWNER, '42')):
             result = self.rpc('getTokenAccountBalance', str(ata(owner)), {'commitment': 'finalized'})
             self.assertEqual(result['value']['amount'], units)
@@ -179,14 +213,17 @@ class Validator(unittest.TestCase):
         new_owner = Keypair.from_seed(bytes([11]) * 32).pubkey()
         block = self.ok('sol-sync', 'payer', self.port, '10').splitlines()[1].split()[-1]
         tx = self.ok('sol-token-prepare', 'payer', self.port, 'first', 'coin', str(new_owner), '7', '2044280', block)
+        preview = self.preview('first')
         signed = invoke(['sol', 'sign', '--network', 'devnet', '--blockhash', block], tx.encode())
         self.assertEqual(signed.returncode, 0, signed.stderr)
         submitted = self.submit('first', signed.stdout)
         self.assertEqual(submitted.returncode, 0, submitted.stderr)
         self.until(lambda: self.rpc('getTokenAccountBalance', str(ata(new_owner)), {'commitment': 'finalized'})['value']['amount'] == '7')
+        self.compare(preview, submitted.stdout.decode().split()[0])
 
     def test_lifecycle(self):
         signed, _ = self.prepare('rent')
+        preview = self.preview('rent')
         raw = base64.b64decode(signed)
         tx = Transaction.from_bytes(raw)
         tx.verify()
@@ -209,6 +246,7 @@ class Validator(unittest.TestCase):
         self.until(lambda: (self.rpc('getSignatureStatuses', [sig])['value'][0] or {}).get('confirmationStatus') == 'finalized')
         self.assertEqual(self.ok('sol-status', 'rent', self.port), sig + ' finalized')
         self.assertEqual(self.submit('rent', signed).stdout.decode().strip(), sig + ' finalized')
+        self.compare(preview, sig)
         self.assertEqual(len(self.sends), 1)
         with self.assertRaises(KeyError):
             self.rpc('sendTransaction', base64.b64encode(changed).decode(), {'encoding': 'base64'})
@@ -217,6 +255,10 @@ class Validator(unittest.TestCase):
         self.assertIn(sig + ' ok', self.ok('sol-sync', 'payer', self.port, '10'))
         stale, expiry = self.prepare('stale')
         self.until(lambda: self.rpc('getBlockHeight', {'commitment': 'finalized'}) > expiry, 180)
+        expired = json.loads(self.ok('sol-preview', 'stale', self.port))
+        self.assertEqual(expired['status'], 'unavailable')
+        self.assertIn('blockhash', expired['reason'])
+        self.assertEqual(expired['changes'], [])
         self.assertTrue(self.submit('stale', stale).stdout.endswith(b' expired\n'))
         self.assertTrue(self.ok('sol-status', 'stale', self.port).endswith(' expired'))
         self.assertTrue(self.submit('stale', stale).stdout.endswith(b' expired\n'))
