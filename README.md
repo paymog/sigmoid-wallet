@@ -227,7 +227,9 @@ Choose **Sync** to update the selected network from a trusted local node or prox
 
 **Last checked** shows when the wallet saved each balance, in UTC. Older balances show **Refresh time unknown** until you refresh them. A failed refresh keeps the previous balance and time.
 
-Sync does not refresh tokens. Use `evm-token` or `sol-token` separately, then reload. Check the network and contract or mint in the asset identifier, not the local alias. Token observations can differ from the account observation. If the decimals are unknown, the app shows only base units.
+Sync does not refresh tokens. Choose **Refresh** under a saved token. Check the network, full contract or mint, and local port. For SPL, check the token account too. A failure marks that token's old balance until a successful refresh or until you close the wallet. To add a token, use `evm-token` or `sol-token`, then reload. If the decimals are unknown, the app shows only base units.
+
+Sync the account before you refresh an ERC-20 token. Ethereum reads the latest block. If it differs from the account block, sync again and refresh the token at the same block before you pay. HyperEVM reads at or after the saved account block. Refreshing a token does not sync the account.
 
 Choose **Receive**. Check the account, network and full address before you share it. **Copy address** and the QR code contain only the address. Tell the sender which network to use. HyperCore and HyperEVM share an address. Choose the correct side before you open **Receive**.
 
@@ -254,7 +256,7 @@ Compare the fee with the cap you chose. Each EVM speed-up or cancellation has it
 
 For Ethereum, HyperEVM and Solana, check the local port and choose **Simulate**. The node estimates balance changes. The fee is separate. A missing balance is unknown. A stale report refers to an older observation or a different plan. Choose **Check again** to read the saved data again. A failed check, failed simulation or plan mismatch blocks export. No simulation is a warning, not a refusal. If the node does not answer or the wallet cannot save the report, the app shows the error and keeps any previous report.
 
-Solana slots usually advance in less than a second. Even a recent balance can be older than the simulation. This warning does not block export. Sync the SOL balance again. For SPL, also refresh the source token account with `sol-token`. Then choose **Check again**.
+Solana slots usually advance in less than a second. Even a recent balance can be older than the simulation. This warning does not block export. Sync the SOL balance again. For SPL, also choose **Refresh** under the source token. Then choose **Check again**.
 
 For exact conversion without a wallet or node, run `sigmoid-wallet units evm DECIMALS AMOUNT` for a hex quantity or `sigmoid-wallet units sol DECIMALS AMOUNT` for a decimal integer. For example, `sigmoid-wallet units sol 9 0.001` prints `1000000`. Excess decimal places are refused, not rounded.
 

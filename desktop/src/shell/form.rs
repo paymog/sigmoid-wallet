@@ -29,7 +29,7 @@ pub(super) struct Form {
 impl Shell {
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.saving
-            || self.configuring
+            || self.configuring.is_some()
             || self.receiving.is_some()
             || self.paying.is_some()
             || self.reviewing.is_some()
@@ -142,7 +142,7 @@ impl Shell {
                 && let Some(path) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |this, cx| {
-                    let slot = if this.configuring
+                    let slot = if this.configuring.is_some()
                         || this.receiving.is_some()
                         || this.paying.is_some()
                         || this.reviewing.is_some()

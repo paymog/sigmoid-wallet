@@ -45,6 +45,10 @@ pub struct Token {
     pub id: String,
     pub balance: String,
     pub decimals: Option<String>,
+    #[serde(alias = "mint")]
+    pub contract: String,
+    pub account: Option<String>,
+    pub slot: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -124,6 +128,10 @@ pub struct Account {
 }
 
 pub enum Scan {
+    Token {
+        account: Arc<Account>,
+        index: usize,
+    },
     Bitcoin {
         cookie: PathBuf,
         wallet: String,
@@ -244,6 +252,24 @@ impl Backend {
         command.arg("--db").arg(database(db)?);
         let mut pin = None;
         match scan {
+            Scan::Token { account, index } => {
+                let t = &account.tokens[index];
+                if p.chain == "sol" {
+                    let source = t.account.as_deref().ok_or_else(|| {
+                        Error::Contract("The saved token account is missing.".into())
+                    })?;
+                    command.args(["sol-token", &p.name, port, &t.id, &t.contract, source]);
+                } else {
+                    command.args([
+                        "evm-token",
+                        &p.name,
+                        port,
+                        &t.id,
+                        &t.contract,
+                        t.decimals.as_deref().unwrap_or("-"),
+                    ]);
+                }
+            }
             Scan::Bitcoin {
                 cookie,
                 wallet,

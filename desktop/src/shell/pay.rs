@@ -491,6 +491,12 @@ impl View {
                     coverage(&t.record)
                 ),
             ));
+            if let Some(error) = settings.token_failures.get(&t.id) {
+                body = body.child(
+                    label("old-token", format!("Old balance. Refresh failed. {error}"))
+                        .text_color(cx.theme().danger),
+                );
+            }
         }
         if let Some(e) = &settings.failure {
             body = body.child(
