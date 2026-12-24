@@ -5,7 +5,10 @@
     "cli-view": {
       "asset": "sigmoid-view",
       "signs": false,
-      "limits": ["Snapshot replies include refreshed_at, the wallet clock in Unix seconds, or null for an unknown refresh time. Each token has its own refresh time. This is not a block or transfer time."],
+      "limits": [
+        "Snapshot replies include refreshed_at, the wallet clock in Unix seconds, or null for an unknown refresh time. Each token has its own refresh time. This is not a block or transfer time.",
+        "The outcome reply includes checked_at, the wallet time of the last successful payment status check in Unix seconds as a string, or null if unknown."
+      ],
       "commands": [
         "balance",
         "evm-show",

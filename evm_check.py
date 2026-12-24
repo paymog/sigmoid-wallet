@@ -12,7 +12,7 @@ import rlp
 
 from check import BINARY, invoke
 from test_profiles import ETH, PATH
-from test_results import check_refresh, stored_preview, view, without_previews
+from test_results import check_payment_time, check_refresh, stored_preview, view, without_previews
 from test_wallet import wallet
 
 ROOT = '0x' + '12' * 32
@@ -426,6 +426,11 @@ class Accounts(unittest.TestCase):
         self.assertEqual(posts, [])
         nonce = 7
         pending = {tx: dict(hash=tx, blockHash=None, **{'from': ETH}) for tx in (first, second)}
+        saved = check_payment_time(args, 'rent', 'evm-status', 'rent', self.port)
+        self.chain = '0x1'
+        self.assertNotEqual(wallet(*args, 'evm-status', 'rent', self.port).returncode, 0)
+        self.assertEqual(json.loads(view(*args, 'outcome', 'rent').stdout)['result'], saved)
+        self.chain = '0xaa36a7'
         response = ok('evm-status', 'rent', self.port)
         self.assertIn(first.encode(), response)
         self.assertIn(second.encode(), response)
@@ -434,9 +439,11 @@ class Accounts(unittest.TestCase):
         receipts = {first: receipt}
         nonce = 8
         with db:
+            db.execute("UPDATE evm_plans SET refreshed_at=1")
             db.execute("CREATE TRIGGER crash AFTER UPDATE OF state ON evm_plans WHEN NEW.id='fast' BEGIN SELECT RAISE(ROLLBACK,'interrupted save'); END")
         interrupted = wallet(*args, 'evm-status', 'fast', self.port)
         self.assertNotEqual(interrupted.returncode, 0)
+        self.assertEqual(db.execute('SELECT refreshed_at FROM evm_plans').fetchall(), [(1,), (1,)])
         self.assertEqual(states(), {'rent': 'pending', 'fast': 'pending'})
         with db:
             db.execute('DROP TRIGGER crash')
@@ -563,6 +570,7 @@ class Accounts(unittest.TestCase):
                 detached = None
             self.assertIn(b' submitted', submit().stdout)
             pending = True
+            check_payment_time(args, 'rent', 'evm-status', 'rent', self.port)
             self.assertIn(b' pending', ok('evm-status', 'rent', self.port))
             self.assertIn(b' pending', submit().stdout)
             self.assertEqual(posts, [signed.stdout.decode().strip()])

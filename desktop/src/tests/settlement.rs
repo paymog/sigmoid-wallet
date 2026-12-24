@@ -99,6 +99,29 @@ fn sends(wallet: &Wallet) -> usize {
 }
 
 #[gpui_kit::test]
+fn reopened_payment_shows_saved_check_time(cx: &mut TestAppContext) {
+    let wallet = Wallet::snapshots(
+        "CREATE TABLE evm_plans(id,name,sender,raw,state,refreshed_at);
+         INSERT INTO evm_plans SELECT 'known',name,lower(address),'0x01','pending',1735689599
+           FROM profiles WHERE name='Ethereum';
+         INSERT INTO evm_plans SELECT 'unknown',name,lower(address),'0x02','pending',NULL
+           FROM profiles WHERE name='Ethereum';
+         CREATE TABLE evm_attempts(plan,txid);
+         INSERT INTO evm_attempts VALUES('known','hash1'),('unknown','hash2');",
+    );
+    for (index, expected) in [
+        (0usize, "Last checked · 2024-12-31 23:59:59 UTC"),
+        (1, "Saved status. Last check time unknown."),
+    ] {
+        let (win, _) = show(cx, reader(), Some(wallet.file()));
+        frame(cx, win, |w, cx| w.click(("profile", 1usize), cx));
+        click(cx, win, "plans");
+        frame(cx, win, |w, cx| w.click(("status", index), cx));
+        assert_eq!(text(cx, win, "checked"), expected);
+    }
+}
+
+#[gpui_kit::test]
 #[ignore = "requires the offline signer, requirements-test.txt and Anvil"]
 fn closed_port_retains_signatures_for_keyboard_confirmation(cx: &mut TestAppContext) {
     let wallet = Wallet::new();
