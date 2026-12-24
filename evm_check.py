@@ -12,7 +12,7 @@ import rlp
 
 from check import BINARY, invoke
 from test_profiles import ETH, PATH
-from test_results import check_payment_time, check_refresh, stored_preview, view, without_previews
+from test_results import check_bad_caps, check_fee_cap, check_payment_time, check_refresh, stored_preview, view, without_previews
 from test_wallet import wallet
 
 ROOT = '0x' + '12' * 32
@@ -296,6 +296,7 @@ class Accounts(unittest.TestCase):
             db.execute("INSERT INTO evm_plans VALUES('rent','alice',?,?,'7',?,?,'submitted')",
                        (ROOT, ETH.lower(), TIP, raw))
             db.execute("INSERT INTO evm_attempts VALUES('rent',?,?)", (txid, packet))
+        identity = check_fee_cap(args, 'rent', None)
         self.assertIn(b'reserved by plan rent', prepare('alice', 'duplicate').stderr)
         speed = ('evm-speed-up', 'rent', self.port, 'faster')
         for tip, price in ((1, 282), (2, 281)):
@@ -317,6 +318,8 @@ class Accounts(unittest.TestCase):
         saved = prepare('alice', 'next')
         self.assertEqual(saved.returncode, 0, saved.stderr)
         self.assertEqual(db.execute("SELECT id,name,genesis,sender,nonce,block,raw,state FROM evm_plans WHERE nonce='7' ORDER BY id").fetchall(), old)
+        self.assertEqual(check_fee_cap(args, 'rent', None), identity)
+        check_fee_cap(args, 'next', 0x2000000)
         self.assertEqual(db.execute('SELECT * FROM evm_attempts').fetchall(), [('rent', txid, packet)])
         nonce = 7
         sync('alice')
@@ -353,7 +356,10 @@ class Accounts(unittest.TestCase):
 
         ok('evm-sync', 'alice', self.port, ROOT, '2')
         raw = ok('evm-prepare', 'alice', self.port, 'rent', OTHER, '0x1', '0x1', '0x100', '0x2000000')
-        fast = ok('evm-speed-up', 'rent', self.port, 'fast', '0x2', '0x11a', '0x2000000')
+        fast = ok('evm-speed-up', 'rent', self.port, 'fast', '0x2', '0x11a', hex(2**256 - 1))
+        check_fee_cap(args, 'fast', 2**256 - 1)
+        check_fee_cap(args, 'rent', 0x2000000)
+        check_bad_caps(args, 'evm_plans', 256)
         db = sqlite3.connect(args[1])
         self.addCleanup(db.close)
         with db:
@@ -473,8 +479,10 @@ class Accounts(unittest.TestCase):
         replies['eth_getCode'] = '0x00'
         self.assertIn(b'Unexpected recipient code', wallet(*cancel, hex(cost)).stderr)
         replies['eth_getCode'] = '0x'
-        result = wallet(*cancel, hex(cost))
+        result = wallet(*cancel, hex(2**256 - 1))
         self.assertEqual(result.returncode, 0, result.stderr)
+        check_fee_cap(args, 'stop', 2**256 - 1)
+        check_fee_cap(args, 'rent', 0x2000000)
         fields = [11155111, 7, 2, 282, 25000, bytes.fromhex(ETH[2:]), 0, b'', []]
         self.assertEqual(result.stdout.strip(), b'0x02' + rlp.encode(fields).hex().encode())
         with sqlite3.connect(args[1]) as db:
@@ -541,13 +549,14 @@ class Accounts(unittest.TestCase):
                 prepare = ('evm-token-prepare', 'alice', self.port, 'rent', 'coin')
             else:
                 prepare = ('evm-prepare', 'alice', self.port, 'rent')
-            prepare += (OTHER, '0x1', '0x1', '0x100', '0x2000000')
+            prepare += (OTHER, '0x1', '0x1', '0x100', hex(2**256 - 1))
             detached = int(tip, 16)
             self.assertIn(b'Stale', wallet(*args, *prepare).stderr)
             detached, nonce = None, 8
             self.assertIn(b'Stale nonce', wallet(*args, *prepare).stderr)
             nonce = 7
             signed = invoke(['hype', 'sign', '--network', 'testnet'], ok(*prepare))
+            check_fee_cap(args, 'rent', 2**256 - 1)
             self.assertEqual(signed.returncode, 0, signed.stderr)
             if not token:
                 ok('evm-token', 'alice', self.port, 'coin', '0x' + 'ab' * 20, '6')

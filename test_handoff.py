@@ -275,6 +275,7 @@ class Handoff(unittest.TestCase):
                 checked = command(plan['signer']['review'][1:], plan['payload'].encode())
                 self.assertEqual(checked.returncode, 0, checked.stderr)
                 facts = self.compare_review(plan, checked)
+                self.assertIsNone(facts['fee']['cap'])
                 if name.startswith('spl'):
                     self.assertEqual(facts['outputs'][0]['to'], str(OWNER))
                     self.assertEqual(facts['outputs'][0]['asset'], dict(kind='token', id=str(MINT), decimals=9, name='coin'))

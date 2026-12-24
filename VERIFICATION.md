@@ -80,6 +80,8 @@ Run `sigmoid CHAIN review --network NETWORK` before `sigmoid CHAIN sign --networ
 
 ## Other payment evidence
 
+**P** [Fee comparison](spend/ceiling-proof.bend): for decoded 256-bit words and no prior errors, `limit` returns no errors exactly when the fee is at most the cap. [Review](wallet/review.bend) uses this comparison on the decoded fee, not the node estimate. **T** [EVM](evm_check.py) and [Solana](sol_check.py) check native and token caps, replacements, full-width values, old files, malformed caps, excess fees and unchanged identities. [App tests](desktop/src/tests/payments.rs) check both amounts in native units. **A** SQLite commits the cap with the plan. **?** The plan identity does not authenticate the saved cap.
+
 **P** [EVM nonce families](wallet/evm-family-proof.bend): for any sequence of requests, admission allows at most one original per chain ID, sender and nonce. Each accepted request matches all three fields. An original requires a free slot. A speed-up or cancellation requires the reserved original's name. These conditions suffice. Invalid slots refuse every request.
 
 **T** [Local replay](evm_check.py) checks shared native and token reservations, independent networks, rollback, and migration of signed and conflicting v0.2.0 plans. **A** SQLite returns all rows for the key. The unique index and transaction hold. Saved profiles identify the correct network and address. Separate databases do not coordinate.

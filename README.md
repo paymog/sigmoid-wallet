@@ -195,7 +195,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `plans ACCOUNT` | `plans` lists unsigned plan names for this account. |
 | `payments ACCOUNT` | `plans` lists all saved plan names for this account. |
 | `outcome PLAN` | `identity`, `name`, `profile`, `chain`, `network`, `outcome`, `detail`, `txid` (empty if unavailable), `related` plans with their `name`, `kind` and `outcome`, and `actions`. `checked_at` is the wallet time of the last successful status check in Unix seconds as a string, or `null` if unknown. The reader does not contact the network. |
-| `review PLAN` | The plan identity, account, network and state. `outputs` gives each recipient or change address, asset and base units. `fee` gives the exact amount or upper bound and the saved cap, if any. `checks` gives each result and its basis. |
+| `review PLAN` | The plan identity, account, network and state. `outputs` gives each recipient or change address, asset and base units. `fee.amount` gives the exact fee or upper bound. `fee.cap` gives the chosen total limit as a decimal string in satoshis, wei or lamports, or `null` if not saved. `checks` gives each result and its basis. |
 
 `evm-preview` and `sol-preview` print the report and save it in the public database. Each preview replaces the previous report for that plan. If the database changes during simulation or the save fails, the wallet still prints the report. It writes an error to stderr and exits nonzero.
 
@@ -248,7 +248,9 @@ Sync the account. Choose **Pay** beside the saved balance, or **Pay** under a to
 
 Choose **Save plan** to open **Review**. To reopen a payment, choose **Payments** on the account. Saving the plan does not sign or send it. A plan can reserve funds or a nonce. If the reply is lost, check the plan by name before trying again.
 
-Compare every recipient and amount with your payment request. Check the full token contract or mint, not just its name. Check Bitcoin change on your signing device. The app checks the saved key origin and recipients. It does not derive the change address. Only Bitcoin stores the total fee cap.
+Compare every recipient and amount with your payment request. Check the full token contract or mint, not just its name. Check Bitcoin change on your signing device. The app checks the saved key origin and recipients. It does not derive the change address.
+
+Compare the fee with the cap you chose. Each EVM speed-up or cancellation has its own cap. Review omits the cap for HyperCore spot transfers and older plans without one. A malformed cap stops review. A fee above the cap fails a wallet check and blocks export in the app. The cap is a local record, not part of the signed request or plan identity.
 
 For Ethereum, HyperEVM and Solana, check the local port and choose **Simulate**. The node estimates balance changes. The fee is separate. A missing balance is unknown. A stale report refers to an older observation or a different plan. Choose **Check again** to read the saved data again. A failed check, failed simulation or plan mismatch blocks export. No simulation is a warning, not a refusal. If the node does not answer or the wallet cannot save the report, the app shows the error and keeps any previous report.
 

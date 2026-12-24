@@ -95,11 +95,11 @@ def native(node: Core.Node, state: Domain.Tag, call: Call, +gas: I.Octets) -> IO
     reply : Json.Val <- simulate(node, state, call, gas)
     empty(reply, "Unexpected simulation output at gas limit " ++ Amount.decimal(gas))
 
-def save(+db: U32, net: I.Network, +id: String, name: String, root: String, +sender: String, +expected: String, block: String, unsigned: String) -> IO(Unit):
+def save(+db: U32, net: I.Network, +id: String, name: String, root: String, +sender: String, +expected: String, block: String, unsigned: String, limit: I.Octets) -> IO(Unit):
   do IO<Unit>:
     +chain : String = Reserve.chain(net)
     Reserve.original(db, chain, sender, expected, id)
-    Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?1,'original')", [id, name, root, sender, expected, block, unsigned, chain])
+    Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind,fee_cap) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?1,'original',?9)", [id, name, root, sender, expected, block, unsigned, chain, Amount.decimal(limit)])
     Store.finish(db)
 
 def code_check(depositing: Bool, code: Json.Val) -> IO(Unit):
@@ -152,7 +152,7 @@ def run(+depositing: Bool, args: List<String>, file: String) -> IO(Unit):
         +payload : I.Octets = I.preimage(Encode.native(net, nonce, tip, price, encoded, recipient, amount))
         _ : I.Plan <- Input.accepted(I.Plan, I.prepare(payload, net))
         +unsigned : String = "0x" ++ Decode.hex_encode(payload)
-        save(db, net, id, name, root, sender, expected, block, unsigned)
+        save(db, net, id, name, root, sender, expected, block, unsigned, limit)
         IO.print(unsigned)
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN TO VALUE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")
