@@ -32,6 +32,7 @@ import ./wallet/evm-speed-up.bend as Speed
 import ./wallet/evm-submit.bend as EvmSubmit
 import ./wallet/sol-sync.bend as SolSync
 import ./wallet/sol-pay.bend as SolPay
+import ./wallet/sol-preview.bend as SolPreview
 import ./wallet/sol-submit.bend as SolSubmit
 import ./wallet/spl.bend as Spl
 import ./wallet/spl-pay.bend as SplPay
@@ -142,6 +143,8 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
           SplPay.run(rest, file)
         case Con{"sol-prepare", rest}:
           SolPay.run(rest, file)
+        case ["sol-preview", id, port]:
+          SolPreview.run(file, id, port)
         case ["sol-submit", id, port]:
           SolSubmit.run(True{}, file, id, port)
         case ["sol-status", id, port]:

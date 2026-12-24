@@ -705,6 +705,10 @@ For either `sol-prepare` or `sol-token-prepare`, append `--compute-unit-limit UN
 
 The wallet shows the priority fee, rent bound and total fee bound in lamports. The cap and available SOL must cover 5,000 lamports for the signature plus both charges. A lower RPC quote does not reduce the bound. The wallet refuses a quote above the signature and priority fee bound.
 
+Run `./sigmoid-wallet --db public.db sol-preview rent 8899` to simulate the saved SOL or classic SPL plan `rent` without signing, sending or changing it. Read `status` in the JSON line. `complete` covers every requested balance. `partial` lists gaps in `missing`. `failed` means the payment failed in simulation. `unavailable` means the wallet could not get a reliable simulation, for example after the blockhash expired. All four exit successfully.
+
+`changes` shows base units at the simulation slot. Token rows identify the owner and mint. The payer's `after` and `delta` exclude the quoted network fee but include any rent paid to create a token account. `fee.max` bounds the signature and priority fees in lamports. Balances can change before submission.
+
 Submit only the signed base64 transaction. The wallet verifies the fee-payer signature locally and compares the entire message with the saved plan. Status queries never send transactions.
 
 ```sh
