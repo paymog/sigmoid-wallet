@@ -5,6 +5,7 @@
     "cli-view": {
       "asset": "sigmoid-view",
       "signs": false,
+      "limits": ["Snapshot replies include refreshed_at, the wallet clock in Unix seconds, or null for an unknown refresh time. Each token has its own refresh time. This is not a block or transfer time."],
       "commands": [
         "balance",
         "evm-show",

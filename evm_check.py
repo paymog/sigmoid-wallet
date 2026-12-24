@@ -12,7 +12,7 @@ import rlp
 
 from check import BINARY, invoke
 from test_profiles import ETH, PATH
-from test_results import stored_preview, view, without_previews
+from test_results import check_refresh, stored_preview, view, without_previews
 from test_wallet import wallet
 
 ROOT = '0x' + '12' * 32
@@ -71,6 +71,15 @@ class Accounts(unittest.TestCase):
         result = wallet(*args, 'create', 'alice', chain, '--network', net, ETH, '--path', PATH)
         self.assertEqual(result.returncode, 0, result.stderr)
         return args
+
+    def test_refresh_time(self):
+        args = self.create('refresh')
+        check_refresh(args, lambda: wallet(*args, 'evm-sync', 'alice', self.port, ROOT, '2'),
+                      ('evm-show', 'alice'), 'evm_accounts')
+        self.server.respond = lambda method, params: ('0x' + '01' * 32 if method == 'eth_call'
+                                                      else self.respond(method, params))
+        check_refresh(args, lambda: wallet(*args, 'evm-token', 'alice', self.port, 'coin', '0x' + 'ab' * 20, '-'),
+                      ('evm-token-show', 'alice', 'coin'), 'erc20')
 
     def test_snapshots(self):
         for chain, net, identity in [('eth', 'sepolia', '0xaa36a7'), ('eth', 'mainnet', '0x1'),

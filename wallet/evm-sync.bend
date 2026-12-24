@@ -82,5 +82,6 @@ def run(file: String, +name: String, port: String, root: String, +window: String
     coverage : Bool <- walk(count, None{}, D.hyper(net), db, node, name, address, genesis, tip, "")
     canonical : String <- E.block(node, at)
     Input.check(String.eq(tip, canonical), "EVM chain changed during sync")
-    Store.execute(db, "INSERT OR REPLACE INTO evm_accounts VALUES(?,?,?,?,?,?,?)", Snapshot.evm(name, genesis, tip, balance, nonce, base, coverage))
+    Store.refresh_column(db, "evm_accounts")
+    Store.execute(db, "INSERT OR REPLACE INTO evm_accounts VALUES(?,?,?,?,?,?,?,unixepoch())", Snapshot.evm(name, genesis, tip, balance, nonce, base, coverage))
     E.show(db, name)

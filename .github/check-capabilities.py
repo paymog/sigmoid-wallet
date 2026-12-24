@@ -139,7 +139,7 @@ def check(data):
     guarded = {'validate-return', 'submit-plan'}
     for interface, entry in [('cli-wallet', 'wallet'), ('cli-signer', 'sigmoid'), ('cli-view', 'view')]:
         item = interfaces[interface]
-        keys(item, ['asset', 'signs', 'commands'] + (['limits'] if entry == 'wallet' else []), interface)
+        keys(item, ['asset', 'signs', 'commands'] + (['limits'] if entry in ('wallet', 'view') else []), interface)
         require(item['signs'] is (interface == 'cli-signer'), interface, 'only cli-signer signs')
         require(isinstance(item['asset'], str) and targets.get(item['asset']) == entry, interface, 'wrong release asset')
         available = commands(entry)
@@ -147,8 +147,9 @@ def check(data):
         require(listed <= available, interface, f'not dispatched: {listed - available}')
         require(guarded & listed == (guarded if entry == 'wallet' else set()), interface,
                 'only cli-wallet can validate or submit a signed return')
-        if entry == 'wallet':
+        if entry in ('wallet', 'view'):
             strings(item['limits'], interface + '.limits')
+        if entry == 'wallet':
             wallet, offered = available, listed
         elif entry == 'view':
             require(listed == available, interface, f'missing commands: {available - listed}')

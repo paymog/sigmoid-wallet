@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import subprocess
 import sys
+import time
 
 
 def check(db, port, cookie, pending, next_change):
@@ -20,7 +21,19 @@ def check(db, port, cookie, pending, next_change):
                                           f'-rpccookiefile={cookie}', f'-rpcwallet={account}', *args])
         return json.loads(result, parse_float=Decimal) if result.strip() else None
 
-    wallet('sync', *node, 'sigmoid-scan', '0', '3')
+    def saved():
+        return json.loads(subprocess.check_output(
+            ['./sigmoid-view', '--db', db, 'balance', 'wpkh'], timeout=5))['result']
+
+    def refresh():
+        start = int(time.time())
+        wallet('sync', *node, 'sigmoid-scan', '0', '3')
+        end = int(time.time())
+        snapshot = saved()
+        assert start <= int(snapshot['refreshed_at']) <= end, snapshot
+        return snapshot
+
+    first = refresh()
     balance = wallet('balance')
     coins = wallet('utxos')
     history = wallet('history')
@@ -35,7 +48,9 @@ def check(db, port, cookie, pending, next_change):
     assert f'{immature} sat' in coins and 'immature' in coins, coins
     assert pending in coins and '1234 sat' in coins and 'pending' in coins, coins
     assert wallet('change', *node) == next_change
-    wallet('sync', *node, 'sigmoid-scan', '0', '3')
+    time.sleep(max(0, int(first['refreshed_at']) + 1.01 - time.time()))
+    second = refresh()
+    assert int(second['refreshed_at']) > int(first['refreshed_at'])
     assert (wallet('balance'), wallet('utxos'), wallet('history')) == (balance, coins, history)
     disconnected = rpc('getblockchaininfo')['bestblockhash']
     fork = rpc('getblockheader', disconnected)['previousblockhash']
@@ -45,6 +60,7 @@ def check(db, port, cookie, pending, next_change):
     failed = subprocess.run(['./sigmoid-wallet', '--db', db, 'sync', 'wpkh', *node, 'sigmoid-scan', '0', '3'],
                             text=True, capture_output=True, timeout=60)
     assert failed.returncode and 'interrupted replay' in failed.stderr, failed
+    assert saved() == second
     assert wallet('history') == history
     with sqlite3.connect(db) as conn:
         conn.execute('DROP TRIGGER interrupt_replay')

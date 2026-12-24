@@ -4,6 +4,7 @@ import re
 import sqlite3
 import subprocess
 import tempfile
+import time
 import unittest
 
 from embit.transaction import Transaction, TransactionInput, TransactionOutput, Script
@@ -20,6 +21,37 @@ ODD = 'a"\\\nλ'
 def view(*args):
     return subprocess.run([BINARY.with_name('sigmoid-view'), *args], stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=5)
+
+
+def check_refresh(args, sync, query, table):
+    def saved():
+        result = json.loads(view(*args, *query).stdout)['result']
+        if len(query) == 3:
+            assert json.loads(view(*args, 'tokens', query[1]).stdout)['result']['tokens'] == [result]
+        return result
+
+    def refresh():
+        start = int(time.time())
+        proc = sync()
+        end = int(time.time())
+        assert proc.returncode == 0, proc.stderr
+        result = saved()
+        assert start <= int(result['refreshed_at']) <= end, result
+        return result
+
+    first = refresh()
+    time.sleep(max(0, int(first['refreshed_at']) + 1.01 - time.time()))
+    second = refresh()
+    assert int(second['refreshed_at']) > int(first['refreshed_at'])
+    event = 'UPDATE' if table in ('erc20', 'spl') else 'INSERT'
+    with sqlite3.connect(args[1]) as db:
+        db.execute(f"""CREATE TRIGGER interrupt_refresh AFTER {event} ON {table}
+                       BEGIN SELECT RAISE(FAIL,'interrupted refresh'); END""")
+    failed = sync()
+    assert failed.returncode and b'interrupted refresh' in failed.stderr, failed
+    assert saved() == second
+    with sqlite3.connect(args[1]) as db:
+        db.execute('DROP TRIGGER interrupt_refresh')
 
 
 def without_previews(path):
@@ -324,7 +356,7 @@ class Results(unittest.TestCase):
             ''')
         balance = self.result('balance', 'alice')
         self.assertEqual(balance, dict(name='alice', chain='btc', network='signet', asset='btc:signet',
-                                      observation={'hash': 'tip'}, complete=True, reason=None, spendable='15'))
+                                      observation={'hash': 'tip'}, refreshed_at=None, complete=True, reason=None, spendable='15'))
         with sqlite3.connect(self.db) as db:
             db.executescript("CREATE TABLE frozen(name,point); INSERT INTO frozen VALUES('alice','a:0');")
         self.assertEqual(self.result('balance', 'alice')['spendable'], '0')
@@ -405,3 +437,5 @@ class Results(unittest.TestCase):
         self.assertIsNone(hyper['observation'])
         self.assertIs(hyper['complete'], False)
         self.assertTrue(hyper['reason'])
+        for snapshot in (evm, erc, sol, spl, hyper):
+            self.assertIsNone(snapshot['refreshed_at'])

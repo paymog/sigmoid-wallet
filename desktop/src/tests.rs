@@ -829,6 +829,11 @@ fn displays_saved_base_units_and_activity(cx: &mut TestAppContext) {
             );
             let coverage = w.find("coverage");
             let text = coverage.label().unwrap();
+            assert!(text.contains(if index == 1 {
+                "Last checked · 2024-12-31 23:59:59 UTC"
+            } else {
+                "Refresh time unknown"
+            }));
             let point = &saved["observation"];
             assert!(
                 text.contains(
@@ -857,6 +862,11 @@ fn displays_saved_base_units_and_activity(cx: &mut TestAppContext) {
                         label.contains("coin") && label.contains(token["asset"].as_str().unwrap())
                     );
                     assert!(label.contains(token["balance"].as_str().unwrap()));
+                    assert!(label.contains(if index == 4 {
+                        "Last checked · 2025-03-01 00:00:00 UTC"
+                    } else {
+                        "Refresh time unknown"
+                    }));
                     assert!(label.contains(if index == 4 {
                         "1.234567 tokens"
                     } else if token["decimals"].is_null() {
@@ -927,6 +937,7 @@ fn displays_saved_base_units_and_activity(cx: &mut TestAppContext) {
 fn sync_reads_the_new_snapshot_from_loopback(cx: &mut TestAppContext) {
     use serde_json::json;
     let wallet = Wallet::snapshots("");
+    assert!(wallet.result("sol-show", "Solana")["refreshed_at"].is_null());
     let (window, _) = show(cx, reader(), Some(wallet.file()));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
@@ -940,7 +951,7 @@ fn sync_reads_the_new_snapshot_from_loopback(cx: &mut TestAppContext) {
             json!([]),
         ],
     );
-    frame(cx, window, |w, cx| w.click(("profile", 3usize), cx));
+    frame(cx, window, |w, cx| w.click(("profile", 4usize), cx));
     frame(cx, window, |w, cx| {
         w.click("sync", cx);
         paste(w, cx, &port);
@@ -950,6 +961,7 @@ fn sync_reads_the_new_snapshot_from_loopback(cx: &mut TestAppContext) {
         w.press(shell::ADD_KEY, cx);
         assert!(w.try_find("save").is_none());
     });
+    let mut saved = String::new();
     frame(cx, window, |w, _| {
         assert!(
             w.find("balance")
@@ -957,14 +969,17 @@ fn sync_reads_the_new_snapshot_from_loopback(cx: &mut TestAppContext) {
                 .unwrap()
                 .contains("0.123456789 SOL  ·  123456789 lamports")
         );
-        assert!(
-            w.find("coverage")
-                .label()
-                .unwrap()
-                .contains("History incomplete")
-        );
+        saved = w.find("coverage").label().unwrap().to_owned();
+        assert!(saved.contains("History incomplete"));
+        assert!(saved.contains("Last checked · "));
     });
     server.join().unwrap();
+    assert!(wallet.result("sol-show", "Solana")["refreshed_at"].is_string());
+    let (reopened, _) = show(cx, reader(), Some(wallet.file()));
+    frame(cx, reopened, |w, cx| w.click(("profile", 4usize), cx));
+    frame(cx, reopened, |w, _| {
+        assert_eq!(w.find("coverage").label(), Some(saved.as_str()));
+    });
 }
 
 #[gpui_kit::test]
@@ -1028,6 +1043,12 @@ fn failed_sync_keeps_the_saved_balance(cx: &mut TestAppContext) {
                 .label()
                 .unwrap()
                 .contains("18446744073709551617 wei")
+        );
+        assert!(
+            w.find("coverage")
+                .label()
+                .unwrap()
+                .contains("Last checked · 2024-12-31 23:59:59 UTC")
         );
     });
 }

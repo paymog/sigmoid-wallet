@@ -103,5 +103,6 @@ def run(file: String, +name: String, port: String, +count: String) -> IO(Unit):
     page : Json.Val <- Rpc.get(node, "getSignaturesForAddress", [W.string(address), options])
     Store.execute(db, "DELETE FROM sol_history WHERE name=?", [name])
     signatures : List<&2, String> <- history(page, db, name, limit)
-    Store.execute(db, "INSERT OR REPLACE INTO sol_accounts VALUES(?,?,?,?,?)", Snapshot.sol(name, balance, hash, expiry, first, limit, signatures))
+    Store.refresh_column(db, "sol_accounts")
+    Store.execute(db, "INSERT OR REPLACE INTO sol_accounts VALUES(?,?,?,?,?,unixepoch())", Snapshot.sol(name, balance, hash, expiry, first, limit, signatures))
     show(db, name)
