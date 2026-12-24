@@ -5,6 +5,7 @@ mod exchange;
 mod payments;
 mod review;
 mod settlement;
+mod tokens;
 
 use std::{
     fs,

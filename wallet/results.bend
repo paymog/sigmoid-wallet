@@ -70,7 +70,8 @@ def payment(review: Bool, plan: Bool, outcome: Bool, db: U32, id: String) -> IO(
 
 def account(+db: U32, +name: String, +command: String) -> IO(String):
   Bool.pick(Unit -> IO(String), String.eq(command, "addresses"), _ => addresses(db, name), _ =>
-    Bool.pick(Unit -> IO(String), String.eq(command, "tokens"), _ => tokens(db, name), _ => Review.plans(db, name, command))(Unit{}))(Unit{})
+    Bool.pick(Unit -> IO(String), String.eq(command, "tokens"), _ => tokens(db, name), _ =>
+      Bool.pick(Unit -> IO(String), String.eq(command, "payments"), _ => Outcome.payments(db, name), _ => Review.plans(db, name))(Unit{}))(Unit{}))(Unit{})
 
 def select(plan: Bool, token: Bool, frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match plan token values:

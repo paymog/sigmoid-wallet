@@ -64,7 +64,7 @@ def recheck(token: Bool, +db: U32, +node: Core.Node, msg: String, raw: String) -
 
 def run(args: List<String>, file: String) -> IO(Unit):
   match args:
-    case +name <> port <> +id <> +asset <> recipient <> value <> cap <> +hash <> rest:
+    case +name <> port <> +id <> +asset <> recipient <> value <> +cap <> +hash <> rest:
       do IO<Unit>:
         +b : H.Budget <- Pay.options(rest)
         Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
@@ -92,6 +92,6 @@ def run(args: List<String>, file: String) -> IO(Unit):
         Pay.budget(db, node, address, encoded, None{}, cap, c, b)
         Pay.simulate(db, node, raw)
         Pay.live(node, hash, expiry)
-        Pay.save(db, id, name, network, address, hash, expiry, "spl:" ++ encoded, "spl:" ++ raw)
+        Pay.save(db, id, name, network, address, hash, expiry, "spl:" ++ encoded, "spl:" ++ raw, cap)
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN ASSET OWNER UNITS FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")

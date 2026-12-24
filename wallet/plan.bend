@@ -23,20 +23,14 @@ def digest(bytes: Bytes.Bytes, command: String) -> IO(String):
     pair : U32 & Array<U32> <- R.sql(U32 & Array<U32>, command, Crypto.sha256.words(n, a))
     return D.hex_encode(Tx.of_bytes(pack(pair)))
 
-def message(value: Maybe<&2, D.Octets>, spl: Bool, command: String) -> IO(String):
-  match value:
-    case None{}:
-      R.fail(String, command, "storage", "Invalid saved Solana message")
-    case Some{bytes}:
-      IO.pure(String, Bool.pick(String, spl, "spl:", "") ++ D.base64_encode(Sol.unsigned(bytes)))
-
-def payload(sol: Bool, +text: String, command: String) -> IO(String):
+def payload(sol: Bool, +text: String) -> Maybe<&2, String>:
   match sol:
-    case False{}:
-      IO.pure(String, text)
+    case False{}: Some{text}
     case True{}:
       +spl = String.starts_with(text, "spl:")
-      message(D.base64(String.drop(text, Bool.pick(Nat, spl, 4n, 0n))), spl, command)
+      do Maybe<&2, String>:
+        bytes : D.Octets <- D.base64(String.drop(text, Bool.pick(Nat, spl, 4n, 0n)))
+        return Bool.pick(String, spl, "spl:", "") ++ D.base64_encode(Sol.unsigned(bytes))
 
 def has(+tables: String, name: String) -> Bool:
   String.contains(tables, "," ++ name ++ ",")
@@ -69,30 +63,71 @@ def query(family: String, +tables: String, command: String, id: String) -> IO(St
     case names:
       R.fail(String, command, "usage", "Ambiguous plan name: " ++ names)
 
-def load(+db: U32, +command: String, +id: String) -> IO(Saved):
-  do IO<Saved>:
-    +tables : String <- R.scalar(db, command, "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
-    +family : String <- R.scalar(db, command, families(tables), [id])
+type Read is Data:
+  Loaded{saved: Saved}
+  Invalid{code: String, message: String}
+
+def identify(input: Maybe<&2, String>, family: String, profile: String, state: String, chain: String, network: String, address: String, id: String, path: String, hash: String, command: String) -> IO(Read):
+  match input:
+    case None{}: IO.pure(Read, Invalid{"storage", "Invalid saved Solana message"})
+    case Some{stdin}:
+      +plan : I.Plan = I.Plan{chain, network, address, id, stdin}
+      do IO<Read>:
+        identity : String <- digest(Json.utf8(I.text(plan)), command)
+        return Loaded{Saved{family, profile, state, plan, path, hash, identity}}
+
+def prepend(value: Result<&1, &1, U32 & String, String>, tail: List<&2, String>) -> List<&2, String>:
+  match value:
+    case Fail{_}: tail
+    case Done{text}: text <> tail
+
+# A NULL or unreadable column makes this record incomplete.
+def columns(count: Nat, +stmt: U32, +index: U32) -> IO(List<&2, String>):
+  match count:
+    case 0n: IO.pure(List<&2, String>, [])
+    case 1n+k:
+      do IO<List<&2, String>>:
+        value : Result<&1, &1, U32 & String, String> <- SQL.stmt.column.text(stmt, index)
+        rest : List<&2, String> <- columns(k, stmt, U32.add(index, 1))
+        return prepend(value, rest)
+
+def decode(values: List<&2, String>, more: Bool, id: String, +family: String, command: String) -> IO(Read):
+  match values more:
+    case _ True{}: IO.pure(Read, Invalid{"usage", "Ambiguous plan profile"})
+    case [profile, chain, network, address, path, state, raw, hash] False{}:
+      identify(payload(String.eq(family, "solana"), raw), family, profile, state, chain, network, address, id, path, hash, command)
+    case _ _: IO.pure(Read, Invalid{"storage", "Incomplete saved plan"})
+
+def fields(found: Bool, +stmt: U32, +command: String, +id: String, +family: String) -> IO(Read):
+  match found:
+    case False{}: IO.pure(Read, Invalid{"not_found", "No matching public profile for plan " ++ id})
+    case True{}:
+      do IO<Read>:
+        values : List<&2, String> <- columns(8n, stmt, 0)
+        more : Bool <- R.sql(Bool, command, SQL.stmt.step(stmt))
+        decode(values, more, id, family, command)
+
+def read(+db: U32, +command: String, +id: String, +family: String, tables: String) -> IO(Read):
+  do IO<Read>:
     sql : String <- query(family, tables, command, id)
     +stmt : U32 <- R.sql(U32, command, SQL.stmt.prepare(db, sql))
     R.bind([id], command, stmt, 1)
     found : Bool <- R.sql(Bool, command, SQL.stmt.step(stmt))
-    R.require(found, command, "not_found", "No matching public profile for plan " ++ id)
-    profile : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 0))
-    chain : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 1))
-    network : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 2))
-    address : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 3))
-    path : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 4))
-    state : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 5))
-    raw : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 6))
-    hash : String <- R.sql(String, command, SQL.stmt.column.text(stmt, 7))
-    more : Bool <- R.sql(Bool, command, SQL.stmt.step(stmt))
+    result : Read <- fields(found, stmt, command, id, family)
     R.sql(Unit, command, SQL.stmt.finalize(stmt))
-    Bool.pick(Unit -> IO(Unit), more, _ => R.fail(Unit, command, "usage", "Ambiguous plan profile"), _ => IO.pure(Unit, Unit{}))(Unit{})
-    stdin : String <- payload(String.eq(family, "solana"), raw, command)
-    +plan : I.Plan = I.Plan{chain, network, address, id, stdin}
-    identity : String <- digest(Json.utf8(I.text(plan)), command)
-    return Saved{family, profile, state, plan, path, hash, identity}
+    return result
+
+def require(result: Read, command: String) -> IO(Saved):
+  match result:
+    case Loaded{saved}: IO.pure(Saved, saved)
+    case Invalid{code, message}: R.fail(Saved, command, code, message)
+
+def load(+db: U32, +command: String, +id: String) -> IO(Saved):
+  do IO<Saved>:
+    +tables : String <- R.scalar(db, command, "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
+    family : String <- R.scalar(db, command, families(tables), [id])
+    result : Read <- read(db, command, id, family, tables)
+    require(result, command)
 
 def options(family: String, +path: String, hash: String) -> String:
   match family:

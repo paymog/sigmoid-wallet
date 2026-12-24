@@ -20,7 +20,7 @@ from solders.signature import Signature
 
 from evm_check import Replay
 from test_profiles import SOL
-from test_results import check_payment_time, check_refresh, stored_preview, view, without_previews
+from test_results import check_bad_caps, check_fee_cap, check_payment_time, check_refresh, stored_preview, view, without_previews
 from test_wallet import wallet
 
 DEV = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -185,6 +185,15 @@ class Solana(unittest.TestCase):
         self.assertNotEqual(self.prepare(self.balance + 1, cap=0).returncode, 0)
         self.assertNotEqual(self.prepare(self.balance, cap=0).returncode, 0)
         self.assertEqual(self.prepare(self.balance - 5000).returncode, 0)
+        identity = check_fee_cap(self.args, 'rent', 5000)
+        check_bad_caps(self.args, 'sol_plans', 64)
+        with sqlite3.connect(self.args[1]) as db:
+            db.execute('ALTER TABLE sol_plans DROP COLUMN fee_cap')
+        self.assertEqual(check_fee_cap(self.args, 'rent', None), identity)
+        result = wallet(*self.args, 'sol-prepare', 'payer', self.port, 'new', str(OWNER), '1', str(2**64 - 1), BLOCK)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(check_fee_cap(self.args, 'rent', None), identity)
+        check_fee_cap(self.args, 'new', 2**64 - 1)
 
     def test_extended_payments(self):
         self.create('extended')
@@ -257,8 +266,10 @@ class Solana(unittest.TestCase):
         self.assertEqual(submit.returncode, 0, submit.stderr)
         check_payment_time(self.args, 'priority', 'sol-status', 'priority', self.port)
         self.fee = 5000
-        existing = wallet(*self.args, *token[:3], 'again', *token[4:], '5000', BLOCK)
+        existing = wallet(*self.args, *token[:3], 'again', *token[4:], str(2**64 - 1), BLOCK)
         self.assertEqual(existing.stdout.strip(), packet(amount=1), existing.stderr)
+        check_fee_cap(self.args, 'again', 2**64 - 1)
+        check_fee_cap(self.args, 'first', 2044282)
         plan = json.loads(view(*self.args, 'plan', 'again').stdout)['result']
         self.assertEqual(plan['payload'].encode(), existing.stdout.strip())
         signed = invoke(args, existing.stdout)
@@ -390,8 +401,8 @@ class Solana(unittest.TestCase):
         self.assertEqual(track().returncode, 0)
         msg = bytes(Transaction.from_bytes(base64.b64decode(packet(amount=1)[4:])).message)
         with sqlite3.connect(self.args[1]) as db:
-            db.execute('INSERT INTO sol_plans VALUES(?,?,?,?,?,?,?)', ('pay', 'payer', 'devnet',
-                       str(PAYER), BLOCK, '190', 'spl:' + base64.b64encode(msg).decode()))
+            db.execute('INSERT INTO sol_plans(id,name,network,payer,hash,expiry,message) VALUES(?,?,?,?,?,?,?)',
+                       ('pay', 'payer', 'devnet', str(PAYER), BLOCK, '190', 'spl:' + base64.b64encode(msg).decode()))
             db.execute('CREATE TABLE previews(plan TEXT PRIMARY KEY,identity TEXT,at INTEGER,report TEXT)')
             db.execute('ALTER TABLE sol_accounts DROP COLUMN slot')
             db.execute('ALTER TABLE spl DROP COLUMN slot')

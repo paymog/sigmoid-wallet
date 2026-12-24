@@ -101,7 +101,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
         +unsigned : String = "erc20:0x" ++ D.hex_encode(bytes)
         schema(db)
         Store.execute(db, "INSERT INTO token_plans VALUES(?,?)", [id,scale])
-        Pay.save(db, net, id, name, root, sender, expected, block, unsigned)
+        Pay.save(db, net, id, name, root, sender, expected, block, unsigned, limit)
         IO.print(unsigned)
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN ASSET TO UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")

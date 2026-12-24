@@ -28,7 +28,7 @@ def schema(version: String, +db: U32) -> IO(Unit):
         Store.execute(db, "ALTER TABLE evm_plans RENAME TO old_evm_plans", [])
         create(db)
         Store.execute(db, "WITH old AS (SELECT e.*," ++ domain() ++ " AS chain_id FROM old_evm_plans e LEFT JOIN profiles p ON p.name=e.name AND lower(p.address)=e.sender) " ++
-          "INSERT INTO evm_plans SELECT id,name,genesis,sender,nonce,block,raw,state,chain_id,id," ++
+          "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,state,chain_id,original,kind) SELECT id,name,genesis,sender,nonce,block,raw,state,chain_id,id," ++
           "CASE WHEN count(*) OVER (PARTITION BY chain_id,sender,nonce)=1 THEN 'original' ELSE 'ambiguous' END FROM old", networks([]))
         Store.execute(db, "DROP TABLE old_evm_plans", [])
     case _: IO.pure(Unit, Unit{})
@@ -47,6 +47,7 @@ def migrate(+db: U32) -> IO(Unit):
   do IO<Unit>:
     version : String <- Store.scalar(db, "SELECT CASE WHEN count(*)=0 THEN 'new' WHEN max(name='kind')=0 THEN 'legacy' ELSE 'current' END FROM pragma_table_info('evm_plans')", [])
     schema(version, db)
+    Store.add_column(db, "evm_plans", "fee_cap", "TEXT")
 
 def admit(+db: U32, +network: String, +sender: String, +nonce: String, id: String, role: F.Role) -> IO(Unit):
   do IO<Unit>:

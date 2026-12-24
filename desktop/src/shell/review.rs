@@ -5,12 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod exchange;
 use exchange::Exchange;
 mod submit;
-use crate::backend::Outcome;
+use crate::backend::{Outcome, PaymentRow};
 use submit::Status;
 
 pub(super) enum View {
     Loading,
-    Plans(Vec<Outcome>),
+    Plans(Vec<PaymentRow>),
     Status(Box<Status>),
     Payment(String, Box<Review>, Box<Exchange>),
     Refused(Error),
@@ -247,6 +247,7 @@ impl View {
         &self,
         p: &Profile,
         settings: &HashMap<(String, Family), Settings>,
+        scroll: &ScrollHandle,
         cx: &mut Context<Shell>,
     ) -> gpui_kit::AnyElement {
         let mut body = div()
@@ -281,11 +282,18 @@ impl View {
                 );
                 body = body.child(s.render(&settings[&(p.name.clone(), s.saved.family(p))], p, cx));
             }
-            Self::Plans(names) => {
-                if names.is_empty() {
+            Self::Plans(rows) => {
+                if rows.is_empty() {
                     body = body.child(label("no-plans", "No payments for this account.".into()));
                 }
-                for (i, item) in names.iter().enumerate() {
+                for (i, row) in rows.iter().enumerate() {
+                    let item = match row {
+                        PaymentRow::Saved(item) => item,
+                        PaymentRow::Unreadable { name, error } => {
+                            body = body.child(label(("payment", i), format!("{name} · {error}")));
+                            continue;
+                        }
+                    };
                     let name = item.name.clone();
                     let review = name.clone();
                     body =
@@ -319,6 +327,9 @@ impl View {
                 }
             }
             Self::Payment(name, r, exchange) => {
+                if exchange.confirming {
+                    body = body.track_scroll(scroll);
+                }
                 title = format!("Review · {} · {}", p.name, network_name(p, r.family));
                 let allowed = r.allowed(r.identity(), exchange.retry);
                 if exchange.confirming {
