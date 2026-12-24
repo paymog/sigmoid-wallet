@@ -13,6 +13,7 @@ import ./wallet/discover.bend as Discover
 import ./wallet/sync.bend as Sync
 import ./wallet/report.bend as Report
 import ./wallet/paycheck.bend as Pay
+import ./wallet/units.bend as Units
 import ./wallet/choose.bend as Choose
 import ./wallet/build.bend as Build
 import ./wallet/prepare.bend as Prepare
@@ -212,6 +213,8 @@ def run(args: List<String>) -> IO(Unit):
       Build.run(rest)
     case Con{_, Con{"select", rest}}:
       Choose.run(rest)
+    case Con{_, Con{"units", rest}}:
+      Units.run(rest)
     case Con{_, Con{"payment", rest}}:
       Pay.run(rest)
     case Con{_, Con{"btc", rest}}:

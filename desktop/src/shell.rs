@@ -33,6 +33,7 @@ use crate::backend::{Account, Entry, Family, Record, Scan, trusted_block};
 #[cfg(test)]
 thread_local! {pub static RENDERED:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 mod balances;
+mod pay;
 mod receive;
 mod sync;
 use sync::Settings;
@@ -75,6 +76,7 @@ pub struct Shell {
     settings: HashMap<(String, Family), Settings>,
     configuring: bool,
     receiving: Option<receive::View>,
+    paying: Option<pay::View>,
     cancel: Option<Arc<AtomicBool>>,
     snapshot_load: Option<Task<()>>,
     form: Option<Form>,
@@ -107,6 +109,7 @@ impl Shell {
             settings: HashMap::new(),
             configuring: false,
             receiving: None,
+            paying: None,
             cancel: None,
             snapshot_load: None,
             form: None,
@@ -148,6 +151,7 @@ impl Shell {
         self.load = None;
         self.snapshot_load = None;
         self.receiving = None;
+        self.paying = None;
         self.prompt = None;
         self.account = None;
         self.configuring = false;
@@ -297,7 +301,11 @@ impl Shell {
         if self.saving && self.cancel.is_none() {
             return message(
                 "saving",
-                "Saving account",
+                if self.paying.is_some() {
+                    "Updating payment"
+                } else {
+                    "Saving account"
+                },
                 "Wait for the wallet to finish.",
                 cx,
             )
@@ -341,7 +349,7 @@ impl Shell {
                 let chosen=self.chosen;
                 let shell=cx.entity().downgrade();
                 let sidebar=div().flex().flex_col().w(px(236.)).flex_shrink_0().h_full().border_r_1().border_color(cx.theme().border)
-                    .child(div().p_3().child(Button::new("add").disabled(self.saving || self.receiving.is_some()).primary().w_full().label("Add account").on_click(cx.listener(|this,_,window,cx|this.add(window,cx)))))
+                    .child(div().p_3().child(Button::new("add").disabled(self.saving || self.receiving.is_some() || self.paying.is_some()).primary().w_full().label("Add account").on_click(cx.listener(|this,_,window,cx|this.add(window,cx)))))
                     .child(uniform_list("profiles",rows.len(),move |range,_,cx|{
                         range.map(|i|{
                             let shell=shell.clone();
