@@ -1,6 +1,7 @@
 use super::*;
+use crate::backend::Kind;
 
-fn amount(raw: &str, scale: usize, unit: &str, base: &str) -> String {
+pub(super) fn amount(raw: &str, scale: usize, unit: &str, base: &str) -> String {
     if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
         return "Invalid saved amount".into();
     }
@@ -52,7 +53,7 @@ fn shows_milliseconds_as_utc() {
     }
 }
 
-fn native(raw: &str, family: Family, hype: bool) -> String {
+pub(super) fn native(raw: &str, family: Family, hype: bool) -> String {
     match family {
         Family::Bitcoin => amount(raw, 8, "BTC", "sat"),
         Family::Evm => amount(raw, 18, if hype { "HYPE" } else { "ETH" }, "wei"),
@@ -61,7 +62,7 @@ fn native(raw: &str, family: Family, hype: bool) -> String {
     }
 }
 
-fn coverage(r: &Record) -> String {
+pub(super) fn coverage(r: &Record) -> String {
     let point = match &r.observation {
         None => "No observation is stored".to_string(),
         Some(o) => match &o.height {
@@ -149,10 +150,10 @@ fn activity(entry: &Entry, hype: bool) -> String {
     }
 }
 
-fn label(
+pub(super) fn label(
     id: impl Into<gpui_kit::ElementId>,
     text: String,
-) -> impl IntoElement + Styled + StyledExt {
+) -> impl IntoElement + StyledExt {
     div()
         .id(id)
         .role(Role::Label)
@@ -183,6 +184,7 @@ impl Shell {
     pub(super) fn load_account(&mut self, p: &Profile, cx: &mut Context<Self>) {
         self.account = None;
         self.receiving = None;
+        self.paying = None;
         self.activity = false;
         self.entry = None;
         let (Ok(backend), Some(file)) = (&self.backend, &self.file) else {
@@ -261,6 +263,9 @@ impl Shell {
     pub(super) fn detail(&self, p: &Profile, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let network = format!("{} {}", chain(&p.chain), p.network);
         let key = (p.name.clone(), self.family);
+        if let Some(view) = &self.paying {
+            return view.render(p, self.family, &self.settings[&key], cx);
+        }
         if let Some(view) = &self.receiving {
             return view.render(p, self.family, self.settings.get(&key), cx);
         }
@@ -429,6 +434,33 @@ impl Shell {
                         .text_lg()
                         .font_semibold(),
                     );
+                    let kind = match self.family {
+                        Family::Bitcoin => Kind::Bitcoin,
+                        Family::Evm => Kind::Native,
+                        Family::Solana => Kind::Sol,
+                        Family::Core => Kind::Spot,
+                    };
+                    if kind.supported(p, self.family) && !self.saving {
+                        let mut actions = div().flex().gap_2().flex_shrink_0().child(
+                            Button::new("pay")
+                                .small()
+                                .label("Pay")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.pay(kind, None, window, cx)
+                                })),
+                        );
+                        if Kind::Deposit.supported(p, self.family) {
+                            actions = actions.child(
+                                Button::new("deposit")
+                                    .small()
+                                    .label("Deposit to HyperCore")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.pay(Kind::Deposit, None, window, cx)
+                                    })),
+                            );
+                        }
+                        body = body.child(actions);
+                    }
                     if let Some(escrow) = &s.escrow {
                         body = body.child(label(
                             "escrow",
@@ -481,6 +513,27 @@ impl Shell {
                         .border_color(cx.theme().border)
                         .pt_3(),
                     );
+                    let kind = if self.family == Family::Solana {
+                        Kind::Spl
+                    } else {
+                        Kind::Erc20
+                    };
+                    if !self.saving
+                        && account.snapshot.is_some()
+                        && kind.supported(p, self.family)
+                        && t.identity().is_some()
+                    {
+                        body = body.child(
+                            div().flex().flex_shrink_0().child(
+                                Button::new(("pay-token", i))
+                                    .small()
+                                    .label(format!("Pay {}", t.id))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.pay(kind, Some(i), window, cx)
+                                    })),
+                            ),
+                        );
+                    }
                 }
             }
         }

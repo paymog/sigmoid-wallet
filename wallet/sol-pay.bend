@@ -12,6 +12,7 @@ import ../sol/message.bend as M
 import ../input.bend as Input
 import ../decoding.bend as D
 import bend-kit-json@0.7.3.3/json.bend as Json
+import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
 import bend-kit-int@0.2.0.0/int.bend as Int
 
 def read_flag(value: Maybe<&1, Json.Val>) -> IO(Bool):
@@ -75,8 +76,11 @@ def budget(+db: U32, +node: Core.Node, payer: String, message: String, value: Ma
     Input.check(Budget.budget(value, total, bill, limit), "Solana fee exceeds cap or insufficient lamports")
     review(fees, quote)
 
+def simulation(extra: List<&1, Bytes.Bytes & Json.Val>) -> Json.Val:
+  Json.Obj{(Json.utf8("encoding"), W.string("base64")) <> (Json.utf8("sigVerify"), Json.Flag{False{}}) <> (Json.utf8("replaceRecentBlockhash"), Json.Flag{False{}}) <> (Json.utf8("commitment"), W.string("finalized")) <> extra}
+
 def simulate(db: U32, node: Core.Node, raw: String) -> IO(Unit):
-  options : Json.Val = Json.Obj{[(Json.utf8("encoding"), W.string("base64")), (Json.utf8("sigVerify"), Json.Flag{False{}}), (Json.utf8("replaceRecentBlockhash"), Json.Flag{False{}}), (Json.utf8("commitment"), W.string("finalized"))]}
+  options : Json.Val = simulation([])
   do IO<Unit>:
     reply : Json.Val <- Rpc.get(node, "simulateTransaction", [W.string(raw), options])
     ok : String <- Store.scalar(db, "SELECT CASE WHEN json_type(?1,'$.value.err')='null' AND coalesce(json_type(?1,'$.value.replacementBlockhash'),'null')='null' THEN 'ok' ELSE 'failed' END", [Rpc.json(reply)])

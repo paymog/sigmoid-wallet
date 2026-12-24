@@ -54,6 +54,7 @@
         "receive",
         "restore",
         "sol-prepare",
+        "sol-preview",
         "sol-status",
         "sol-submit",
         "sol-sync",
@@ -62,6 +63,7 @@
         "status",
         "submit-plan",
         "sync",
+        "units",
         "validate-return"
       ]
     },
@@ -374,6 +376,7 @@
         "watch": "sol-sync",
         "sync": "sol-sync",
         "prepare": "sol-prepare",
+        "preview": "sol-preview",
         "export": "sol-prepare",
         "submit": "sol-submit",
         "status": "sol-status",
@@ -401,6 +404,7 @@
         "watch": "sol-token",
         "sync": "sol-sync",
         "prepare": "sol-token-prepare",
+        "preview": "sol-preview",
         "export": "sol-token-prepare",
         "submit": "sol-submit",
         "status": "sol-status",
