@@ -207,7 +207,7 @@ Quantities in `result` are decimal strings. The nested preview report uses numbe
 
 ### Open a wallet in the desktop app
 
-The macOS app manages public accounts and sends payments you sign elsewhere. It cannot sign. To build it, use macOS 15 or newer, Rust 1.100 or newer, Bend and the Xcode command line tools. Use Homebrew to install `openssl@3` for plan identities, `secp256k1` for Bitcoin imports and `libsodium` for SPL token accounts. No signed release exists yet.
+The macOS app manages public accounts and sends payments you sign elsewhere. It cannot sign. To build it, use an Apple silicon Mac with macOS 15 or newer, Rust 1.100 or newer, Bend and the Xcode command line tools. The build downloads and checks OpenSSL, libsecp256k1 and libsodium, then links them into the helpers. You do not need Homebrew to run the app. The library overrides for the standalone CLIs do not apply. No signed release exists yet.
 
 ```sh
 bash desktop/bundle.sh && \
