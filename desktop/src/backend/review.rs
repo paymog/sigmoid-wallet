@@ -1,6 +1,8 @@
 use super::*;
 mod exchange;
 pub use exchange::*;
+mod submit;
+pub use submit::*;
 
 #[derive(Deserialize)]
 struct Plans {
@@ -9,8 +11,8 @@ struct Plans {
 
 #[derive(Clone, Deserialize, PartialEq)]
 pub struct Plan {
-    identity: String,
-    name: String,
+    pub identity: String,
+    pub name: String,
     profile: String,
     chain: String,
     network: String,
@@ -126,10 +128,18 @@ impl Review {
     }
 
     pub fn may_export(&self, current_identity: &str) -> bool {
+        self.allowed(current_identity, false)
+    }
+
+    pub fn allowed(&self, current_identity: &str, retry: bool) -> bool {
         self.identity() == current_identity
             && self.preview.identity == current_identity
             && self.preview.binding != "mismatch"
-            && self.facts.plan.state == "prepared"
+            && if retry {
+                matches!(self.facts.plan.state.as_str(), "missing" | "attempting")
+            } else {
+                self.facts.plan.state == "prepared"
+            }
             && !self.facts.checks.is_empty()
             && self
                 .facts
@@ -154,14 +164,17 @@ fn identifier(name: &str) -> bool {
 }
 
 impl Backend {
-    pub fn plans(&self, db: &Path, profile: &Profile) -> Result<Vec<String>, Error> {
+    pub fn payments(&self, db: &Path, profile: &Profile) -> Result<Vec<Outcome>, Error> {
         let names = self
-            .query::<Plans>(db, Query::Plans, Some(&profile.name))?
+            .query::<Plans>(db, Query::Payments, Some(&profile.name))?
             .plans;
         if !names.iter().all(|s| identifier(s)) {
             return Err(Error::Contract("Invalid saved plan name.".into()));
         }
-        Ok(names)
+        names
+            .iter()
+            .map(|name| self.outcome(db, profile, name))
+            .collect()
     }
 
     pub fn review(
@@ -174,8 +187,7 @@ impl Backend {
     ) -> Result<Review, Error> {
         let changed = || {
             Error::Contract(
-                "The plan changed. Return to saved plans and review it again. Export blocked."
-                    .into(),
+                "The plan changed. Return to Payments and review it again. Export blocked.".into(),
             )
         };
         let facts: Facts = self.query(db, Query::Review, Some(name))?;

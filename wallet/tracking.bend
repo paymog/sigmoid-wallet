@@ -22,7 +22,10 @@ def record(+db: U32, +name: String) -> IO(Unit):
   do IO<Unit>:
     Store.execute(db, "CREATE TABLE IF NOT EXISTS tracked(name TEXT,txid TEXT,inputs TEXT,prior INTEGER,depth INTEGER,pool INTEGER,rival TEXT,confirmed INTEGER,PRIMARY KEY(name,txid))", [])
     schema(db)
-    Store.execute(db, "INSERT OR IGNORE INTO tracked SELECT p.name,s.txid,json_group_array(json_object('txid',r.txid,'vout',r.vout)),0,0,0,'',0 FROM submissions s JOIN plans p ON p.id=s.plan JOIN reservations r ON r.plan=p.id WHERE p.name=? GROUP BY p.id", [name])
+    Store.execute(db, "CREATE TABLE IF NOT EXISTS replacements(parent TEXT,child TEXT PRIMARY KEY)", [])
+    Store.execute(db, "WITH RECURSIVE roots(id,root) AS (SELECT id,id FROM plans WHERE name=? UNION SELECT id,parent FROM roots JOIN replacements ON child=root), " ++
+      "inputs AS (SELECT plan,txid,vout FROM reservations UNION ALL SELECT plan,txid,vout FROM settled) " ++
+      "INSERT OR IGNORE INTO tracked SELECT p.name,s.txid,json_group_array(json_object('txid',r.txid,'vout',r.vout)),0,0,0,'',0 FROM submissions s JOIN plans p ON p.id=s.plan JOIN roots f ON f.id=p.id JOIN inputs r ON r.plan=f.root GROUP BY p.id", [name])
     Store.execute(db, "UPDATE tracked SET prior=prior OR depth>0,depth=0,pool=0,rival='',confirmed=0 WHERE name=?", [name])
     Store.execute(db, "INSERT INTO tracked SELECT ?,txid,doc->'$.decoded.vin',0,doc->>'confirmations',(doc->>'confirmations')=0,'',0 FROM observed WHERE true ON CONFLICT(name,txid) DO UPDATE SET depth=excluded.depth,pool=excluded.pool", [name])
     Store.execute(db, "UPDATE tracked AS t SET (rival,confirmed)=(SELECT spender,(o.doc->>'confirmations')>0 FROM json_each(t.inputs) i JOIN spends s ON s.prev=i.value->>'txid' AND s.idx=i.value->>'vout' JOIN observed o ON o.txid=s.spender WHERE s.spender<>t.txid ORDER BY 2 DESC,1 LIMIT 1) WHERE name=? AND depth=0 AND pool=0", [name])

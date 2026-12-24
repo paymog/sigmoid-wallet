@@ -46,6 +46,7 @@ def send(decision: R.Decision, +db: U32, +id: String, +node: Core.Node) -> IO(St
     case R.Post{R.Saved{_, _, hash, raw}}:
       do IO<String>:
         version : String <- Store.scalar(db, "SELECT CAST(data_version AS TEXT) FROM pragma_data_version", [])
+        Store.execute(db, "UPDATE evm_plans SET state='prepared' WHERE id=?", [id])
         Store.execute(db, "COMMIT", [])
         Store.execute(db, "BEGIN IMMEDIATE", [])
         current : String <- Store.scalar(db, "SELECT CAST(data_version AS TEXT) FROM pragma_data_version", [])
@@ -91,7 +92,7 @@ def active(+mode: A.Mode, +db: U32, node: Core.Node, +id: String, +hash: String,
     raw : String <- Store.scalar(db, "SELECT coalesce(max(signed),'') FROM evm_attempts WHERE plan=?", [id])
     observation : R.Observation = Bool.pick(R.Observation, eligible, R.Missing{check}, R.Known{"pending"})
     +state : String <- send(R.decide(observation, submit, R.Saved{sender, nonce, hash, raw}), db, id, node)
-    Store.execute(db, "UPDATE evm_plans SET state=CASE WHEN id=?1 THEN ?2 WHEN id IN (SELECT id FROM family WHERE instr(?3,txid)>0) THEN 'pending' ELSE 'missing' END WHERE id IN (SELECT id FROM family WHERE txid IS NOT NULL)", [id, state, pool])
+    Store.execute(db, "UPDATE evm_plans SET state=CASE WHEN id=?1 THEN ?2 WHEN id IN (SELECT id FROM family WHERE instr(?3,txid)>0) THEN 'pending' ELSE 'prepared' END WHERE id IN (SELECT id FROM family WHERE txid IS NOT NULL)", [id, state, pool])
     Store.finish(db)
     +extra : String = Bool.pick(String, String.eq(state, "submitted") || String.is_empty(pool) || String.eq(pool, " " ++ hash), "", "; pending" ++ pool)
     caveat : String = Bool.pick(String, hyper && String.eq(state, "missing"), "; pending pool unknown", "")

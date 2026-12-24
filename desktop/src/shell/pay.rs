@@ -21,7 +21,7 @@ pub(super) struct View {
     loading: Option<Task<()>>,
 }
 
-fn input(window: &mut Window, cx: &mut Context<Shell>) -> Text {
+pub(super) fn input(window: &mut Window, cx: &mut Context<Shell>) -> Text {
     let field = cx.new(|cx| InputState::new(window, cx));
     cx.subscribe_in(
         &field,
@@ -43,6 +43,53 @@ fn input(window: &mut Window, cx: &mut Context<Shell>) -> Text {
 }
 
 impl Shell {
+    pub(super) fn prepare_again(
+        &mut self,
+        review: &crate::backend::Review,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reviewing = None;
+        let row = &review.facts.outputs[0];
+        let token = self
+            .account
+            .as_ref()
+            .and_then(|a| a.as_ref().ok())
+            .and_then(|a| {
+                a.tokens.iter().position(|t| {
+                    Some(&t.record.asset) == row.asset.id.as_ref()
+                        && Some(&t.id) == row.asset.name.as_ref()
+                        && t.identity().is_some()
+                })
+            });
+        let kind = if row.asset.kind == "native" {
+            Kind::Sol
+        } else {
+            Kind::Spl
+        };
+        let Some(scale) = row
+            .asset
+            .decimals
+            .filter(|_| kind == Kind::Sol || token.is_some())
+        else {
+            self.error = Some("Sync the token before preparing another payment.".into());
+            return;
+        };
+        self.pay(kind, token, window, cx);
+        let Some(view) = &self.paying else {
+            self.error = Some("Sync the account before preparing another payment.".into());
+            return;
+        };
+        let (to, amount) = &view.recipients[0];
+        for (field, value) in [
+            (to, row.to.clone()),
+            (amount, balances::decimal(&row.amount, scale.into())),
+            (&view.cap, balances::decimal(&review.facts.fee.amount, 9)),
+        ] {
+            field.update(cx, |s, cx| s.set_value(value, window, cx));
+        }
+    }
+
     pub(super) fn pay(
         &mut self,
         kind: Kind,

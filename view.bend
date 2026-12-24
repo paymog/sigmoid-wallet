@@ -4,7 +4,7 @@ import ./wallet/result.bend as R
 
 def help() -> String:
   "{\"usage\":\"sigmoid-view --db FILE COMMAND [NAME [ID]]\",\"commands\":[" ++
-  "\"list\",\"plan\",\"plans\",\"preview\",\"review\",\"balance\",\"history\",\"utxos\",\"status\"," ++
+  "\"list\",\"plan\",\"plans\",\"payments\",\"outcome\",\"preview\",\"review\",\"balance\",\"history\",\"utxos\",\"status\"," ++
   "\"evm-show\",\"evm-token-show\",\"sol-show\",\"sol-token-show\",\"hyper-show\",\"tokens\"]}"
 
 def run(args: List<String>) -> IO(Unit):

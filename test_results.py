@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
+from embit.transaction import Transaction, TransactionInput, TransactionOutput, Script
+
 from check import BINARY, PHRASE
 from test_profiles import ETH, PATH
 from test_wallet import wallet
@@ -88,7 +90,7 @@ class Results(unittest.TestCase):
                    'address.bend', 'amount.bend', 'amount-word.bend', 'amount-ratio.bend', 'bitcoin/address.bend',
                    'input.bend', 'policy.bend', 'decoding-json.bend'}
         for folder, modules in {
-            'wallet': 'account evidence fee keypath payment review review-btc',
+            'wallet': 'account evidence fee keypath outcome payment replacement review review-btc settlement status',
             'bitcoin': 'bip32 psbt sighash',
             'btc': 'address funding intent policy spend',
             'evm': 'address deposit encode intent policy review token wire',
@@ -122,9 +124,73 @@ class Results(unittest.TestCase):
         doc = json.loads(proc.stdout, object_pairs_hook=unique, parse_float=reject, parse_constant=reject)
         self.assertEqual(doc, {'version': 1, 'ok': True, 'command': 'help', 'result': doc['result']})
         self.assertIn('sigmoid-view --db FILE', doc['result']['usage'])
-        self.assertCountEqual(doc['result']['commands'], ['list', 'plan', 'plans', 'preview', 'review', 'balance', 'history', 'utxos', 'status',
+        self.assertCountEqual(doc['result']['commands'], ['list', 'plan', 'plans', 'payments', 'outcome', 'preview', 'review', 'balance', 'history', 'utxos', 'status',
                               'evm-show', 'evm-token-show', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
         self.assertEqual(self.db.read_bytes(), before)
+
+    def test_attempts_are_not_unsigned(self):
+        self.result('outcome', 'missing', error='no_plan')
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO profiles VALUES('alice','eth','sepolia',?,?)", (ETH, PATH))
+            db.execute('CREATE TABLE evm_plans(id TEXT PRIMARY KEY,name,sender,raw,state,original,kind)')
+            db.execute("INSERT INTO evm_plans VALUES('rent','alice',?,'0x01','prepared','rent','original')", (ETH.lower(),))
+            db.commit()
+            self.assertEqual(self.result('outcome', 'rent')['outcome'], 'unsent')
+            db.execute('CREATE TABLE evm_attempts(plan,txid,signed)')
+            db.execute("INSERT INTO evm_attempts VALUES('rent',NULL,'bytes')")
+            db.commit()
+            self.result('outcome', 'rent', error='storage')
+            db.execute("UPDATE evm_attempts SET txid='hash'")
+            db.commit()
+            self.assertEqual(self.result('plans', 'alice')['plans'], [])
+            self.assertEqual(self.result('payments', 'alice')['plans'], ['rent'])
+            for state, outcome, actions in [('prepared', 'uncertain', []), ('nonce conflict', 'uncertain', []),
+                                            ('missing', 'uncertain', ['retry', 'speed_up', 'cancel']),
+                                            ('pending', 'submitted', ['speed_up', 'cancel'])]:
+                db.execute('UPDATE evm_plans SET state=?', (state,))
+                db.commit()
+                result = self.result('outcome', 'rent')
+                self.assertEqual((result['outcome'], result['actions']), (outcome, actions))
+            db.execute("UPDATE evm_plans SET state='unknown'")
+            db.commit()
+            self.result('outcome', 'rent', error='storage')
+
+    def test_detached_bitcoin(self):
+        with sqlite3.connect(self.db) as db:
+            db.executescript("""
+                INSERT INTO profiles VALUES('alice','btc','signet','address','path');
+                CREATE TABLE plans(id,name,network,state,psbt,recipients);
+                INSERT INTO plans VALUES('rent','alice','signet','submitted','psbt','outputs');
+                CREATE TABLE submissions(plan,txid);
+                INSERT INTO submissions VALUES('rent','hash');
+                CREATE TABLE tracked(name,txid,inputs,prior,depth,pool,rival,confirmed);
+                INSERT INTO tracked VALUES('alice','hash','[]',0,3,0,NULL,0);
+            """)
+            self.assertEqual(self.result('outcome', 'rent')['detail'], 'Confirmations: 3')
+            db.execute('UPDATE tracked SET prior=1, depth=0')
+            db.commit()
+            detached = self.result('outcome', 'rent')
+            self.assertEqual((detached['outcome'], detached['actions']), ('uncertain', []))
+            db.execute('UPDATE tracked SET pool=1')
+            db.commit()
+            self.assertEqual(self.result('outcome', 'rent')['outcome'], 'submitted')
+            recipient = TransactionOutput(10000, Script(b'\x00\x14' + bytes(20)))
+            change = TransactionOutput(20000, Script(b'\x00\x14' + bytes([1]) * 20))
+            db.execute('UPDATE plans SET recipients=?', (recipient.serialize().hex(),))
+            db.execute('CREATE TABLE checked(plan,raw)')
+            for sequence, outputs, actions in [(0xfffffffd, [recipient], []),
+                                               (0xffffffff, [recipient, change], []),
+                                               (0xfffffffd, [recipient, change], ['bump'])]:
+                tx = Transaction(vin=[TransactionInput(bytes(32), 0, sequence=sequence)], vout=outputs)
+                db.execute('DELETE FROM checked')
+                db.execute("INSERT INTO checked VALUES('rent',?)", (tx.serialize().hex(),))
+                db.commit()
+                self.assertEqual(self.result('outcome', 'rent')['actions'], actions)
+            db.execute("UPDATE tracked SET pool=0,rival='other',confirmed=1")
+            db.commit()
+            loser = self.result('outcome', 'rent')
+            self.assertEqual(loser['outcome'], 'replaced')
+            self.assertIn('other', loser['detail'])
 
     def test_preview(self):
         self.result('preview', 'unknown', error='no_plan')

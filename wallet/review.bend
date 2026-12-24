@@ -22,17 +22,19 @@ import ../hype/intent.bend as Hyper
 def optional(ok: Bool, sql: String) -> String:
   Bool.pick(String, ok, " UNION ALL SELECT id FROM " ++ sql, "")
 
-def plans(+db: U32, name: String) -> IO(String):
+def plans(+db: U32, name: String, +command: String) -> IO(String):
   do IO<String>:
-    +t : String <- R.scalar(db, "plans", "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
-    evm : String = Bool.pick(String, Plan.has(t, "evm_attempts"), " AND NOT EXISTS(SELECT 1 FROM evm_attempts WHERE plan=e.id)", "")
-    sol : String = Bool.pick(String, Plan.has(t, "sol_attempts"), " AND NOT EXISTS(SELECT 1 FROM sol_attempts WHERE plan=s.id)", "")
+    +t : String <- R.scalar(db, command, "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
+    +unsigned : Bool = String.eq(command, "plans")
+    +prepared : String = Bool.pick(String, unsigned, " AND state='prepared'", "")
+    evm : String = Bool.pick(String, unsigned && Plan.has(t, "evm_attempts"), " AND NOT EXISTS(SELECT 1 FROM evm_attempts WHERE plan=e.id)", "")
+    sol : String = Bool.pick(String, unsigned && Plan.has(t, "sol_attempts"), " AND NOT EXISTS(SELECT 1 FROM sol_attempts WHERE plan=s.id)", "")
     sql : String = "SELECT json_object('plans',json_group_array(id)) FROM (SELECT '' AS id WHERE 0 AND ?1 IS NULL" ++
-      optional(Plan.has(t, "plans"), "plans WHERE name=?1 AND state='prepared'") ++
-      optional(Plan.has(t, "evm_plans"), "evm_plans e WHERE name=?1 AND state='prepared'" ++ evm) ++
+      optional(Plan.has(t, "plans"), "plans WHERE name=?1" ++ prepared) ++
+      optional(Plan.has(t, "evm_plans"), "evm_plans e WHERE name=?1" ++ prepared ++ evm) ++
       optional(Plan.has(t, "sol_plans"), "sol_plans s WHERE name=?1" ++ sol) ++
-      optional(Plan.has(t, "hyper_plans"), "hyper_plans JOIN profiles USING(network) WHERE name=?1 AND chain='hype' AND lower(address)=sender AND state='prepared'") ++ " ORDER BY id)"
-    R.scalar(db, "plans", sql, [name])
+      optional(Plan.has(t, "hyper_plans"), "hyper_plans JOIN profiles USING(network) WHERE name=?1 AND chain='hype' AND lower(address)=sender" ++ prepared) ++ " ORDER BY id)"
+    R.scalar(db, command, sql, [name])
 
 def accept(-X: Data, result: Result<&2, &2, String, X>) -> IO(X):
   match result:
@@ -149,7 +151,9 @@ def render(saved: Plan.Saved, db: U32) -> IO(String):
   do IO<String>:
     R.require(valid, "review", "storage", "Invalid saved account or network")
     details : String <- decode(String.eq(family, "hypercore"), String.eq(family, "bitcoin"), String.eq(family, "evm"), db, profile, plan, hash, path)
-    return "{\"identity\":" ++ R.quote(identity) ++ ",\"chain\":" ++ R.quote(chain) ++ ",\"network\":" ++ R.quote(network) ++ ",\"profile\":" ++ R.quote(profile) ++ ",\"name\":" ++ R.quote(name) ++ ",\"state\":" ++ R.quote(state) ++ details ++ Bitcoin.wallet("Plan is still unsigned", String.eq(state, "prepared")) ++ "]}"
+    repeat : Bool = String.eq(state, "missing") || (String.eq(family, "bitcoin") && String.eq(state, "attempting"))
+    status : String = Bool.pick(String, repeat, Bitcoin.check("Only retry the same signed payment", "wallet", "unknown"), Bitcoin.wallet("Plan is still unsigned", String.eq(state, "prepared")))
+    return "{\"identity\":" ++ R.quote(identity) ++ ",\"chain\":" ++ R.quote(chain) ++ ",\"network\":" ++ R.quote(network) ++ ",\"profile\":" ++ R.quote(profile) ++ ",\"name\":" ++ R.quote(name) ++ ",\"state\":" ++ R.quote(state) ++ details ++ status ++ "]}"
 
 def review(+db: U32, id: String) -> IO(String):
   do IO<String>:

@@ -197,7 +197,13 @@ fn line(bytes: &[u8]) -> Option<&str> {
 }
 
 impl Backend {
-    fn units(&self, field: &str, kind: &str, scale: &str, text: &str) -> Result<String, Error> {
+    pub(super) fn units(
+        &self,
+        field: &str,
+        kind: &str,
+        scale: &str,
+        text: &str,
+    ) -> Result<String, Error> {
         let mut cmd = Command::new(&self.wallet);
         cmd.args(["units", kind, scale, text]);
         let result = run(cmd, Wait::Deadline(self.timeout))?;
@@ -253,6 +259,14 @@ impl Backend {
         Ok(())
     }
 
+    pub(super) fn unused(&self, db: &Path, plan: &str) -> Result<(), Error> {
+        match self.query::<serde_json::Value>(db, Query::Plan, Some(plan)) {
+            Err(Error::Refused { code, .. }) if code == "no_plan" => Ok(()),
+            Ok(_) => Err(Error::Write("That plan name is already in use.".into())),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn prepare(
         &self,
         db: &Path,
@@ -280,11 +294,7 @@ impl Backend {
                 "The account changed. Reload the wallet.".into(),
             ));
         }
-        match self.query::<serde_json::Value>(db, Query::Plan, Some(&plan)) {
-            Err(Error::Refused { code, .. }) if code == "no_plan" => (),
-            Ok(_) => return Err(Error::Write("That plan name is already in use.".into())),
-            Err(e) => return Err(e),
-        }
+        self.unused(db, &plan)?;
         let mut cmd = Command::new(&self.wallet);
         cmd.arg("--db")
             .arg(database(db)?)

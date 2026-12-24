@@ -4,10 +4,14 @@ use balances::{amount, label, native};
 use std::time::{SystemTime, UNIX_EPOCH};
 mod exchange;
 use exchange::Exchange;
+mod submit;
+use crate::backend::Outcome;
+use submit::Status;
 
 pub(super) enum View {
     Loading,
-    Plans(Vec<String>),
+    Plans(Vec<Outcome>),
+    Status(Box<Status>),
     Payment(String, Box<Review>, Box<Exchange>),
     Refused(Error),
 }
@@ -41,7 +45,7 @@ impl Shell {
                 Some(name) => backend
                     .review(&file, &profile, &name, expected.as_deref(), port.as_deref())
                     .map(|review| View::Payment(name, Box::new(review), Box::default())),
-                None => backend.plans(&file, &profile).map(View::Plans),
+                None => backend.payments(&file, &profile).map(View::Plans),
             }
         });
         self.snapshot_load = Some(cx.spawn(async move |this, cx| {
@@ -250,7 +254,7 @@ impl View {
             .flex()
             .flex_col()
             .gap_3();
-        let mut title = format!("Saved plans · {}", p.name);
+        let mut title = format!("Payments · {}", p.name);
         match self {
             Self::Loading => body = body.child(Spinner::new()),
             Self::Refused(e) => {
@@ -258,50 +262,74 @@ impl View {
                     div()
                         .id("refused")
                         .role(Role::Alert)
-                        .aria_label(format!("Export blocked. {e}"))
+                        .aria_label(e.to_string())
                         .test_support()
-                        .child(Alert::error("review-error", e.to_string()).title("Export blocked")),
+                        .child(
+                            Alert::error("review-error", e.to_string()).title("Check the payment"),
+                        ),
                 )
+            }
+            Self::Status(s) => {
+                title = format!(
+                    "{} · {} · {}",
+                    s.saved.name,
+                    p.name,
+                    network_name(p, s.saved.family(p))
+                );
+                body = body.child(s.render(&settings[&(p.name.clone(), s.saved.family(p))], p, cx));
             }
             Self::Plans(names) => {
                 if names.is_empty() {
-                    body = body.child(label(
-                        "no-plans",
-                        "No unsigned plans for this account.".into(),
-                    ));
+                    body = body.child(label("no-plans", "No payments for this account.".into()));
                 }
-                for (i, name) in names.iter().enumerate() {
-                    let name = name.clone();
-                    body = body.child(
-                        Button::new(("review", i))
-                            .label(format!("Review {name}"))
-                            .flex_shrink_0()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let State::Ready(rows) = &this.state else {
-                                    return;
-                                };
-                                let p = &rows[this.chosen];
-                                let family = if p.chain == "sol" {
-                                    Family::Solana
-                                } else {
-                                    Family::Evm
-                                };
-                                if p.chain != "btc" {
-                                    this.settings
-                                        .entry((p.name.clone(), family))
-                                        .or_insert_with(|| {
-                                            Settings::new(p, family, "", window, cx)
-                                        });
-                                }
-                                this.review(Some(name.clone()), None, cx);
-                            })),
-                    );
+                for (i, item) in names.iter().enumerate() {
+                    let name = item.name.clone();
+                    let review = name.clone();
+                    body =
+                        body.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .flex_shrink_0()
+                                .child(div().flex_1().child(label(
+                                    ("payment", i),
+                                    format!("{name} · {}", item.outcome),
+                                )))
+                                .when(item.outcome == "unsent", |d| {
+                                    d.child(
+                                        Button::new(("review", i))
+                                            .label(format!("Review {review}"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.payment_settings(window, cx);
+                                                this.review(Some(review.clone()), None, cx);
+                                            })),
+                                    )
+                                })
+                                .child(Button::new(("status", i)).label("Status").on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.payment_settings(window, cx);
+                                        this.open_status(name.clone(), cx);
+                                    }),
+                                )),
+                        );
                 }
             }
             Self::Payment(name, r, exchange) => {
                 title = format!("Review · {} · {}", p.name, network_name(p, r.family));
-                let allowed = r.may_export(r.identity());
-                let status = if exchange.signatures.signed.is_some() {
+                let allowed = r.allowed(r.identity(), exchange.retry);
+                if exchange.confirming {
+                    title = format!("Confirm · {} · {}", p.name, network_name(p, r.family));
+                }
+                let status = if exchange.confirming {
+                    "Check every detail before you confirm."
+                } else if exchange.retry {
+                    if exchange.signatures.signed.is_some() {
+                        "The original signed payment is ready to retry."
+                    } else {
+                        "Import the same signed file to retry."
+                    }
+                } else if exchange.signatures.signed.is_some() {
                     "Signatures match this plan. Nothing was sent."
                 } else if exchange.signatures.progress.is_some() {
                     "More signatures are needed. Nothing was sent."
@@ -316,7 +344,7 @@ impl View {
                         .text_lg()
                         .when(!allowed, |s| s.text_color(cx.theme().danger)),
                 );
-                if allowed {
+                if allowed && !exchange.confirming {
                     body = body.child(exchange.render(cx));
                 }
                 let hype = p.chain == "hype";
@@ -389,13 +417,43 @@ impl View {
                     .child(simulation(
                         r,
                         p,
-                        settings.get(&(p.name.clone(), r.family)),
+                        settings
+                            .get(&(p.name.clone(), r.family))
+                            .filter(|_| !exchange.confirming && !exchange.retry),
                         cx,
                     ))
                     .child(label(
                         "identity",
                         format!("Plan identity\n{}", r.identity()),
                     ));
+                if exchange.confirming {
+                    let node = &settings[&(p.name.clone(), r.family)];
+                    body = body.child(node.port_field());
+                    if r.family == Family::Bitcoin {
+                        body = body.child(node.cookie_field(cx));
+                    }
+                    body = body.child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .flex_shrink_0()
+                            .child(
+                                Button::new("cancel-send")
+                                    .label("Go back")
+                                    .on_click(cx.listener(Shell::cancel_payment)),
+                            )
+                            .child(
+                                Button::new("confirm-send")
+                                    .label(if exchange.retry {
+                                        "Confirm retry"
+                                    } else {
+                                        "Confirm payment"
+                                    })
+                                    .primary()
+                                    .on_click(cx.listener(Shell::send_payment)),
+                            ),
+                    );
+                }
             }
         }
         div()
@@ -412,7 +470,9 @@ impl View {
                     .child(div().flex_1().font_semibold().text_lg().child(title))
                     .when_some(
                         match self {
-                            Self::Payment(name, _, _) => Some(name.clone()),
+                            Self::Payment(name, _, e) if !e.confirming && !e.retry => {
+                                Some(name.clone())
+                            }
                             _ => None,
                         },
                         |header, name| {

@@ -305,7 +305,7 @@ impl Shell {
         if self.saving && self.cancel.is_none() {
             return message(
                 "saving",
-                if self.paying.is_some() {
+                if self.paying.is_some() || self.reviewing.is_some() {
                     "Updating payment"
                 } else {
                     "Saving account"

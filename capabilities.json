@@ -12,6 +12,8 @@
         "history",
         "hyper-show",
         "list",
+        "outcome",
+        "payments",
         "plan",
         "plans",
         "preview",
@@ -26,7 +28,7 @@
     "cli-wallet": {
       "asset": "sigmoid-wallet",
       "signs": false,
-      "limits": ["Only a person can retry a submission with the existing chain commands. The guarded form requires a prepared plan."],
+      "limits": ["A first submission requires a prepared plan. Only an explicit --retry with the same signed payment can repeat an eligible attempt. HyperCore cannot retry."],
       "commands": [
         "broadcast",
         "bump",

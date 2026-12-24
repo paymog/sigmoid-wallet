@@ -26,7 +26,8 @@ struct Validation {
     identity: String,
     signed: bool,
     state: String,
-    submitted: bool,
+    txid: String,
+    submitted: serde_json::Value,
     confirmed: bool,
 }
 
@@ -132,12 +133,97 @@ pub fn filename(path: &Path) -> String {
     }
 }
 
+impl Validation {
+    fn valid(&self, plan: &Plan) -> bool {
+        self.identity == plan.identity
+            && self.signed
+            && self.state == plan.state
+            && if plan.state == "prepared" {
+                self.submitted == false
+            } else {
+                self.submitted.is_null()
+            }
+            && !self.confirmed
+    }
+}
+
 impl Backend {
+    pub fn submit(
+        &self,
+        db: &Path,
+        profile: &Profile,
+        plan: &Plan,
+        node: Node,
+        signed: Arc<str>,
+    ) -> Result<(), &'static str> {
+        let retry = plan.state != "prepared";
+        let current = self
+            .review(db, profile, &plan.name, Some(&plan.identity), None)
+            .map_err(|_| CHANGED)?;
+        let allowed = if retry {
+            current.allowed(&plan.identity, true)
+        } else {
+            current.may_export(&plan.identity)
+        };
+        if current.facts.plan != *plan || !allowed {
+            return Err(CHANGED);
+        }
+        let saved = self.outcome(db, profile, &plan.name).map_err(|_| CHANGED)?;
+        if saved.identity != plan.identity
+            || if retry {
+                !saved.allows("retry")
+            } else {
+                saved.outcome != "unsent"
+            }
+        {
+            return Err(CHANGED);
+        }
+        let checked: Validation = self.checked(db, plan, "validate-return", signed.clone())?;
+        if !checked.valid(plan) {
+            return Err(INVALID);
+        }
+        let mut cmd = self.wallet_command(db, "submit-plan")?;
+        cmd.args([
+            "1",
+            &plan.name,
+            &plan.identity,
+            &plan.profile,
+            &plan.network,
+            &node.port,
+        ]);
+        if let Some(cookie) = node.cookie {
+            cmd.arg(cookie);
+        }
+        if retry {
+            cmd.arg("--retry");
+        }
+        let output = run(cmd, Wait::Signed(signed)).map_err(|_| UNKNOWN)?;
+        match decode::<Validation>(output.status.success(), &output.stdout, "submit-plan") {
+            Ok(r)
+                if r.signed
+                    && r.identity == plan.identity
+                    && !r.state.is_empty()
+                    && (current.family == Family::Core) == r.txid.is_empty()
+                    && (current.family == Family::Bitcoin || r.txid == checked.txid)
+                    && (r.submitted == true
+                        || (!r.confirmed
+                            && (r.state == "expired" && r.submitted.is_null()
+                                || r.state == "rejected" && r.submitted == false))) =>
+            {
+                Ok(())
+            }
+            Err(Error::Refused { code, .. }) if code == "usage" || code == "no_plan" => {
+                Err(CHANGED)
+            }
+            _ => Err(UNKNOWN),
+        }
+    }
+
     pub fn current(&self, db: &Path, plan: &Plan) -> Result<Package, &'static str> {
         let current: Package = self
             .query(db, Query::Plan, Some(&plan.name))
             .map_err(|_| CHANGED)?;
-        if current.plan != *plan || plan.state != "prepared" {
+        if current.plan != *plan {
             return Err(CHANGED);
         }
         Ok(current)
@@ -157,6 +243,9 @@ impl Backend {
         plan: &Plan,
         multi: bool,
     ) -> Result<(Package, Option<Progress>), &'static str> {
+        if plan.state != "prepared" {
+            return Err(CHANGED);
+        }
         let package = self.current(db, plan)?;
         if plan.chain == "btc" {
             let mut cmd = self.wallet_command(db, "export-device")?;
@@ -192,6 +281,9 @@ impl Backend {
             &plan.profile,
             &plan.network,
         ]);
+        if plan.state != "prepared" {
+            cmd.arg("--retry");
+        }
         let output =
             run(cmd, Wait::Signed(input)).map_err(|_| "The wallet could not check the file.")?;
         decode(output.status.success(), &output.stdout, command).map_err(|error| match error {
@@ -305,12 +397,7 @@ impl Backend {
                 e
             }
         })?;
-        if reply.identity != plan.identity
-            || reply.state != "prepared"
-            || !reply.signed
-            || reply.submitted
-            || reply.confirmed
-        {
+        if !reply.valid(plan) {
             return Err(INVALID);
         }
         next.signed = Some(signed);

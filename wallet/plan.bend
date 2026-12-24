@@ -53,7 +53,7 @@ def query(family: String, +tables: String, command: String, id: String) -> IO(St
   match family:
     case "bitcoin":
       +tracked = has(tables, "submissions") && has(tables, "tracked")
-      state = Bool.pick(String, tracked, "CASE WHEN depth>0 THEN 'mined' WHEN coalesce(rival,'')<>'' THEN CASE WHEN confirmed THEN 'conflicted' ELSE 'replaced' END ELSE b.state END", "b.state")
+      state = Bool.pick(String, tracked, "CASE WHEN depth>0 THEN 'mined' WHEN coalesce(rival,'')<>'' THEN CASE WHEN confirmed THEN 'conflicted' ELSE 'replaced' END WHEN pool=1 AND b.state='attempting' THEN 'pending' ELSE b.state END", "b.state")
       joins = Bool.pick(String, tracked, " LEFT JOIN submissions s ON s.plan=b.id LEFT JOIN tracked t ON t.name=b.name AND t.txid=s.txid", "")
       IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",b.psbt,'' FROM plans b JOIN profiles p USING(name,network)" ++ joins ++ " WHERE b.id=? AND p.chain='btc'")
     case "evm":

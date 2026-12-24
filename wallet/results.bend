@@ -1,5 +1,6 @@
 import Base
 import ./plan.bend as Plan
+import ./outcome.bend as Outcome
 import ./preview-read.bend as Preview
 import ./review.bend as Review
 import ./queries.bend as Q
@@ -47,15 +48,24 @@ def report(db: U32, command: String) -> IO(String):
       IO.pure(String, other)
 
 def plan_command(+command: String) -> Bool:
-  String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review")
+  String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") || String.eq(command, "outcome")
+
+def account_command(+command: String) -> Bool:
+  String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments")
+
+def payment(review: Bool, plan: Bool, outcome: Bool, db: U32, id: String) -> IO(String):
+  match review plan outcome:
+    case True{} _ _: Review.review(db, id)
+    case _ True{} _: Plan.export(db, id)
+    case _ _ True{}: Outcome.run(db, id)
+    case _ _ _: Preview.run(db, id)
 
 def select(plan: Bool, token: Bool, frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match plan token values:
     case True{} _ Con{+id, Nil{}}:
-      Bool.pick(Unit -> IO(String), String.eq(command, "review"), _ => Review.review(db, id), _ =>
-        Bool.pick(Unit -> IO(String), String.eq(command, "plan"), _ => Plan.export(db, id), _ => Preview.run(db, id))(Unit{}))(Unit{})
+      payment(String.eq(command, "review"), String.eq(command, "plan"), String.eq(command, "outcome"), db, id)
     case _ True{} Con{+name, Nil{}}:
-      Bool.pick(Unit -> IO(String), String.eq(command, "plans"), _ => Review.plans(db, name), _ => tokens(db, name))(Unit{})
+      Bool.pick(Unit -> IO(String), String.eq(command, "tokens"), _ => tokens(db, name), _ => Review.plans(db, name, command))(Unit{})
     case _ _ Con{+name, rest}:
       do IO<String>:
         R.snapshot(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, command, name, sync(command))
@@ -73,9 +83,9 @@ def empty(plan: Bool, command: String, values: List<&2, String>) -> IO(String):
 def snapshot(version: String, db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match version:
     case "1":
-      select(plan_command(command), String.eq(command, "tokens") || String.eq(command, "plans"), False{}, db, command, values)
+      select(plan_command(command), account_command(command), False{}, db, command, values)
     case "1f":
-      select(plan_command(command), String.eq(command, "tokens") || String.eq(command, "plans"), True{}, db, command, values)
+      select(plan_command(command), account_command(command), True{}, db, command, values)
     case "0":
       empty(plan_command(command), command, values)
     case _:
@@ -114,7 +124,8 @@ def valid(args: List<&2, String>, arity: U32) -> Bool:
       False{}
 
 def arity(+command: String) -> U32:
-  single = String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") ||
+  single = String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments") || String.eq(command, "outcome") ||
+           String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") ||
            String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
            String.eq(command, "evm-show") || String.eq(command, "sol-show") || String.eq(command, "hyper-show")
   pair = String.eq(command, "status") || String.eq(command, "evm-token-show") || String.eq(command, "sol-token-show")

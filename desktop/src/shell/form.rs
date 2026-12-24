@@ -142,12 +142,15 @@ impl Shell {
                 && let Some(path) = paths.into_iter().next()
             {
                 let _ = this.update(cx, |this, cx| {
-                    let slot =
-                        if this.configuring || this.receiving.is_some() || this.paying.is_some() {
-                            this.current_settings().map(|s| &mut s.cookie)
-                        } else {
-                            this.form.as_mut().map(|f| &mut f.cookie)
-                        };
+                    let slot = if this.configuring
+                        || this.receiving.is_some()
+                        || this.paying.is_some()
+                        || this.reviewing.is_some()
+                    {
+                        this.current_settings().map(|s| &mut s.cookie)
+                    } else {
+                        this.form.as_mut().map(|f| &mut f.cookie)
+                    };
                     if let Some(cookie) = slot {
                         if secret(&path.to_string_lossy()) {
                             *cookie = None;

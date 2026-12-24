@@ -242,7 +242,7 @@ jobs:
       - name: Install Anvil
         if: matrix.suite == 'evm'
         shell: bash
-        run: |
+        run: &install-anvil |
           curl -fsSL https://registry.npmjs.org/@foundry-rs/anvil-linux-amd64/-/anvil-linux-amd64-1.5.1.tgz -o "$RUNNER_TEMP/anvil.tgz"
           test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/anvil.tgz" | openssl base64 -A)" = '17AQOAcW1/iLQ9batoTWNMDp6hcCvh5rH0f5fkEzvsiv50Sq6Q4jyyGB30YEdQnHFkkmmQNKsZz/R1RhuyxJkg=='
           tar -xzf "$RUNNER_TEMP/anvil.tgz" -C "$RUNNER_TEMP" package/bin/anvil
@@ -250,7 +250,7 @@ jobs:
       - name: Install Bitcoin Core
         if: matrix.suite == 'bitcoin'
         shell: bash
-        run: |
+        run: &install-core |
           curl -fsSL --retry 3 https://bitcoincore.org/bin/bitcoin-core-30.2/bitcoin-30.2-x86_64-linux-gnu.tar.gz -o "$RUNNER_TEMP/core.tar.gz"
           echo "6aa7bb4feb699c4c6262dd23e4004191f6df7f373b5d5978b5bcdd4bb72f75d8  $RUNNER_TEMP/core.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/core.tar.gz" -C "$RUNNER_TEMP"
@@ -299,6 +299,10 @@ jobs:
             ~/.cargo/registry
             desktop/target
           key: desktop-linux-1.100.1-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+      - name: Install Anvil for desktop payments
+        run: *install-anvil
+      - name: Install Bitcoin Core for desktop payments
+        run: *install-core
       - name: Test desktop accounts, payments and offline signing
         working-directory: desktop
         run: cargo test --locked -- --include-ignored
