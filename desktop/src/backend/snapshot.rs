@@ -148,6 +148,39 @@ pub fn trusted_block(value: &str) -> bool {
 }
 
 impl Backend {
+    pub fn coins(&self, db: &Path, p: &Profile) -> Result<Vec<Coin>, Error> {
+        let rows: Outputs = self.query(db, Query::Utxos, Some(&p.name))?;
+        let invalid = || Error::Contract("Invalid Bitcoin outputs. Reload the wallet.".into());
+        if rows.record.name != p.name
+            || rows.record.chain != "btc"
+            || rows.record.network != p.network
+            || rows.record.asset != p.asset
+        {
+            return Err(invalid());
+        }
+        rows.outputs
+            .into_iter()
+            .map(|row| {
+                let Entry::Bitcoin {
+                    txid,
+                    vout,
+                    sats,
+                    state,
+                    spender: None,
+                    ..
+                } = row
+                else {
+                    return Err(invalid());
+                };
+                let point = format!("{txid}:{vout}");
+                if !payment::outpoint(&point) || sats.parse::<u64>().is_err() {
+                    return Err(invalid());
+                }
+                Ok(Coin { point, sats, state })
+            })
+            .collect()
+    }
+
     pub fn account(&self, db: &Path, p: &Profile, family: Family) -> Result<Arc<Account>, Error> {
         let name = Some(p.name.as_str());
         let matches = |r: &Record| r.name == p.name && r.chain == p.chain && r.network == p.network;

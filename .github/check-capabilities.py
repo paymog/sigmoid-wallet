@@ -155,7 +155,7 @@ def check(data):
     documented = {(cmd, network) for cmd, cell in rows for network in re.findall(r'`(\w+)`', cell)}
     modes = data['modes']
     keys(modes, [f'{chain}-{kind}' for chain in CHAINS for kind in KINDS[chain]], 'modes')
-    used = guarded.copy()
+    used = guarded | {'units'}
     covered = set()
     for mode, item in modes.items():
         keys(item, ('chain', 'kind', 'networks', 'operations', 'safety', 'limits'), mode)

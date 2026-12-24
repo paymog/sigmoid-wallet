@@ -16,6 +16,8 @@ use std::{
 
 use serde::{Deserialize, de::DeserializeOwned};
 
+mod payment;
+pub use payment::*;
 mod snapshot;
 pub use snapshot::*;
 
@@ -131,6 +133,8 @@ enum Query {
     Profiles,
     Balance,
     History,
+    Utxos,
+    Plan,
     Evm,
     Sol,
     Hyper,
@@ -143,6 +147,8 @@ impl Query {
             Query::Profiles => "list",
             Query::Balance => "balance",
             Query::History => "history",
+            Query::Utxos => "utxos",
+            Query::Plan => "plan",
             Query::Evm => "evm-show",
             Query::Sol => "sol-show",
             Query::Hyper => "hyper-show",
@@ -452,6 +458,7 @@ fn decode<T: DeserializeOwned>(success: bool, output: &[u8], command: &str) -> R
 
 enum Wait<'a> {
     Deadline(Duration),
+    Outpoints(Duration, usize),
     Sync {
         cancel: &'a AtomicBool,
         pin: Option<usize>,
@@ -460,12 +467,16 @@ enum Wait<'a> {
 
 fn run(mut command: Command, wait: Wait) -> Result<Output, Error> {
     let (deadline, cancel, pin) = match wait {
-        Wait::Deadline(timeout) => (Some(Instant::now() + timeout), None, None),
+        Wait::Deadline(timeout) | Wait::Outpoints(timeout, _) => {
+            (Some(Instant::now() + timeout), None, None)
+        }
         Wait::Sync { cancel, pin } => (None, Some(cancel), pin),
     };
     if command.get_args().enumerate().any(|(i, arg)| {
         let arg = arg.to_string_lossy();
-        if Some(i) == pin {
+        if matches!(wait, Wait::Outpoints(_, index) if index == i) {
+            !arg.split(',').all(payment::outpoint)
+        } else if Some(i) == pin {
             !trusted_block(&arg)
         } else {
             secret(&arg)
