@@ -37,7 +37,7 @@ mod pay;
 mod receive;
 mod review;
 mod sync;
-use sync::Settings;
+use sync::{Settings, Target};
 mod form;
 use form::Form;
 
@@ -75,7 +75,7 @@ pub struct Shell {
     activity: bool,
     entry: Option<usize>,
     settings: HashMap<(String, Family), Settings>,
-    configuring: bool,
+    configuring: Option<Target>,
     receiving: Option<receive::View>,
     paying: Option<pay::View>,
     reviewing: Option<review::View>,
@@ -109,7 +109,7 @@ impl Shell {
             activity: false,
             entry: None,
             settings: HashMap::new(),
-            configuring: false,
+            configuring: None,
             receiving: None,
             paying: None,
             reviewing: None,
@@ -158,7 +158,7 @@ impl Shell {
         self.reviewing = None;
         self.prompt = None;
         self.account = None;
-        self.configuring = false;
+        self.configuring = None;
         self.state = match (&self.backend, &self.file) {
             (Err(e), _) => State::Failed(e.clone()),
             (Ok(_), None) => State::Closed,
