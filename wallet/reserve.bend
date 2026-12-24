@@ -41,6 +41,9 @@ def cursors(+db: U32, +key: String) -> IO(C.Cursors):
   do IO<C.Cursors>:
     Store.execute(db, "CREATE TABLE IF NOT EXISTS cursors(xpub TEXT PRIMARY KEY NOT NULL, external INTEGER NOT NULL DEFAULT 0, internal INTEGER NOT NULL DEFAULT 0)", [])
     Store.execute(db, "CREATE TABLE IF NOT EXISTS recovering(xpub TEXT PRIMARY KEY)", [])
+    # Capture old counters once, before discovery can advance them without a reservation.
+    Store.execute(db, "CREATE TABLE IF NOT EXISTS receive_legacy AS SELECT xpub,external FROM cursors WHERE external>0", [])
+    Store.execute(db, "CREATE TABLE IF NOT EXISTS receive_addresses(xpub TEXT,position INTEGER,network TEXT,address TEXT NOT NULL,PRIMARY KEY(xpub,position))", [])
     Store.execute(db, "INSERT OR IGNORE INTO cursors(xpub) VALUES(?)", [key])
     external : Nat <- read(db, key, "SELECT CAST(external AS TEXT) FROM cursors WHERE xpub=?")
     internal : Nat <- read(db, key, "SELECT CAST(internal AS TEXT) FROM cursors WHERE xpub=?")
@@ -59,11 +62,12 @@ def commit(+db: U32, key: String, next: C.Cursors) -> IO(Unit):
     Store.execute(db, "UPDATE cursors SET external=?,internal=? WHERE xpub=?", [Nat.show(external), Nat.show(internal), key])
     Store.finish(db)
 
-def issue(reservation: C.Reservation, db: U32, key: String, node: Core.Node, +desc: String, network: String) -> IO(String):
-  C.Reservation{index, next} = reservation
+def issue(reservation: C.Reservation, +db: U32, +key: String, node: Core.Node, +desc: String, +network: String, change: Bool) -> IO(String):
+  C.Reservation{+index, next} = reservation
   do IO<String>:
     +text : String <- D.derive(node, desc, index)
     expected(String.starts_with(desc, "wsh("), network, text)
+    Bool.pick(Unit -> IO(Unit), change, _ => IO.pure(Unit, Unit{}), _ => Store.execute(db, "INSERT INTO receive_addresses VALUES(?,?,?,?)", [key, Nat.show(index), network, text]))(Unit{})
     commit(db, key, next)
     return text
 
@@ -100,7 +104,7 @@ def reserve(file: String, +name: String, +network: String, node: Core.Node, +cha
     state : C.Cursors <- ready(db, key)
     picked : C.Reservation <- Input.require(C.Reservation, C.reserve(change, state), "Bitcoin branch exhausted")
     warn(change, db, name)
-    issue(picked, db, key, node, desc, network)
+    issue(picked, db, key, node, desc, network, change)
 
 def run(file: String, name: String, +network: String, port: String, cookie: String, change: Bool) -> IO(Unit):
   do IO<Unit>:

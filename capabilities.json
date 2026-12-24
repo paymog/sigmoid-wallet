@@ -10,6 +10,7 @@
         "The outcome reply includes checked_at, the wallet time of the last successful payment status check in Unix seconds as a string, or null if unknown."
       ],
       "commands": [
+        "addresses",
         "balance",
         "evm-show",
         "evm-token-show",

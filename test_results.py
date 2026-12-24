@@ -189,9 +189,25 @@ class Results(unittest.TestCase):
         doc = json.loads(proc.stdout, object_pairs_hook=unique, parse_float=reject, parse_constant=reject)
         self.assertEqual(doc, {'version': 1, 'ok': True, 'command': 'help', 'result': doc['result']})
         self.assertIn('sigmoid-view --db FILE', doc['result']['usage'])
-        self.assertCountEqual(doc['result']['commands'], ['list', 'plan', 'plans', 'payments', 'outcome', 'preview', 'review', 'balance', 'history', 'utxos', 'status',
+        self.assertCountEqual(doc['result']['commands'], ['list', 'addresses', 'plan', 'plans', 'payments', 'outcome', 'preview', 'review', 'balance', 'history', 'utxos', 'status',
                               'evm-show', 'evm-token-show', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
         self.assertEqual(self.db.read_bytes(), before)
+
+    def test_addresses(self):
+        self.result('addresses', 'unknown', error='not_found')
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO profiles VALUES('alice','eth','sepolia',?,?)", (ETH, PATH))
+            db.execute("INSERT INTO profiles VALUES('cold','btc','regtest','first','')")
+            db.commit()
+            self.result('addresses', 'alice', error='unsupported')
+            self.assertEqual(self.result('addresses', 'cold'), {'addresses': []})
+            db.execute('CREATE TABLE descriptors(name,receive,change)')
+            db.execute("INSERT INTO descriptors VALUES('cold','wsh(sortedmulti(...))','change')")
+            db.execute('CREATE TABLE cursors(xpub,external,internal)')
+            db.execute("INSERT INTO cursors VALUES('first',1234,7)")
+            db.commit()
+            expected = [{'index': str(i), 'address': None} for i in reversed(range(1234))]
+            self.assertEqual(self.result('addresses', 'cold')['addresses'], expected)
 
     def test_attempts_are_not_unsigned(self):
         self.result('outcome', 'missing', error='no_plan')

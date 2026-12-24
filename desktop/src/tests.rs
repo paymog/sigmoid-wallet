@@ -547,6 +547,8 @@ fn receive_reserves_only_on_request(cx: &mut TestAppContext) {
         frame(cx, window, |w, cx| {
             assert_eq!(w.find("destination").value(), Some(address));
             assert!(w.find("qr").label().unwrap().ends_with(address));
+            let newest = format!("Index {}: {address}", index - 1);
+            assert_eq!(w.find(("address", 0usize)).label(), Some(newest.as_str()));
             assert!(
                 w.find("discovery")
                     .label()
@@ -615,7 +617,24 @@ fn receive_reserves_only_on_request(cx: &mut TestAppContext) {
     });
     cx.simulate_path_prompt_response(|_| Some(vec![wallet.dir.join(".cookie")]));
     let late = core(listener, &[FIRST]);
-    frame(cx, window, |w, cx| w.click("reserve", cx));
+    frame(cx, window, |w, cx| {
+        assert_eq!(
+            w.find(("copy-address", 0usize)).label(),
+            Some("Copy address 2")
+        );
+        assert!(
+            w.find(("address", 2usize))
+                .label()
+                .unwrap()
+                .ends_with(FIRST)
+        );
+        w.click(("copy-address", 2usize), cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(FIRST)
+        );
+        w.click("reserve", cx);
+    });
     // Stop between the real helper's commit and delivery to the view.
     while cursor(&wallet) == "[(3, 0)]\n" {
         assert!(cx.executor().tick());
@@ -635,6 +654,38 @@ fn receive_reserves_only_on_request(cx: &mut TestAppContext) {
         assert!(w.try_find("qr").is_none());
         assert!(w.find("reserve").visible());
     });
+    frame(cx, window, |w, _| {
+        assert_eq!(
+            w.find(("copy-address", 0usize)).label(),
+            Some("Copy address 3")
+        );
+    });
+    assert_eq!(cursor(&wallet), "[(4, 0)]\n");
+}
+
+#[gpui_kit::test]
+fn old_addresses_scroll_without_copying_guesses(cx: &mut TestAppContext) {
+    let wallet = Wallet::snapshots(
+        "CREATE TABLE descriptors(name,receive,change);
+         INSERT INTO descriptors VALUES('Bitcoin','wsh(sortedmulti(...))','change');
+         CREATE TABLE cursors(xpub,external,internal);
+         INSERT INTO cursors SELECT address,100,0 FROM profiles WHERE name='Bitcoin';",
+    );
+    let (window, _) = show(cx, reader(), Some(wallet.file()));
+    frame(cx, window, |w, cx| w.click("receive", cx));
+    frame(cx, window, |w, cx| {
+        assert_eq!(
+            w.find(("address", 0usize)).label(),
+            Some("Index 99: Address not saved. It may not have been reserved.")
+        );
+        assert!(w.try_find(("copy-address", 0usize)).is_none());
+        assert!(w.find("reserve").visible());
+        w.click("port", cx);
+        w.press("pagedown", cx);
+        w.press("pagedown", cx);
+    });
+    frame(cx, window, |w, _| assert!(!w.find("reserve").visible()));
+    assert_eq!(cursor(&wallet), "[(100, 0)]\n");
 }
 
 #[gpui_kit::test]

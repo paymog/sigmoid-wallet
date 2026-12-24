@@ -1,9 +1,23 @@
 from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
 import sqlite3
 import sys
 
 from embit import descriptor, networks
+from test_results import view
 from test_wallet import wallet
+
+
+def check_addresses(db, name, expected):
+    before = Path(db).read_bytes()
+    for _ in range(3):
+        result = view('--db', db, 'addresses', name)
+        assert result.returncode == 0, result
+        assert json.loads(result.stdout)['result']['addresses'] == [
+            {'index': str(i), 'address': expected[i]} for i in reversed(range(len(expected)))
+        ], result
+        assert Path(db).read_bytes() == before
 
 
 def check(db, name, network, port, cookie, receive, change):
@@ -20,6 +34,7 @@ def check(db, name, network, port, cookie, receive, change):
         assert result.stderr == (warning.encode() if branch == 'receive' else b''), result
         return result.stdout.decode().strip()
 
+    check_addresses(db, name, [])
     external = descriptor.Descriptor.from_string(receive)
     internal = descriptor.Descriptor.from_string(change)
     with ThreadPoolExecutor(4) as pool:
@@ -30,9 +45,13 @@ def check(db, name, network, port, cookie, receive, change):
     result = wallet('--db', db, 'import-btc', alias, *node, receive, change)
     assert result.returncode == 0, result.stderr
     assert issue('receive', alias) == external.derive(4).address(net)
+    expected = [external.derive(i).address(net) for i in range(5)]
+    check_addresses(db, name, expected)
+    check_addresses(db, alias, expected)
     with sqlite3.connect(db) as conn:
         conn.execute("CREATE TRIGGER refuse BEFORE UPDATE ON cursors BEGIN SELECT RAISE(FAIL,'failed write'); END")
     issue('receive', fail=True)
+    check_addresses(db, name, expected)
     with sqlite3.connect(db) as conn:
         conn.execute('DROP TRIGGER refuse')
     assert issue('receive') == external.derive(5).address(net)
