@@ -118,6 +118,7 @@ def process(+mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +
     Store.execute(db, "CREATE TEMP TABLE family AS SELECT p.id,p.original,p.rowid AS seq,a.txid FROM evm_plans e JOIN evm_plans p USING(chain_id,sender,nonce) LEFT JOIN evm_attempts a ON a.plan=p.id WHERE e.id=?", [id])
     +hyper : Bool = Domain.hyper(net)
     view : Observe.View <- Observe.family(mode, db, node, hyper, sender, nonce, hash, id)
+    Store.payment_check(submit, db, "evm_plans", "id=? OR id IN (SELECT id FROM family WHERE txid IS NOT NULL)", id)
     reconcile(mode, db, node, id, hash, sender, nonce, submit, hyper, view)
 
 def run(submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):

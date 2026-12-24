@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import re
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -52,6 +53,38 @@ def check_refresh(args, sync, query, table):
     assert saved() == second
     with sqlite3.connect(args[1]) as db:
         db.execute('DROP TRIGGER interrupt_refresh')
+
+
+def check_payment_time(args, plan, *command):
+    def saved():
+        before = Path(args[1]).read_bytes()
+        result = json.loads(view(*args, 'outcome', plan).stdout)['result']
+        assert Path(args[1]).read_bytes() == before
+        return result
+
+    def check():
+        start = int(time.time())
+        proc = wallet(*args, *command)
+        end = int(time.time())
+        assert not proc.returncode, proc.stderr
+        result = saved()
+        at = result['checked_at']
+        assert isinstance(at, str) and start <= int(at) <= end, result
+        return result
+
+    assert saved()['checked_at'] is None
+    first = check()
+    time.sleep(max(0, int(first['checked_at']) + 1.01 - time.time()))
+    port = command.index('--port') + 1 if '--port' in command else 2
+    with socket.socket() as closed:
+        closed.bind(('127.0.0.1', 0))
+        failed = wallet(*args, *command[:port], str(closed.getsockname()[1]), *command[port+1:])
+        assert failed.returncode, failed
+    assert saved() == first
+    second = check()
+    assert int(second['checked_at']) > int(first['checked_at'])
+    assert second == dict(first, checked_at=second['checked_at'])
+    return second
 
 
 def without_previews(path):
@@ -415,11 +448,13 @@ class Results(unittest.TestCase):
         sol = self.result('sol-show', 'bob')
         self.assertEqual(sol['asset'], 'sol:devnet:native')
         self.assertEqual(sol['history'][0]['slot'], BIG)
+        self.assertIsNone(sol['slot'])
         self.assertIs(sol['complete'], True)
         self.assertIsNone(sol['reason'])
         spl = self.result('sol-token-show', 'bob', 'coin')
         self.assertEqual(spl['asset'], 'sol:devnet:spl:MINT')
         self.assertIsNone(spl['observation'])
+        self.assertIsNone(spl['slot'])
         self.assertEqual(spl['balance'], BIG)
         self.assertEqual(self.result('tokens', 'bob'), {'tokens': [spl]})
         with sqlite3.connect(self.db) as db:

@@ -165,6 +165,9 @@ fn simulation(
     let freshness = match preview.observation.as_str() {
         "changed" => "Stale. The wallet has synced a different block.",
         "same" => "The block matches the last sync.",
+        "stale" => "Stale balance. The simulation used a later slot. Refresh the balance.",
+        "fresh" => "The balance is at least as recent as the simulation.",
+        _ if r.family == Family::Solana => "Balance age unknown. Refresh the balance.",
         _ => "The wallet cannot verify freshness.",
     };
     let status = match report.status.as_str() {

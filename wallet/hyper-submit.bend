@@ -129,6 +129,7 @@ def dispatch(decision: Attempt.Decision, +db: U32, file: String, +id: String, no
         since : Nat <- Input.require(Nat, Nat.read(start), "Invalid nonce")
         doc : String <- H.ledger(node, sender, since)
         confirm(db, id, main, sender, doc)
+        Store.payment_check(False{}, db, "hyper_plans", "id=?", id)
         status : String <- Store.scalar(db, "SELECT state FROM hyper_plans WHERE id=?", [id])
         Store.finish(db)
         IO.print(status)
