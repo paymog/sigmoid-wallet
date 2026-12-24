@@ -1,6 +1,7 @@
 //! Drives the shipped view in headless windows against the real reader.
 //! Needs `sigmoid-wallet` and `sigmoid-view` in the repository root.
 
+mod exchange;
 mod payments;
 mod review;
 

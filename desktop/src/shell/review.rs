@@ -2,11 +2,13 @@ use super::*;
 use crate::backend::{BalanceAsset, Review};
 use balances::{amount, label, native};
 use std::time::{SystemTime, UNIX_EPOCH};
+mod exchange;
+use exchange::Exchange;
 
 pub(super) enum View {
     Loading,
     Plans(Vec<String>),
-    Payment(String, Box<Review>),
+    Payment(String, Box<Review>, Box<Exchange>),
     Refused(Error),
 }
 
@@ -26,7 +28,7 @@ impl Shell {
             return;
         }
         let expected = match &self.reviewing {
-            Some(View::Payment(_, r)) => Some(r.identity().to_owned()),
+            Some(View::Payment(_, r, _)) => Some(r.identity().to_owned()),
             _ => None,
         };
         let (profile, backend, file) =
@@ -38,7 +40,7 @@ impl Shell {
             match plan {
                 Some(name) => backend
                     .review(&file, &profile, &name, expected.as_deref(), port.as_deref())
-                    .map(|review| View::Payment(name, Box::new(review))),
+                    .map(|review| View::Payment(name, Box::new(review), Box::default())),
                 None => backend.plans(&file, &profile).map(View::Plans),
             }
         });
@@ -53,7 +55,8 @@ impl Shell {
     }
 
     fn simulate(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let (Some(View::Payment(name, r)), State::Ready(rows)) = (&mut self.reviewing, &self.state)
+        let (Some(View::Payment(name, r, _)), State::Ready(rows)) =
+            (&mut self.reviewing, &self.state)
         else {
             return;
         };
@@ -295,10 +298,14 @@ impl View {
                     );
                 }
             }
-            Self::Payment(name, r) => {
+            Self::Payment(name, r, exchange) => {
                 title = format!("Review · {} · {}", p.name, network_name(p, r.family));
                 let allowed = r.may_export(r.identity());
-                let status = if allowed {
+                let status = if exchange.signatures.signed.is_some() {
+                    "Signatures match this plan. Nothing was sent."
+                } else if exchange.signatures.progress.is_some() {
+                    "More signatures are needed. Nothing was sent."
+                } else if allowed {
                     "Nothing was signed or sent."
                 } else {
                     "Export blocked."
@@ -309,6 +316,9 @@ impl View {
                         .text_lg()
                         .when(!allowed, |s| s.text_color(cx.theme().danger)),
                 );
+                if allowed {
+                    body = body.child(exchange.render(cx));
+                }
                 let hype = p.chain == "hype";
                 for (i, row) in r.facts.outputs.iter().enumerate() {
                     let role = if row.role == "change" {
@@ -402,7 +412,7 @@ impl View {
                     .child(div().flex_1().font_semibold().text_lg().child(title))
                     .when_some(
                         match self {
-                            Self::Payment(name, _) => Some(name.clone()),
+                            Self::Payment(name, _, _) => Some(name.clone()),
                             _ => None,
                         },
                         |header, name| {

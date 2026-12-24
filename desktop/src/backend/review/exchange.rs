@@ -1,0 +1,351 @@
+use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use std::fs::File;
+
+pub(crate) const MAX_SIGNED: usize = 1 << 20;
+const CHANGED: &str = "The plan changed or cannot be read. Review it again.";
+const INCOMPLETE: &str = "This payment needs more signatures or a different signing key.";
+const INVALID: &str = "The file does not contain valid signatures for this plan. Check the signer, payment and network.";
+
+#[derive(Deserialize)]
+pub struct Package {
+    #[serde(flatten)]
+    plan: Plan,
+    pub payload: String,
+    pub signer: Commands,
+}
+
+#[derive(Deserialize)]
+pub struct Commands {
+    pub review: Vec<String>,
+    pub sign: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Validation {
+    identity: String,
+    signed: bool,
+    state: String,
+    submitted: bool,
+    confirmed: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Progress {
+    identity: String,
+    pub threshold: usize,
+    pub complete: bool,
+    pub cosigners: Vec<Cosigner>,
+}
+
+#[derive(Deserialize)]
+pub struct Cosigner {
+    pub fingerprint: String,
+    pub path: String,
+    pub signed: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Signatures {
+    partials: Arc<str>,
+    pub progress: Option<Arc<Progress>>,
+    pub signed: Option<Arc<str>>,
+}
+
+fn public_return(text: &str, family: Family) -> bool {
+    // Only signed envelopes may contain long hex strings. The wallet checks their contents.
+    match family {
+        Family::Evm if text.starts_with("0x02") && (70..=518).contains(&text.len()) => {
+            text.len().is_multiple_of(2) && text[2..].bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        Family::Core if text.starts_with("{\"action\":{") && text.len() <= 2048 => {
+            let Some((action, signature)) = text.split_once(",\"signature\":{\"r\":\"0x") else {
+                return false;
+            };
+            let Some((r, rest)) = signature.split_once("\",\"s\":\"0x") else {
+                return false;
+            };
+            let Some((s, end)) = rest.split_once("\",\"v\":") else {
+                return false;
+            };
+            !secret(action)
+                && [r, s].iter().all(|v| {
+                    (1..=64).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                && matches!(end, "27}}" | "28}}")
+        }
+        _ => !secret(text),
+    }
+}
+
+fn read_file(path: &Path, family: Family) -> Result<String, &'static str> {
+    const READ: &str = "Cannot read this file.";
+    if !path.is_file() {
+        return Err(READ);
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(|_| READ)?
+        .take((MAX_SIGNED + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|_| READ)?;
+    if bytes.len() > MAX_SIGNED {
+        return Err("The file exceeds 1 MiB.");
+    }
+    if family == Family::Bitcoin && bytes.starts_with(b"psbt\xff") {
+        return Ok(STANDARD.encode(bytes));
+    }
+    let mut text = String::from_utf8(bytes).map_err(|_| INVALID)?;
+    text.truncate(text.trim_end().len());
+    if !public_return(&text, family) {
+        return Err("This file may contain a secret. Choose a signed file only.");
+    }
+    if text.is_empty() || text.contains(['\n', '\r', '\0']) {
+        return Err(INVALID);
+    }
+    Ok(text)
+}
+
+pub fn save(db: &Path, path: &Path, text: &str) -> Result<(), &'static str> {
+    const FAILED: &str = "Cannot save the file. Check the folder and free space.";
+    if path
+        .canonicalize()
+        .ok()
+        .is_some_and(|p| Some(p) == db.canonicalize().ok())
+    {
+        return Err("Choose a different file. This is the wallet.");
+    }
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or(FAILED)?).map_err(|_| FAILED)?;
+    writeln!(file, "{text}").map_err(|_| FAILED)?;
+    file.as_file().sync_all().map_err(|_| FAILED)?;
+    file.persist(path).map_err(|_| FAILED)?;
+    Ok(())
+}
+
+pub fn filename(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if secret(&name) || name.chars().any(char::is_control) {
+        "Selected file".into()
+    } else {
+        name.into_owned()
+    }
+}
+
+impl Backend {
+    pub fn current(&self, db: &Path, plan: &Plan) -> Result<Package, &'static str> {
+        let current: Package = self
+            .query(db, Query::Plan, Some(&plan.name))
+            .map_err(|_| CHANGED)?;
+        if current.plan != *plan || plan.state != "prepared" {
+            return Err(CHANGED);
+        }
+        Ok(current)
+    }
+
+    fn wallet_command(&self, db: &Path, command: &str) -> Result<Command, &'static str> {
+        let mut cmd = Command::new(&self.wallet);
+        cmd.arg("--db")
+            .arg(database(db).map_err(|_| CHANGED)?)
+            .arg(command);
+        Ok(cmd)
+    }
+
+    pub fn export(
+        &self,
+        db: &Path,
+        plan: &Plan,
+        multi: bool,
+    ) -> Result<(Package, Option<Progress>), &'static str> {
+        let package = self.current(db, plan)?;
+        if plan.chain == "btc" {
+            let mut cmd = self.wallet_command(db, "export-device")?;
+            cmd.arg(&plan.name);
+            let checked = run(cmd, Wait::Deadline(self.timeout))
+                .map_err(|_| "Cannot run the Bitcoin device checks.")?;
+            if !checked.status.success()
+                || checked.stdout.strip_suffix(b"\n") != Some(package.payload.as_bytes())
+            {
+                return Err(
+                    "Bitcoin device checks failed. Check the funding transactions and key details. Nothing was saved.",
+                );
+            }
+        }
+        let progress = multi
+            .then(|| self.progress(db, plan, Arc::from("")))
+            .transpose()?;
+        Ok((package, progress))
+    }
+
+    fn checked<T: DeserializeOwned>(
+        &self,
+        db: &Path,
+        plan: &Plan,
+        command: &str,
+        input: Arc<str>,
+    ) -> Result<T, &'static str> {
+        let mut cmd = self.wallet_command(db, command)?;
+        cmd.args([
+            "1",
+            &plan.name,
+            &plan.identity,
+            &plan.profile,
+            &plan.network,
+        ]);
+        let output =
+            run(cmd, Wait::Signed(input)).map_err(|_| "The wallet could not check the file.")?;
+        decode(output.status.success(), &output.stdout, command).map_err(|error| match error {
+            Error::Refused { code, .. } if code == "usage" || code == "no_plan" => CHANGED,
+            Error::Refused { message, .. } if message == "No signatures in the partial PSBT" => {
+                "This file is unsigned."
+            }
+            Error::Refused { message, .. }
+                if message
+                    == "Incomplete signatures, or a key or sighash type outside the saved plan" =>
+            {
+                INCOMPLETE
+            }
+            Error::Refused { message, .. }
+                if message == "A signature does not verify against the saved plan" =>
+            {
+                "A signature is invalid for this plan."
+            }
+            Error::Refused { message, .. }
+                if message == "Returned transaction differs from approved payment" =>
+            {
+                "This file is for a different payment."
+            }
+            Error::Refused { message, .. } if message == "Wrong signer or modified EVM payment" => {
+                "The signer, payment or network differs from this plan."
+            }
+            _ => INVALID,
+        })
+    }
+
+    fn progress(&self, db: &Path, plan: &Plan, input: Arc<str>) -> Result<Progress, &'static str> {
+        let report: Progress = self.checked(db, plan, "cosigners", input)?;
+        if report.identity != plan.identity {
+            return Err(CHANGED);
+        }
+        if report.threshold == 0
+            || report.threshold > report.cosigners.len()
+            || report.cosigners.iter().any(|c| {
+                c.fingerprint.len() != 8
+                    || !c.fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
+                    || !c.path.starts_with("m/48'")
+                    || !c.path[1..]
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b"/'".contains(&b))
+            })
+        {
+            return Err(INVALID);
+        }
+        Ok(report)
+    }
+
+    fn accept_file(
+        &self,
+        db: &Path,
+        plan: &Plan,
+        multi: bool,
+        text: String,
+        state: &mut Signatures,
+    ) -> Result<(), &'static str> {
+        let current = self.current(db, plan)?;
+        let unsigned = text == current.payload;
+        let mut next = Signatures::default();
+        let text: Arc<str> = text.into();
+        let signed: Arc<str> = if multi {
+            let parts: Arc<str> = if state.partials.is_empty() {
+                text.clone()
+            } else if state.partials.lines().any(|p| p == &*text) {
+                state.partials.clone()
+            } else if state.partials.len() + 1 + text.len() > MAX_SIGNED {
+                return Err("The combined files exceed 1 MiB.");
+            } else {
+                format!("{}\n{text}", state.partials).into()
+            };
+            let mut cmd = self.wallet_command(db, "combine")?;
+            cmd.arg(&plan.name);
+            let combined = run(cmd, Wait::Signed(parts.clone()))
+                .map_err(|_| "Cannot combine these files. The limit is 1 MiB.")?;
+            let validation = if combined.status.success() {
+                std::str::from_utf8(&combined.stdout)
+                    .map_err(|_| INVALID)?
+                    .trim_end()
+                    .into()
+            } else {
+                text
+            };
+            next.partials = parts;
+            validation
+        } else {
+            text
+        };
+        let validation = self.checked::<Validation>(db, plan, "validate-return", signed.clone());
+        if multi {
+            let report = self.progress(db, plan, next.partials.clone())?;
+            let complete = report.complete;
+            next.progress = Some(Arc::new(report));
+            if !complete {
+                match validation {
+                    Err(INCOMPLETE) => {
+                        *state = next;
+                        return Ok(());
+                    }
+                    Err(e) => return Err(e),
+                    Ok(_) => return Err(INVALID),
+                }
+            }
+        }
+        let reply = validation.map_err(|e| {
+            if unsigned && e != CHANGED {
+                "This file is unsigned."
+            } else {
+                e
+            }
+        })?;
+        if reply.identity != plan.identity
+            || reply.state != "prepared"
+            || !reply.signed
+            || reply.submitted
+            || reply.confirmed
+        {
+            return Err(INVALID);
+        }
+        next.signed = Some(signed);
+        *state = next;
+        Ok(())
+    }
+
+    pub fn import_files(
+        &self,
+        db: &Path,
+        plan: &Plan,
+        family: Family,
+        multi: bool,
+        paths: Vec<PathBuf>,
+        state: &mut Signatures,
+    ) -> Result<(), String> {
+        if !multi && paths.len() != 1 {
+            return Err("Choose one signed file.".into());
+        }
+        let mut errors = Vec::new();
+        for path in paths {
+            if let Err(e) = read_file(&path, family)
+                .and_then(|text| self.accept_file(db, plan, multi, text, state))
+            {
+                errors.push(format!("{}: {e}", filename(&path)));
+                if e == CHANGED {
+                    *state = Signatures::default();
+                    break;
+                }
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("\n"))
+        }
+    }
+}

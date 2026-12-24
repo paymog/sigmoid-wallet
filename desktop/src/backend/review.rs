@@ -1,12 +1,14 @@
 use super::*;
+mod exchange;
+pub use exchange::*;
 
 #[derive(Deserialize)]
 struct Plans {
     plans: Vec<String>,
 }
 
-#[derive(Deserialize, PartialEq)]
-struct Plan {
+#[derive(Clone, Deserialize, PartialEq)]
+pub struct Plan {
     identity: String,
     name: String,
     profile: String,
@@ -48,7 +50,7 @@ pub struct Check {
 #[derive(Deserialize)]
 pub struct Facts {
     #[serde(flatten)]
-    plan: Plan,
+    pub plan: Plan,
     pub outputs: Vec<Destination>,
     pub checks: Vec<Check>,
     pub fee: Fee,

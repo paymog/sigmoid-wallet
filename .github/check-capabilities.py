@@ -54,6 +54,8 @@ def operations(chain, kind):
                'child-pays': 'cpfp', 'recover': 'restore'}
         if kind != 'hardware':
             ops['export'] = 'export-psbt'
+        if kind == 'multisig':
+            ops['cosigner-progress'] = 'cosigners'
         return ops
     prefix = PREFIX[chain]
     token = kind in ('erc20', 'spl')

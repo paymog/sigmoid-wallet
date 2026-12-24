@@ -204,7 +204,8 @@ jobs:
           pattern: test-*
           merge-multiple: true
           path: ${{ runner.temp }}/tests
-      - name: Install verified builds and offline dependencies
+      - &test-deps
+        name: Install verified builds and offline dependencies
         run: |
           cd "$RUNNER_TEMP/tests"
           install sigmoid sigmoid-wallet sigmoid-view usage-check gate-check "$GITHUB_WORKSPACE/"
@@ -280,12 +281,12 @@ jobs:
           pattern: test-*
           merge-multiple: true
           path: ${{ runner.temp }}/tests
-      - name: Install verified builds, Rust and native headers
+      - *test-deps
+      - name: Install Rust and native headers
         run: |
-          install "$RUNNER_TEMP"/tests/{sigmoid-wallet,sigmoid-view} "$GITHUB_WORKSPACE/"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           sudo apt-get update -q
-          sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libsecp256k1-dev libssl-dev
+          sudo apt-get install -y libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libsecp256k1-dev libsodium-dev libssl-dev
       - name: Check advisories, sources and banned crates
         run: |
           curl -fsSL --retry 3 https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/deny.tar.gz"
@@ -298,9 +299,9 @@ jobs:
             ~/.cargo/registry
             desktop/target
           key: desktop-linux-1.100.1-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
-      - name: Test public account reads and writes with an empty helper environment
+      - name: Test desktop accounts, payments and offline signing
         working-directory: desktop
-        run: cargo test --locked
+        run: cargo test --locked -- --include-ignored
 
   release-build:
     needs: changes

@@ -109,6 +109,24 @@ class Handoff(unittest.TestCase):
             self.assertIs(result['confirmed'], False)
             self.assertEqual(self.result('plan', plan['name']), plan)
 
+    def test_shared_fingerprint(self):
+        roots = [ROOT, ROOT, bip32.HDKey.from_seed(b'\x03' * 32)]
+        _, _, _, record, build = multisig_plan(self.db.parent, roots, (0, 1, 0))
+        unsigned = build('380', record).stdout.decode().strip()
+        partial = psbt.PSBT.from_base64(unsigned)
+        with sqlite3.connect(self.db) as db:
+            db.execute('CREATE TABLE plans(id TEXT PRIMARY KEY,name TEXT,network TEXT,psbt TEXT,state TEXT)')
+            db.execute("INSERT INTO plans VALUES('btc','multi','regtest',?,'prepared')", (unsigned,))
+        plan = self.result('plan', 'btc')
+        self.assertEqual(partial.sign_with(ROOT), 2)
+        del partial.inputs[0].partial_sigs[ROOT.derive('m/48h/1h/0h/2h/0/4').get_public_key()]
+        report = self.result('cosigners', '1', 'btc', plan['identity'], 'multi', 'regtest',
+                             data=partial.to_base64().encode())
+        self.assertFalse(report['complete'])
+        self.assertEqual({s['path']: s['signed'] for s in report['cosigners']
+                          if s['fingerprint'] == ROOT.my_fingerprint.hex()},
+                         {"m/48'/1'/0'/2'": False, "m/48'/1'/1'/2'": True})
+
     def test_bitcoin_quorum(self):
         roots = [ROOT, bip32.HDKey.from_seed(b'\x02' * 32), bip32.HDKey.from_seed(b'\x03' * 32)]
         keys, _, _, record, build = multisig_plan(self.db.parent, roots)
@@ -121,9 +139,27 @@ class Handoff(unittest.TestCase):
         self.assertEqual(plan['payload'], unsigned)
         partial = self.sign(plan, account(pair(keys)[0]))
         self.validate(plan, partial, reject=True)
+        args = ('1', 'btc', plan['identity'], 'multi', 'regtest')
+
+        def check(parts, count):
+            report = self.result('cosigners', *args, data=b'\n'.join(parts))
+            self.assertEqual(report['identity'], plan['identity'])
+            self.assertEqual(report['threshold'], 2)
+            self.assertIs(report['complete'], count >= 2)
+            self.assertEqual({s['fingerprint']: s['signed'] for s in report['cosigners']},
+                             {root.my_fingerprint.hex(): i < count for i, root in enumerate(roots)})
+
+        check([], 0)
+        check([partial, partial], 1)
+        self.result('cosigners', *args, data=unsigned.encode(), reject=True)
+        self.result('cosigners', '1', 'btc', '0' * 64, 'multi', 'regtest', data=partial, reject=True)
         signed = psbt.PSBT.from_base64(partial.decode().strip())
         self.assertEqual(signed.sign_with(roots[1]), 1)
         self.validate(plan, signed.to_base64().encode())
+        check([signed.to_base64().encode()], 2)
+        key, sig = next(iter(signed.inputs[0].partial_sigs.items()))
+        signed.inputs[0].partial_sigs[key] = sig[:-2] + bytes([sig[-2] ^ 1]) + sig[-1:]
+        self.result('cosigners', *args, data=signed.to_base64().encode(), reject=True)
         reordered = psbt.PSBT.from_base64(unsigned)
         reordered.outputs.reverse()
         with sqlite3.connect(self.db) as db:
