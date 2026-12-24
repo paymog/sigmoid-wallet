@@ -4,7 +4,6 @@ use std::time::Duration;
 
 pub(in crate::shell) struct Status {
     pub(super) saved: Arc<Outcome>,
-    checked: Option<String>,
     note: Option<String>,
     signed: Option<Arc<str>>,
     change: Option<Fees>,
@@ -16,16 +15,6 @@ struct Fees {
     priority: Entity<InputState>,
     rate: Entity<InputState>,
     cap: Entity<InputState>,
-}
-
-fn now() -> String {
-    balances::utc(
-        &SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-            .to_string(),
-    )
 }
 
 fn node(settings: &Settings, family: Family, cx: &App) -> Result<Node, &'static str> {
@@ -41,7 +30,6 @@ impl Status {
     fn new(saved: Outcome) -> Self {
         Self {
             saved: Arc::new(saved),
-            checked: None,
             note: None,
             signed: None,
             change: None,
@@ -68,9 +56,9 @@ impl Status {
             .child(label("detail-status", s.detail.clone()))
             .child(label(
                 "checked",
-                self.checked.as_ref().map_or_else(
-                    || "Saved status. Last check time unknown.".to_owned(),
-                    |t| format!("Last checked · {t}"),
+                balances::last_checked(
+                    s.checked_at.as_deref(),
+                    "Saved status. Last check time unknown.",
                 ),
             ));
         if !s.txid.is_empty() {
@@ -316,9 +304,6 @@ impl Shell {
                     if view.saved.allows("retry") {
                         view.signed = Some(signed);
                     }
-                    if result.is_ok() {
-                        view.checked = Some(now());
-                    }
                     view.note = result.err().map(str::to_owned);
                     Some(View::Status(Box::new(view)))
                 }
@@ -387,7 +372,6 @@ impl Shell {
                             }
                             s.saved = Arc::new(updated);
                             s.note = None;
-                            s.checked = Some(now());
                         }
                         Ok(_) => {
                             this.reviewing =

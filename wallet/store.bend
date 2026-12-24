@@ -38,6 +38,14 @@ def refresh_column(+db: U32, +table: String) -> IO(Unit):
     count : String <- scalar(db, "SELECT CAST(count(*) AS TEXT) FROM pragma_table_info(?) WHERE name='refreshed_at'", [table])
     Bool.pick(Unit -> IO(Unit), String.eq(count, "0"), _ => execute(db, "ALTER TABLE " ++ table ++ " ADD COLUMN refreshed_at INTEGER", []), _ => IO.pure(Unit, Unit{}))(Unit{})
 
+def payment_check(submit: Bool, +db: U32, +table: String, clause: String, value: String) -> IO(Unit):
+  match submit:
+    case True{}: IO.pure(Unit, Unit{})
+    case False{}:
+      do IO<Unit>:
+        refresh_column(db, table)
+        execute(db, "UPDATE " ++ table ++ " SET refreshed_at=unixepoch() WHERE " ++ clause, [value])
+
 def schema(version: String, +db: U32) -> IO(Unit):
   match version:
     case "0":

@@ -89,7 +89,7 @@ def simulate(db: U32, node: Core.Node, raw: String) -> IO(Unit):
 def save(+db: U32, id: String, name: String, +network: String, address: String, +hash: String, expiry: String, encoded: String, raw: String) -> IO(Unit):
   do IO<Unit>:
     Store.execute(db, "CREATE TABLE IF NOT EXISTS sol_plans(id TEXT PRIMARY KEY,name TEXT,network TEXT,payer TEXT,hash TEXT,expiry TEXT,message TEXT,UNIQUE(network,message))", [])
-    Store.execute(db, "INSERT INTO sol_plans VALUES(?,?,?,?,?,?,?)", [id, name, network, address, hash, expiry, encoded])
+    Store.execute(db, "INSERT INTO sol_plans(id,name,network,payer,hash,expiry,message) VALUES(?,?,?,?,?,?,?)", [id, name, network, address, hash, expiry, encoded])
     Store.finish(db)
     IO.print_err("Review on " ++ network ++ " with --blockhash " ++ hash)
     IO.print(raw)

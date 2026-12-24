@@ -20,7 +20,7 @@ from solders.signature import Signature
 
 from evm_check import Replay
 from test_profiles import SOL
-from test_results import check_refresh, stored_preview, view, without_previews
+from test_results import check_payment_time, check_refresh, stored_preview, view, without_previews
 from test_wallet import wallet
 
 DEV = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -243,6 +243,16 @@ class Solana(unittest.TestCase):
                                     input=signed.stdout, capture_output=True, timeout=10)
             self.assertEqual(submit.returncode, 0, submit.stderr)
         self.assertEqual(sent, [signed.stdout.decode().strip()] * 2)
+        saved = check_payment_time(self.args, 'first', 'sol-status', 'first', self.port)
+        self.genesis = MAIN
+        self.assertNotEqual(wallet(*self.args, 'sol-status', 'first', self.port).returncode, 0)
+        self.assertEqual(json.loads(view(*self.args, 'outcome', 'first').stdout)['result'], saved)
+        self.genesis = DEV
+        native_signed = invoke(args, result.stdout)
+        submit = subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'sol-submit', 'priority', self.port],
+                                input=native_signed.stdout, capture_output=True, timeout=10)
+        self.assertEqual(submit.returncode, 0, submit.stderr)
+        check_payment_time(self.args, 'priority', 'sol-status', 'priority', self.port)
         self.fee = 5000
         existing = wallet(*self.args, *token[:3], 'again', *token[4:], '5000', BLOCK)
         self.assertEqual(existing.stdout.strip(), packet(amount=1), existing.stderr)

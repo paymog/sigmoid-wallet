@@ -3,6 +3,7 @@ import ./settlement.bend as S
 import ./status.bend as B
 import ./identity.bend as I
 import ./plan.bend as P
+import ./queries.bend as Q
 import ./result.bend as R
 import ../decoding.bend as D
 import ../bitcoin/tx.bend as Tx
@@ -234,11 +235,19 @@ def rows(count: Nat, +stmt: U32, +family: String, +id: String, +main: String, re
 
 
 
+def plans(family: String) -> String:
+  match family:
+    case "bitcoin": "plans"
+    case "solana": "sol_plans"
+    case "hypercore": "hyper_plans"
+    case _: "evm_plans"
+
 def report(+db: U32, +id: String, saved: P.Saved) -> IO(String):
   P.Saved{+family, profile, _, I.Plan{chain, network, _, name, _}, _, _, identity} = saved
   do IO<String>:
     tables : String <- R.scalar(db, "outcome", "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
     modern : String <- R.scalar(db, "outcome", "SELECT CAST(count(*) AS TEXT) FROM pragma_table_info('evm_plans') WHERE name='kind'", [])
+    at : String <- R.scalar(db, "outcome", "SELECT json_quote(CAST(refreshed_at AS TEXT)) FROM " ++ Q.saved(plans(family)) ++ " WHERE id=?", [id])
     +stmt : U32 <- R.sql(U32, "outcome", SQL.stmt.prepare(db, "SELECT *,CAST(count(*) OVER () AS TEXT) FROM (" ++ query(family, tables, String.eq(modern, "1")) ++ ")"))
     R.bind([id], "outcome", stmt, 1)
     found : Bool <- R.sql(Bool, "outcome", SQL.stmt.step(stmt))
@@ -247,7 +256,7 @@ def report(+db: U32, +id: String, saved: P.Saved) -> IO(String):
     n : Nat <- depth_value(Nat.read(total))
     body : String <- rows(n, stmt, family, id, "", "", "")
     R.sql(Unit, "outcome", SQL.stmt.finalize(stmt))
-    return "{\"identity\":" ++ R.quote(identity) ++ ",\"name\":" ++ R.quote(name) ++ ",\"profile\":" ++ R.quote(profile) ++ ",\"chain\":" ++ R.quote(chain) ++ ",\"network\":" ++ R.quote(network) ++ ",\"outcome\":" ++ body
+    return "{\"identity\":" ++ R.quote(identity) ++ ",\"name\":" ++ R.quote(name) ++ ",\"profile\":" ++ R.quote(profile) ++ ",\"chain\":" ++ R.quote(chain) ++ ",\"network\":" ++ R.quote(network) ++ ",\"checked_at\":" ++ at ++ ",\"outcome\":" ++ body
 
 def run(+db: U32, +id: String) -> IO(String):
   do IO<String>:

@@ -15,7 +15,7 @@ import rlp
 
 from check import BINARY, PHRASE, check_substitution, invoke
 from test_profiles import ETH, PATH
-from test_results import stored_preview, view
+from test_results import check_payment_time, stored_preview, view
 from test_wallet import wallet
 
 TO = '0x' + '12' * 20
@@ -608,6 +608,8 @@ class Anvil(Node):
         receipt = self.rpc('eth_getTransactionReceipt', sent.stdout.decode().split()[0])
         self.assertEqual(receipt['status'], '0x1')
         self.assertGreater(int(receipt['gasUsed'], 16), 100000)
+        saved = check_payment_time(self.args, 'rent', 'evm-status', 'rent', self.port)
+        self.assertEqual(saved['outcome'], 'confirmed')
 
     def test_token_payment(self):
         self.start('eth', 'sepolia', 11155111)

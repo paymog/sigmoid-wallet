@@ -194,7 +194,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `preview NAME` | Current plan `identity`, `binding`, `report`, `at`, `synced` and `observation`. |
 | `plans ACCOUNT` | `plans` lists unsigned plan names for this account. |
 | `payments ACCOUNT` | `plans` lists all saved plan names for this account. |
-| `outcome PLAN` | `identity`, `name`, `profile`, `chain`, `network`, `outcome`, `detail`, `txid` (empty if unavailable), `related` plans with their `name`, `kind` and `outcome`, and `actions`. The reader does not contact the network. |
+| `outcome PLAN` | `identity`, `name`, `profile`, `chain`, `network`, `outcome`, `detail`, `txid` (empty if unavailable), `related` plans with their `name`, `kind` and `outcome`, and `actions`. `checked_at` is the wallet time of the last successful status check in Unix seconds as a string, or `null` if unknown. The reader does not contact the network. |
 | `review PLAN` | The plan identity, account, network and state. `outputs` gives each recipient or change address, asset and base units. `fee` gives the exact amount or upper bound and the saved cap, if any. `checks` gives each result and its basis. |
 
 `evm-preview` and `sol-preview` print the report and save it in the public database. Each preview replaces the previous report for that plan. If the database changes during simulation or the save fails, the wallet still prints the report. It writes an error to stderr and exits nonzero.
@@ -264,7 +264,9 @@ Choose **Import signed file**. For Bitcoin, use base64 text or a binary PSBT. Fo
 
 Choose **Send payment**. Check the plan name, identity, network, recipients, amounts, fee and simulation warning again. Use a trusted local port. For Bitcoin, choose the Core cookie file. Choose **Confirm payment** once. With the keyboard, press Tab to focus the button, then press Enter once. The app checks the plan and signatures again before it asks the wallet to send.
 
-If the wallet records no attempt, the app keeps your signatures. Check the node and port before you confirm again. If the result is uncertain, **do not send again**. Choose **Payments**, **Status**, then **Refresh**. For Bitcoin, enter the same scan settings you use for sync. Opening a payment never sends it. The app does not poll or retry automatically. After a restart, the last check time is unknown.
+If the wallet records no attempt, the app keeps your signatures. Check the node and port before you confirm again. If the result is uncertain, **do not send again**. Choose **Payments**, **Status**, then **Refresh**. For Bitcoin, enter the same scan settings you use for sync. Opening a payment never sends it. The app does not poll or retry automatically.
+
+**Last checked** shows the last successful status check in UTC, even after a restart. The wallet saves the time even if the status stays the same. A failed check keeps the previous status and time. Older payments show an unknown time until the next successful check.
 
 - **Unsent** means the wallet has no recorded attempt. **Uncertain** means an attempt exists but the result is unknown. **Submitted** means the node accepted or saw the payment.
 - **Confirmed** is not final. Bitcoin shows the confirmation count and EVM shows the block. A reorganization can remove a confirmation. **Finalized** requires Solana finality or a matching HyperCore ledger entry.
