@@ -33,6 +33,11 @@ def scalar(db: U32, sql: String, values: List<&2, String>) -> IO(String):
     IO.try(Unit, SQL.stmt.finalize(stmt))
     return value
 
+def refresh_column(+db: U32, +table: String) -> IO(Unit):
+  do IO<Unit>:
+    count : String <- scalar(db, "SELECT CAST(count(*) AS TEXT) FROM pragma_table_info(?) WHERE name='refreshed_at'", [table])
+    Bool.pick(Unit -> IO(Unit), String.eq(count, "0"), _ => execute(db, "ALTER TABLE " ++ table ++ " ADD COLUMN refreshed_at INTEGER", []), _ => IO.pure(Unit, Unit{}))(Unit{})
+
 def schema(version: String, +db: U32) -> IO(Unit):
   match version:
     case "0":
