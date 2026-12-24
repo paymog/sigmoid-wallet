@@ -54,8 +54,12 @@ pub struct Signatures {
 }
 
 fn public_return(text: &str, family: Family) -> bool {
-    // Only signed envelopes may contain long hex strings. The wallet checks their contents.
+    // Hex and base64 can look like keys by chance. The wallet checks the contents.
+    let bytes = STANDARD.decode(text).unwrap_or_default();
     match family {
+        Family::Bitcoin if bytes.starts_with(b"psbt\xff") => true,
+        // One signature and a message. A private key is shorter.
+        Family::Solana if bytes.starts_with(&[1]) && bytes.len() > 128 => true,
         Family::Evm if text.starts_with("0x02") && (70..=518).contains(&text.len()) => {
             text.len().is_multiple_of(2) && text[2..].bytes().all(|b| b.is_ascii_hexdigit())
         }
@@ -76,6 +80,38 @@ fn public_return(text: &str, family: Family) -> bool {
                 && matches!(end, "27}}" | "28}}")
         }
         _ => !secret(text),
+    }
+}
+
+#[test]
+fn signed_text_can_resemble_a_key() {
+    let key = format!("/K{}/", "a".repeat(51));
+    let signed = |head: &[u8], pad: usize| {
+        let mut bytes = head.to_vec();
+        bytes.resize(pad, 0);
+        let mut text = STANDARD.encode(bytes) + &key;
+        while !text.len().is_multiple_of(4) {
+            text.push('A');
+        }
+        text
+    };
+    let bitcoin = signed(b"psbt\xff", 6);
+    let solana = signed(&[1], 129);
+    assert!(secret(&bitcoin) && secret(&solana));
+    assert!(public_return(&bitcoin, Family::Bitcoin));
+    assert!(public_return(&solana, Family::Solana));
+    for private in [
+        "abandon ".repeat(12),
+        format!("tprv{}", "A".repeat(107)),
+        format!("xprv{}", "a".repeat(108)),
+        "0123456789abcdef".repeat(4),
+        "0123456789abcdef".repeat(8),
+        format!("K{}", "a".repeat(51)),
+        format!("5{}", "a".repeat(87)),
+    ] {
+        for family in [Family::Bitcoin, Family::Evm, Family::Core, Family::Solana] {
+            assert!(!public_return(&private, family), "{private}");
+        }
     }
 }
 
