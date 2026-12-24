@@ -289,7 +289,7 @@ impl Shell {
         let network = format!("{} {}", chain(&p.chain), p.network);
         let key = (p.name.clone(), self.family);
         if let Some(view) = &self.reviewing {
-            return view.render(p, &self.settings, cx);
+            return view.render(p, &self.settings, &self.confirmation, cx);
         }
         if let Some(view) = &self.paying {
             return view.render(p, self.family, &self.settings[&key], cx);

@@ -10,7 +10,8 @@ use std::{
 
 use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, FocusHandle, Focusable, IntoElement, KeyBinding,
-    PathPromptOptions, Render, Role, SharedString, Task, TestSupportExt as _, Window, actions,
+    PathPromptOptions, Render, Role, ScrollHandle, SharedString, Task, TestSupportExt as _, Window,
+    actions,
     component::{
         ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt,
         alert::Alert,
@@ -79,6 +80,7 @@ pub struct Shell {
     receiving: Option<receive::View>,
     paying: Option<pay::View>,
     reviewing: Option<review::View>,
+    confirmation: ScrollHandle,
     cancel: Option<Arc<AtomicBool>>,
     snapshot_load: Option<Task<()>>,
     form: Option<Form>,
@@ -113,6 +115,7 @@ impl Shell {
             receiving: None,
             paying: None,
             reviewing: None,
+            confirmation: ScrollHandle::new(),
             cancel: None,
             snapshot_load: None,
             form: None,
