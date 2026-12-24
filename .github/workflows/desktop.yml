@@ -64,10 +64,9 @@ jobs:
           path: |
             ~/.cargo/registry
             desktop/target
-          key: desktop-macos-1.100.1-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+          key: desktop-macos-15-1.100.1-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml', 'desktop/crypto.sh') }}
       - name: Build and inspect the app
         run: |
-          brew install openssl@3 secp256k1 libsodium
           bash desktop/bundle.sh "$RUNNER_TEMP" "$RUNNER_TEMP/code"
           # The inspection must refuse a bundle with one extra program.
           cp "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid-view" "$RUNNER_TEMP/Sigmoid.app/Contents/MacOS/sigmoid"
