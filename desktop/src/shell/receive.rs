@@ -1,5 +1,5 @@
 use super::*;
-use crate::backend::{Receive, Reservation};
+use crate::backend::{Receive, Reservation, ReservedAddress};
 use gpui_kit::{Bounds, ClipboardItem, canvas, component::label::Label, fill, point, rgb, size};
 use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -8,6 +8,10 @@ pub(super) struct View {
     destination: Option<Rc<Destination>>,
     copied: bool,
     pending: Option<Task<()>>,
+    addresses: Vec<ReservedAddress>,
+    loading: Option<Task<()>>,
+    copied_row: Option<usize>,
+    scroll: gpui_kit::ScrollHandle,
 }
 
 pub(super) struct Destination {
@@ -95,7 +99,33 @@ impl Shell {
             destination,
             ..View::default()
         });
+        if self.family == Family::Bitcoin {
+            self.load_addresses(cx);
+        }
         cx.notify();
+    }
+
+    fn load_addresses(&mut self, cx: &mut Context<Self>) {
+        let (State::Ready(rows), Ok(backend), Some(file), Some(view)) =
+            (&self.state, &self.backend, &self.file, &mut self.receiving)
+        else {
+            return;
+        };
+        let (backend, file, profile) = (backend.clone(), file.clone(), rows[self.chosen].clone());
+        let reply = cx.background_spawn(async move { backend.addresses(&file, &profile) });
+        view.loading = Some(cx.spawn(async move |this, cx| {
+            let result = reply.await;
+            let _ = this.update(cx, |this, cx| {
+                let view = this.receiving.as_mut().unwrap();
+                view.loading = None;
+                view.copied_row = None;
+                match result {
+                    Ok(rows) => view.addresses = rows,
+                    Err(e) => this.error = Some(format!("Could not read reserved addresses. {e}")),
+                }
+                cx.notify();
+            });
+        }));
     }
 
     fn reserve(&mut self, event: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -151,6 +181,7 @@ impl Shell {
                     }
                     Err(e) => this.error = Some(format!("Could not reserve an address. {e}")),
                 }
+                this.load_addresses(cx);
                 cx.notify();
             });
         }));
@@ -167,6 +198,7 @@ impl View {
         cx: &mut Context<Shell>,
     ) -> gpui_kit::AnyElement {
         let network = network_name(p, family);
+        let scroll = self.scroll.clone();
         let mut pane = div()
             .id("receive-view")
             .size_full()
@@ -175,8 +207,18 @@ impl View {
             .flex()
             .flex_col()
             .gap_3()
-            .capture_key_down(|event, _, cx| {
-                if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+            .track_scroll(&self.scroll)
+            .capture_key_down(move |event, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if event.is_held && matches!(key, "enter" | "space") {
+                    cx.stop_propagation();
+                }
+                if matches!(key, "pageup" | "pagedown") {
+                    let page = scroll.bounds().size.height * 0.9;
+                    let mut offset = scroll.offset();
+                    offset.y += if key == "pageup" { page } else { -page };
+                    scroll.set_offset(offset);
+                    window.refresh();
                     cx.stop_propagation();
                 }
             })
@@ -254,7 +296,9 @@ impl View {
             if family == Family::Bitcoin {
                 actions = actions.child(Button::new("new-address").label("New address…").on_click(
                     cx.listener(|this, _, _, cx| {
-                        this.receiving = Some(View::default());
+                        let view = this.receiving.as_mut().unwrap();
+                        view.destination = None;
+                        view.copied = false;
                         cx.notify();
                     }),
                 ));
@@ -281,6 +325,50 @@ impl View {
             pane = pane.child(div().flex_shrink_0().child("Sync first to check for used addresses. Verify each new address on your signing device."))
                 .child(div().flex_shrink_0().child(settings.port_field())).child(settings.cookie_field(cx))
                 .child(div().flex().flex_shrink_0().child(Button::new("reserve").primary().label("Reserve new address").on_click(cx.listener(Shell::reserve))));
+        }
+        if self.loading.is_some() {
+            pane = pane.child("Loading reserved addresses…");
+        } else if !self.addresses.is_empty() {
+            pane = pane.child(balances::label(
+                "reserved",
+                "Receive addresses · Check with your signer before use.".into(),
+            ));
+            for (i, row) in self.addresses.iter().enumerate() {
+                let index = &row.index;
+                let text = row
+                    .address
+                    .as_deref()
+                    .unwrap_or("Address not saved. It may not have been reserved.");
+                let mut item = div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .child(balances::label(
+                        ("address", i),
+                        format!("Index {index}: {text}"),
+                    ));
+                if row.address.is_some() {
+                    let action = if self.copied_row == Some(i) {
+                        format!("Copied address {index}")
+                    } else {
+                        format!("Copy address {index}")
+                    };
+                    item = item.child(Button::new(("copy-address", i)).label(action).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if let Some(view) = &mut this.receiving
+                                && let Some(address) = &view.addresses[i].address
+                            {
+                                cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
+                                view.copied_row = Some(i);
+                                cx.notify();
+                            }
+                        }),
+                    ));
+                }
+                pane = pane.child(item);
+            }
         }
         pane.into_any_element()
     }

@@ -12,6 +12,7 @@
         "Review returns fee.amount separately from fee.cap, the chosen total fee limit in satoshis, wei or lamports as a decimal string. The cap is null when not saved. A malformed cap stops review. A fee above the cap fails a wallet check."
       ],
       "commands": [
+        "addresses",
         "balance",
         "evm-show",
         "evm-token-show",

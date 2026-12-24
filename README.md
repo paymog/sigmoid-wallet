@@ -181,6 +181,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | Command | Fields in `result` |
 | --- | --- |
 | `list` | `profiles` in name order. Each has `name`, `chain`, `network`, `address`, `path`, `selected` and the native `asset` (HyperEVM for `hype`). No snapshot is read. |
+| `addresses NAME` | Bitcoin `addresses`, newest first. Each entry has a zero-based `index` as a decimal string and an `address`. Older wallets saved only a counter. Each earlier index has a `null` address and may include an index skipped during discovery or recovery. |
 | All snapshot commands | `name`, `chain`, `network`, policy `asset`, `refreshed_at`, `observation`, `complete` and `reason`. `refreshed_at` is the local time of the last successful refresh in Unix seconds, or `null` for an older snapshot with no saved time. An unknown observation is `null`. The reason is `null` for complete history. |
 | `balance NAME` | Bitcoin `spendable` in satoshis. Bitcoin observations give the checkpoint `hash`. Coverage is for the synced descriptor scan, with its birthday and gap limit. |
 | `history NAME`, `utxos NAME` | Bitcoin `outputs`: `txid`, `vout`, `sats`, `address`, `depth`, `state` and nullable `spender`. `utxos` excludes spent outputs. If the database has transaction tracking, `history` also lists `unsettled` tracked transactions without confirmations. Each has the fields of `status` below. A transaction can also have an output. Do not add these records to the balance. |
@@ -235,7 +236,7 @@ Choose **Receive**. Check the account, network and full address before you share
 
 For Bitcoin, sync first to check for used addresses. **Receive** uses the same local port and cookie file as **Sync**. Only **Reserve new address** advances the wallet. Verify the result on your signing device. If the wallet has not checked for used addresses, the address may already be in use. If the reply is lost, the wallet may skip an address. This is harmless.
 
-The app remembers the last reservation for each account while the wallet stays open. Choose **New address…** to prepare another reservation. After you reopen the wallet, reserve a new address. The app cannot recover the last one from the account list.
+**Receive** lists reserved Bitcoin addresses, newest first, even after you reopen the wallet. Use **Copy address** beside the index you want. Older wallets did not save the address text. Opening the list does not reserve an address or check whether anyone has paid it. Choose **New address…** to prepare another reservation.
 
 The app runs only its bundled `sigmoid-view` and `sigmoid-wallet` helpers. It uses no `PATH` lookup and passes an empty environment. Signed data goes to the wallet helper through standard input. It reads the account list again after account changes and the snapshot after sync.
 

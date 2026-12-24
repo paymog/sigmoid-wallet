@@ -71,8 +71,18 @@ pub struct Reservation {
     pub warning: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub struct ReservedAddress {
+    pub index: String,
+    pub address: Option<String>,
+}
+
 fn reserved_address(stdout: &[u8], network: &str) -> Option<String> {
     let address = std::str::from_utf8(stdout).ok()?.strip_suffix('\n')?;
+    valid_address(address, network).map(str::to_owned)
+}
+
+fn valid_address<'a>(address: &'a str, network: &str) -> Option<&'a str> {
     let prefix = match network {
         "mainnet" => "bc",
         "signet" => "tb",
@@ -81,7 +91,7 @@ fn reserved_address(stdout: &[u8], network: &str) -> Option<String> {
     };
     let (hrp, version, program) = bech32::segwit::decode(address).ok()?;
     (hrp.as_str() == prefix && matches!((version.to_u8(), program.len()), (0, 20 | 32) | (1, 32)))
-        .then(|| address.to_owned())
+        .then_some(address)
 }
 
 #[test]
@@ -133,6 +143,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Query {
     Profiles,
+    Addresses,
     Balance,
     History,
     Utxos,
@@ -151,6 +162,7 @@ impl Query {
     fn command(self) -> &'static str {
         match self {
             Query::Profiles => "list",
+            Query::Addresses => "addresses",
             Query::Balance => "balance",
             Query::History => "history",
             Query::Utxos => "utxos",
@@ -276,6 +288,25 @@ impl Backend {
     pub fn profiles(&self, db: &Path) -> Result<Vec<Profile>, Error> {
         self.query::<Profiles>(db, Query::Profiles, None)
             .map(|r| r.profiles)
+    }
+
+    pub fn addresses(&self, db: &Path, profile: &Profile) -> Result<Vec<ReservedAddress>, Error> {
+        #[derive(Deserialize)]
+        struct Reply {
+            addresses: Vec<ReservedAddress>,
+        }
+        let reply: Reply = self.query(db, Query::Addresses, Some(&profile.name))?;
+        for row in &reply.addresses {
+            if row.index.parse::<u32>().is_err()
+                || row
+                    .address
+                    .as_deref()
+                    .is_some_and(|a| valid_address(a, &profile.network).is_none())
+            {
+                return Err(Error::Contract("Invalid Bitcoin receive address.".into()));
+            }
+        }
+        Ok(reply.addresses)
     }
 
     pub fn receive(&self, db: &Path, request: Receive) -> Result<Reservation, Error> {

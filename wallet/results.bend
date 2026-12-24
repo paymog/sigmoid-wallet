@@ -40,6 +40,14 @@ def tokens(+db: U32, +name: String) -> IO(String):
     saved : Bool <- R.present(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, "tokens", Bool.pick(String, sol, "spl", "erc20"), "name=?", [name])
     Bool.pick(Unit -> IO(String), saved, _ => R.scalar(db, "tokens", Q.tokens(Bool.pick(String, sol, Q.spl(), Q.erc20())), [name]), _ => IO.pure(String, "{\"tokens\":[]}"))(Unit{})
 
+def addresses(+db: U32, +name: String) -> IO(String):
+  do IO<String>:
+    chain : String <- R.scalar(db, "addresses", "SELECT chain FROM profiles WHERE name=?", [name])
+    R.require(String.eq(chain, "btc"), "addresses", "unsupported", "Only Bitcoin accounts have reserved addresses")
+    +tables : String <- R.scalar(db, "addresses", "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='receive_addresses') THEN 'saved' " ++
+      "WHEN (SELECT count(*) FROM sqlite_master WHERE name IN ('cursors','descriptors'))=2 THEN 'legacy' ELSE 'empty' END", [])
+    Bool.pick(Unit -> IO(String), String.eq(tables, "empty"), _ => IO.pure(String, "{\"addresses\":[]}"), _ => R.scalar(db, "addresses", Q.addresses(String.eq(tables, "saved")), [name]))(Unit{})
+
 def report(db: U32, command: String) -> IO(String):
   match command:
     case "history":
@@ -51,7 +59,7 @@ def plan_command(+command: String) -> Bool:
   String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") || String.eq(command, "outcome")
 
 def account_command(+command: String) -> Bool:
-  String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments")
+  String.eq(command, "addresses") || String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments")
 
 def payment(review: Bool, plan: Bool, outcome: Bool, db: U32, id: String) -> IO(String):
   match review plan outcome:
@@ -60,18 +68,17 @@ def payment(review: Bool, plan: Bool, outcome: Bool, db: U32, id: String) -> IO(
     case _ _ True{}: Outcome.run(db, id)
     case _ _ _: Preview.run(db, id)
 
-def account(command: String, db: U32, name: String) -> IO(String):
-  match command:
-    case "payments": Outcome.payments(db, name)
-    case "plans": Review.plans(db, name)
-    case _: tokens(db, name)
+def account(+db: U32, +name: String, +command: String) -> IO(String):
+  Bool.pick(Unit -> IO(String), String.eq(command, "addresses"), _ => addresses(db, name), _ =>
+    Bool.pick(Unit -> IO(String), String.eq(command, "tokens"), _ => tokens(db, name), _ =>
+      Bool.pick(Unit -> IO(String), String.eq(command, "payments"), _ => Outcome.payments(db, name), _ => Review.plans(db, name))(Unit{}))(Unit{}))(Unit{})
 
 def select(plan: Bool, token: Bool, frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match plan token values:
     case True{} _ Con{+id, Nil{}}:
       payment(String.eq(command, "review"), String.eq(command, "plan"), String.eq(command, "outcome"), db, id)
-    case _ True{} Con{+name, Nil{}}:
-      account(command, db, name)
+    case _ True{} Con{name, Nil{}}:
+      account(db, name, command)
     case _ _ Con{+name, rest}:
       do IO<String>:
         R.snapshot(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, command, name, sync(command))
@@ -130,8 +137,8 @@ def valid(args: List<&2, String>, arity: U32) -> Bool:
       False{}
 
 def arity(+command: String) -> U32:
-  single = String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments") || String.eq(command, "outcome") ||
-           String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") ||
+  account = String.eq(command, "addresses") || String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments")
+  single = account || String.eq(command, "outcome") || String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") ||
            String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
            String.eq(command, "evm-show") || String.eq(command, "sol-show") || String.eq(command, "hyper-show")
   pair = String.eq(command, "status") || String.eq(command, "evm-token-show") || String.eq(command, "sol-token-show")

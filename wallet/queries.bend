@@ -20,6 +20,15 @@ def fields() -> String:
 def bitcoin() -> String:
   fields() ++ "'btc:'||network,'observation',json_object('hash',tip),'complete',json('true'),'reason',NULL,"
 
+def addresses(+saved: Bool) -> String:
+  legacy = Bool.pick(String, saved, "receive_legacy", "cursors")
+  rows = Bool.pick(String, saved, " UNION ALL SELECT position,address FROM receive_addresses JOIN account USING(xpub,network)", "")
+  "WITH RECURSIVE account(xpub,network) AS (SELECT CASE WHEN substr(receive,1,4)='wsh(' THEN address " ++
+  "ELSE substr(receive,instr(receive,']')+1,111) END,network FROM profiles JOIN descriptors USING(name) WHERE name=?), " ++
+  "older(i) AS (SELECT external-1 FROM " ++ legacy ++ " JOIN account USING(xpub) WHERE external>0 UNION ALL SELECT i-1 FROM older WHERE i>0) " ++
+  "SELECT json_object('addresses',json_group_array(json_object('index',CAST(i AS TEXT),'address',address))) " ++
+  "FROM (SELECT i,NULL AS address FROM older" ++ rows ++ " ORDER BY 1 DESC)"
+
 def tracking() -> String:
   "'txid',txid,'depth',CAST(depth AS TEXT),'rival',nullif(rival,'')," ++
   "'state',CASE WHEN depth>0 THEN 'mined' WHEN coalesce(rival,'')<>'' THEN CASE WHEN confirmed THEN 'conflicted' ELSE 'replaced' END " ++

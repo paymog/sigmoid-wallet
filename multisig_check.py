@@ -6,6 +6,7 @@ import sys
 
 from embit import bip32, descriptor, networks
 from embit.descriptor.checksum import add_checksum
+from cursor_check import check_addresses
 from test_wallet import wallet
 
 
@@ -61,8 +62,12 @@ def check(db, network, port, cookie):
     assert run('receive', 'multi', *node) == at(external, 0)
     assert run('receive', 'multi_b', *node) == at(external, 1)
     assert run('change', 'multi_b', *node) == at(internal, 0)
-    assert run('receive', 'multi_other', *node) == at(descriptor.Descriptor.from_string(other[0]), 0)
+    separate = run('receive', 'multi_other', *node)
+    assert separate == at(descriptor.Descriptor.from_string(other[0]), 0)
+    check_addresses(db, 'multi_other', [separate])
+    check_addresses(db, 'multi', [at(external, i) for i in range(2)])
     assert run('receive', 'multi', *node) == at(external, 2)
+    check_addresses(db, 'multi_b', [at(external, i) for i in range(3)])
 
     for address in (at(external, 1), at(internal, 0)):
         subprocess.check_call([*cli, '-rpcclienttimeout=180', 'generatetoaddress', '1', address, '2000000000'],

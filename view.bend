@@ -3,8 +3,10 @@ import ./wallet/results.bend as Results
 import ./wallet/result.bend as R
 
 def help() -> String:
-  "{\"usage\":\"sigmoid-view --db FILE COMMAND [NAME [ID]]\",\"commands\":[" ++
-  "\"list\",\"plan\",\"plans\",\"payments\",\"outcome\",\"preview\",\"review\",\"balance\",\"history\",\"utxos\",\"status\"," ++
+  "{\"usage\":\"sigmoid-view --db FILE COMMAND [NAME [ID]] " ++
+  "(Bitcoin receive addresses: addresses NAME)\",\"commands\":[" ++
+  "\"list\",\"addresses\",\"plan\",\"plans\",\"payments\",\"outcome\",\"preview\",\"review\"," ++
+  "\"balance\",\"history\",\"utxos\",\"status\"," ++
   "\"evm-show\",\"evm-token-show\",\"sol-show\",\"sol-token-show\",\"hyper-show\",\"tokens\"]}"
 
 def run(args: List<String>) -> IO(Unit):
