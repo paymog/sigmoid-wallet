@@ -60,12 +60,18 @@ def payment(review: Bool, plan: Bool, outcome: Bool, db: U32, id: String) -> IO(
     case _ _ True{}: Outcome.run(db, id)
     case _ _ _: Preview.run(db, id)
 
+def account(command: String, db: U32, name: String) -> IO(String):
+  match command:
+    case "payments": Outcome.payments(db, name)
+    case "plans": Review.plans(db, name)
+    case _: tokens(db, name)
+
 def select(plan: Bool, token: Bool, frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match plan token values:
     case True{} _ Con{+id, Nil{}}:
       payment(String.eq(command, "review"), String.eq(command, "plan"), String.eq(command, "outcome"), db, id)
     case _ True{} Con{+name, Nil{}}:
-      Bool.pick(Unit -> IO(String), String.eq(command, "tokens"), _ => tokens(db, name), _ => Review.plans(db, name, command))(Unit{})
+      account(command, db, name)
     case _ _ Con{+name, rest}:
       do IO<String>:
         R.snapshot(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, command, name, sync(command))

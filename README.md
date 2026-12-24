@@ -193,7 +193,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `plan NAME` | Saved payment `name`, `identity`, `chain`, `network`, `profile`, `address`, `state`, `submitted`, `confirmed`, `payload` and `signer`. |
 | `preview NAME` | Current plan `identity`, `binding`, `report`, `at`, `synced` and `observation`. |
 | `plans ACCOUNT` | `plans` lists unsigned plan names for this account. |
-| `payments ACCOUNT` | `plans` lists all saved plan names for this account. |
+| `payments ACCOUNT` | `plans` lists all saved plan names for this account. `rows` gives the corresponding `outcome` results in the same order, from one database snapshot. If a plan cannot be read, its row contains only `name` and `error` (text). An unknown account fails the request. |
 | `outcome PLAN` | `identity`, `name`, `profile`, `chain`, `network`, `outcome`, `detail`, `txid` (empty if unavailable), `related` plans with their `name`, `kind` and `outcome`, and `actions`. `checked_at` is the wallet time of the last successful status check in Unix seconds as a string, or `null` if unknown. The reader does not contact the network. |
 | `review PLAN` | The plan identity, account, network and state. `outputs` gives each recipient or change address, asset and base units. `fee.amount` gives the exact fee or upper bound. `fee.cap` gives the chosen total limit as a decimal string in satoshis, wei or lamports, or `null` if not saved. `checks` gives each result and its basis. |
 
@@ -249,6 +249,8 @@ Sync the account. Choose **Pay** beside the saved balance, or **Pay** under a to
 - **HyperCore:** Enter a spot HYPE amount and a zero fee cap.
 
 Choose **Save plan** to open **Review**. To reopen a payment, choose **Payments** on the account. Saving the plan does not sign or send it. A plan can reserve funds or a nonce. If the reply is lost, check the plan by name before trying again.
+
+If a saved payment is damaged, **Payments** shows its name and an error. You cannot open that payment. You can still open the others.
 
 Compare every recipient and amount with your payment request. Check the full token contract or mint, not just its name. Check Bitcoin change on your signing device. The app checks the saved key origin and recipients. It does not derive the change address.
 

@@ -100,15 +100,16 @@ fn sends(wallet: &Wallet) -> usize {
 
 #[gpui_kit::test]
 fn reopened_payment_shows_saved_check_time(cx: &mut TestAppContext) {
-    let wallet = Wallet::snapshots(
+    let wallet = Wallet::snapshots(&format!(
         "CREATE TABLE evm_plans(id,name,sender,raw,state,refreshed_at);
-         INSERT INTO evm_plans SELECT 'known',name,lower(address),'0x01','pending',1735689599
+         INSERT INTO evm_plans SELECT 'known',name,lower(address),'{raw}','pending',1735689599
            FROM profiles WHERE name='Ethereum';
-         INSERT INTO evm_plans SELECT 'unknown',name,lower(address),'0x02','pending',NULL
+         INSERT INTO evm_plans SELECT 'unknown',name,lower(address),'{raw}','pending',NULL
            FROM profiles WHERE name='Ethereum';
          CREATE TABLE evm_attempts(plan,txid);
          INSERT INTO evm_attempts VALUES('known','hash1'),('unknown','hash2');",
-    );
+        raw = review::RAW
+    ));
     for (index, expected) in [
         (0usize, "Last checked · 2024-12-31 23:59:59 UTC"),
         (1, "Saved status. Last check time unknown."),

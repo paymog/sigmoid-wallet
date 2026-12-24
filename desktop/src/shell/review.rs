@@ -5,12 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod exchange;
 use exchange::Exchange;
 mod submit;
-use crate::backend::Outcome;
+use crate::backend::{Outcome, PaymentRow};
 use submit::Status;
 
 pub(super) enum View {
     Loading,
-    Plans(Vec<Outcome>),
+    Plans(Vec<PaymentRow>),
     Status(Box<Status>),
     Payment(String, Box<Review>, Box<Exchange>),
     Refused(Error),
@@ -282,11 +282,18 @@ impl View {
                 );
                 body = body.child(s.render(&settings[&(p.name.clone(), s.saved.family(p))], p, cx));
             }
-            Self::Plans(names) => {
-                if names.is_empty() {
+            Self::Plans(rows) => {
+                if rows.is_empty() {
                     body = body.child(label("no-plans", "No payments for this account.".into()));
                 }
-                for (i, item) in names.iter().enumerate() {
+                for (i, row) in rows.iter().enumerate() {
+                    let item = match row {
+                        PaymentRow::Saved(item) => item,
+                        PaymentRow::Unreadable { name, error } => {
+                            body = body.child(label(("payment", i), format!("{name} · {error}")));
+                            continue;
+                        }
+                    };
                     let name = item.name.clone();
                     let review = name.clone();
                     body =

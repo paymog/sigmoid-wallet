@@ -24,6 +24,25 @@ pub struct Outcome {
     pub related: Vec<Related>,
 }
 impl Outcome {
+    pub(super) fn matches(&self, p: &Profile) -> bool {
+        self.profile == p.name
+            && self.chain == p.chain
+            && self.network == p.network
+            && self.identity.len() == 64
+            && self.identity.bytes().all(|b| b.is_ascii_hexdigit())
+            && matches!(
+                self.outcome.as_str(),
+                "unsent"
+                    | "uncertain"
+                    | "submitted"
+                    | "confirmed"
+                    | "finalized"
+                    | "failed"
+                    | "replaced"
+                    | "expired"
+            )
+    }
+
     pub fn allows(&self, action: &str) -> bool {
         self.actions.iter().any(|a| a == action)
     }
@@ -53,24 +72,7 @@ pub struct ChangeRequest {
 impl Backend {
     pub fn outcome(&self, db: &Path, p: &Profile, name: &str) -> Result<Outcome, Error> {
         let r: Outcome = self.query(db, Query::Outcome, Some(name))?;
-        if r.name != name
-            || r.profile != p.name
-            || r.chain != p.chain
-            || r.network != p.network
-            || r.identity.len() != 64
-            || !r.identity.bytes().all(|b| b.is_ascii_hexdigit())
-            || !matches!(
-                r.outcome.as_str(),
-                "unsent"
-                    | "uncertain"
-                    | "submitted"
-                    | "confirmed"
-                    | "finalized"
-                    | "failed"
-                    | "replaced"
-                    | "expired"
-            )
-        {
+        if r.name != name || !r.matches(p) {
             return Err(Error::Contract("Invalid payment status.".into()));
         }
         Ok(r)

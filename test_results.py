@@ -219,6 +219,45 @@ class Results(unittest.TestCase):
                               'evm-show', 'evm-token-show', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_payments(self):
+        self.result('payments', 'absent', error='not_found')
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO profiles VALUES('alice','eth','sepolia',?,?)", (ETH, PATH))
+            db.commit()
+            self.assertEqual(self.result('payments', 'alice'), {'plans': [], 'rows': []})
+            db.executescript("""
+                CREATE TABLE evm_plans(id TEXT PRIMARY KEY,name,sender,raw,state,original,kind,refreshed_at);
+                CREATE TABLE evm_attempts(plan TEXT PRIMARY KEY,txid);
+            """)
+            raw = '0x02ea83aa36a7070214825208941111111111111111111111111111111111111111880de0b6b3a764000180c0'
+            names = [f'pay{i:03}' for i in range(199)] + [ODD]
+            db.executemany("INSERT INTO evm_plans VALUES(?,'alice',?,?,'prepared',?,'original',NULL)",
+                           ((name, ETH.lower(), raw, name) for name in names))
+            db.executescript("""
+                UPDATE evm_plans SET state='pending',refreshed_at=123 WHERE id='pay000';
+                UPDATE evm_plans SET original='pay000',kind='speed-up' WHERE id='pay001';
+                INSERT INTO evm_attempts VALUES('pay000','hash');
+            """)
+        result = self.result('payments', 'alice')
+        self.assertEqual(result['plans'], sorted(names))
+        self.assertEqual([r['name'] for r in result['rows']], sorted(names))
+        rows = {r['name']: r for r in result['rows']}
+        self.assertTrue(all('identity' in row for row in rows.values()))
+        self.assertEqual(rows['pay000']['checked_at'], '123')
+        self.assertEqual(rows['pay000']['related'], [
+            {'name': 'pay001', 'kind': 'speed-up', 'outcome': 'unsent'}])
+        for name in ('pay000', 'pay001', 'pay198'):
+            self.assertEqual(rows[name], self.result('outcome', name))
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE evm_plans SET raw=NULL WHERE id=?", (ODD,))
+            db.execute("UPDATE evm_plans SET state='unknown' WHERE id='pay001'")
+            db.execute("INSERT INTO evm_attempts VALUES('pay002',NULL)")
+        rows = self.result('payments', 'alice')['rows']
+        self.assertEqual([r['name'] for r in rows if 'error' in r], [ODD, 'pay001', 'pay002'])
+        self.assertEqual(rows[1], self.result('outcome', 'pay000'))
+        self.db.unlink()
+        self.assertNotEqual(view(*self.args, 'payments', 'alice').returncode, 0)
+
     def test_attempts_are_not_unsigned(self):
         self.result('outcome', 'missing', error='no_plan')
         with sqlite3.connect(self.db) as db:
