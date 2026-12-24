@@ -5,6 +5,9 @@ import ./result.bend as R
 import ./account.bend as A
 import ./review-btc.bend as Bitcoin
 import ../spend/facts.bend as F
+import ../spend/rules.bend as Rules
+import ../spend/ceiling.bend as Ceiling
+import bend-kit-int@0.2.0.0/int.bend as Int
 import ../decoding.bend as D
 import ../evm/policy.bend as E
 import ../evm/intent.bend as Eth
@@ -47,9 +50,32 @@ def outputs(rows: List<&2, F.Payment>, +asset: String, sep: String) -> String:
     case Con{F.Payment{to, amount}, rest}:
       sep ++ Bitcoin.output(to, False{}, asset, F.decimal(amount)) ++ outputs(rest, asset, ",")
 
-def facts(f: F.Facts, asset: String, checks: String) -> String:
+def cap(+text: String, sol: Bool) -> IO(Maybe<&2, Word(256n)>):
+  match text:
+    case "": IO.pure(Maybe<&2, Word(256n)>, None{})
+    case _:
+      do IO<Maybe<&2, Word(256n)>>:
+        n : Word(256n) <- Bitcoin.required(Word(256n), Rules.limit(text), "Invalid saved fee cap")
+        R.require(Bool.not(sol) || Maybe.is_some(&2, Int.U64, Int.U64.read(text)), "review", "storage", "Invalid saved Solana fee cap")
+        return Some{n}
+
+def saved_cap(db: U32, name: String, +sol: Bool) -> IO(Maybe<&2, Word(256n)>):
+  table = Bool.pick(String, sol, "sol_plans", "evm_plans")
+  do IO<Maybe<&2, Word(256n)>>:
+    text : String <- R.scalar(db, "review", "SELECT CASE WHEN fee_cap IS NULL THEN '' WHEN typeof(fee_cap)='text' AND length(CAST(fee_cap AS BLOB)) BETWEEN 1 AND 78 AND instr(fee_cap,char(0))=0 THEN fee_cap ELSE '!' END FROM (SELECT *,NULL AS fee_cap FROM " ++ table ++ ") WHERE id=?", [name])
+    cap(text, sol)
+
+def details(limit: Maybe<&2, Word(256n)>, +fee: Word(256n), rows: String, checks: String) -> String:
+  match limit:
+    case None{}: Bitcoin.details(rows, "maximum", F.decimal(fee), "null", checks)
+    case Some{+n}:
+      errors = Ceiling.limit(Some{n}, fee, Ceiling.Fee{}, Ceiling.Above{Ceiling.Fee{}}, [])
+      ok = List.is_empty(&2, Ceiling.Reason, errors)
+      Bitcoin.details(rows, "maximum", F.decimal(fee), R.quote(F.decimal(n)), checks ++ Bitcoin.wallet("Fee is within the saved cap", ok))
+
+def facts(limit: Maybe<&2, Word(256n)>, f: F.Facts, asset: String, checks: String) -> String:
   F.Facts{_, _, _, _, payments, fee} = f
-  Bitcoin.details(outputs(payments, asset, ""), "maximum", F.decimal(fee), "null", checks)
+  details(limit, fee, outputs(payments, asset, ""), checks)
 
 def tracked(+db: U32, +profile: String, +id: String, +sol: Bool, reference: String) -> IO(String):
   +table = Bool.pick(String, sol, "spl", "erc20")
@@ -63,27 +89,29 @@ def tracked(+db: U32, +profile: String, +id: String, +sol: Bool, reference: Stri
     data : String <- Bool.pick(Unit -> IO(String), found, _ => R.scalar(db, "review", sql, args), _ => IO.pure(String, "{\"name\":null,\"decimals\":null}"))(Unit{})
     return prefix ++ String.drop(data, 1n)
 
-def erc20(accepted: E.Accepted<T.Payment>, db: U32, profile: String, name: String) -> IO(String):
+def erc20(accepted: E.Accepted<T.Payment>, db: U32, profile: String, name: String, limit: Maybe<&2, Word(256n)>) -> IO(String):
   E.Accepted{T.Payment{_, _, _, _, _, contract, _, _}, _, _, _, f} = accepted
   do IO<String>:
     asset : String <- tracked(db, profile, "0x" ++ D.hex_encode(contract), False{}, name)
-    return facts(f, asset, Bitcoin.signed("Network, token contract and fee limit"))
+    return facts(limit, f, asset, Bitcoin.signed("Network, token contract and gas price"))
 
-def native(accepted: E.Accepted<Eth.Plan>) -> String:
+def native(accepted: E.Accepted<Eth.Plan>, limit: Maybe<&2, Word(256n)>) -> String:
   E.Accepted{plan, _, _, _, f} = accepted
-  label = Bool.pick(String, E.deposit(plan), "HyperCore deposit address and amount precision", "Network and fee limit")
-  facts(f, Bitcoin.native("18"), Bitcoin.signed(label))
+  label = Bool.pick(String, E.deposit(plan), "HyperCore deposit address and amount precision", "Network and gas price")
+  facts(limit, f, Bitcoin.native("18"), Bitcoin.signed(label))
 
-def evm(token: Bool, db: U32, profile: String, name: String, net: Eth.Network, signer: String, raw: D.Octets) -> IO(String):
+def evm(token: Bool, +db: U32, profile: String, +name: String, net: Eth.Network, signer: String, raw: D.Octets) -> IO(String):
   match token:
     case True{}:
       do IO<String>:
         accepted : E.Accepted<T.Payment> <- accept(E.Accepted<T.Payment>, E.decide_token(raw, net, signer))
-        erc20(accepted, db, profile, name)
+        limit : Maybe<&2, Word(256n)> <- saved_cap(db, name, False{})
+        erc20(accepted, db, profile, name, limit)
     case False{}:
       do IO<String>:
         accepted : E.Accepted<Eth.Plan> <- accept(E.Accepted<Eth.Plan>, E.decide(raw, net, signer, Deposit.scale()))
-        return native(accepted)
+        limit : Maybe<&2, Word(256n)> <- saved_cap(db, name, False{})
+        return native(accepted, limit)
 
 def accounts(token: Bool, +msg: D.Octets, payer: D.Octets) -> IO(S.Accounts):
   match token:
@@ -100,24 +128,25 @@ def sol_asset(review: S.Review, db: U32, profile: String) -> IO(String):
     case S.NativeLines{_}: IO.pure(String, Bitcoin.native("9"))
     case S.TokenLines{Token.Checked{_, _, _, mint, _, _, _, decimals}}: tracked(db, profile, M.address(mint), True{}, Nat.show(decimals))
 
-def sol_facts(accepted: S.Accepted, db: U32, profile: String, ok: Bool) -> IO(String):
+def sol_facts(accepted: S.Accepted, +db: U32, profile: String, ok: Bool, name: String) -> IO(String):
   S.Accepted{_, f, review, _} = accepted
   do IO<String>:
     asset : String <- sol_asset(review, db, profile)
-    return facts(f, asset, Bitcoin.wallet("Recent blockhash matches the plan", ok) ++ Bitcoin.signed("Payer and transfer instructions"))
+    limit : Maybe<&2, Word(256n)> <- saved_cap(db, name, True{})
+    return facts(limit, f, asset, Bitcoin.wallet("Recent blockhash matches the plan", ok) ++ Bitcoin.signed("Payer and transfer instructions"))
 
-def sol(packet: S.Input, db: U32, profile: String, signer: String, network: String, hash: String) -> IO(String):
+def sol(packet: S.Input, db: U32, profile: String, signer: String, network: String, hash: String, name: String) -> IO(String):
   S.Packet{token, +msg} = packet
   do IO<String>:
     +payer : D.Octets <- Bitcoin.required(D.Octets, Address.decode(signer), "Invalid payer")
     keys : S.Accounts <- accounts(token, msg, payer)
     accepted : S.Accepted <- accept(S.Accepted, S.decide(keys, "sol:" ++ network, msg, payer))
-    sol_facts(accepted, db, profile, String.eq(M.recent_hash(msg), hash))
+    sol_facts(accepted, db, profile, String.eq(M.recent_hash(msg), hash), name)
 
 def spot(accepted: Spot.Accepted, main: Bool) -> String:
   Spot.Accepted{_, f, _} = accepted
   asset = "{\"kind\":\"token\",\"name\":\"HYPE\",\"id\":" ++ R.quote(Hyper.token(main)) ++ ",\"decimals\":8}"
-  facts(f, asset, Bitcoin.signed("HyperCore spot transfer and network"))
+  facts(None{}, f, asset, Bitcoin.signed("HyperCore spot transfer and network"))
 
 def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: String, plan: I.Plan, hash: String, path: String) -> IO(String):
   match spot_send bitcoin evm_payment:
@@ -139,10 +168,10 @@ def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: 
         raw : D.Octets <- Bitcoin.required(D.Octets, D.hex(String.drop(text, Bool.pick(Nat, token, 8n, 2n))), "Invalid transaction hex")
         evm(token, db, profile, name, net, signer, raw)
     case _ _ _:
-      I.Plan{_, network, signer, _, text} = plan
+      I.Plan{_, network, signer, name, text} = plan
       do IO<String>:
         packet : S.Input <- accept(S.Input, S.packet(text))
-        sol(packet, db, profile, signer, network, hash)
+        sol(packet, db, profile, signer, network, hash, name)
 
 def render(saved: Plan.Saved, db: U32) -> IO(String):
   Plan.Saved{+family, +profile, +state, +plan, path, hash, identity} = saved

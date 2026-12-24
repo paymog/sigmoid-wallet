@@ -247,6 +247,7 @@ impl View {
         &self,
         p: &Profile,
         settings: &HashMap<(String, Family), Settings>,
+        scroll: &ScrollHandle,
         cx: &mut Context<Shell>,
     ) -> gpui_kit::AnyElement {
         let mut body = div()
@@ -319,6 +320,9 @@ impl View {
                 }
             }
             Self::Payment(name, r, exchange) => {
+                if exchange.confirming {
+                    body = body.track_scroll(scroll);
+                }
                 title = format!("Review · {} · {}", p.name, network_name(p, r.family));
                 let allowed = r.allowed(r.identity(), exchange.retry);
                 if exchange.confirming {

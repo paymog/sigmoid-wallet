@@ -309,7 +309,7 @@ fn solana_precision_network_and_funds(cx: &mut TestAppContext) {
     );
     frame(cx, window, |w, cx| {
         w.click("cap", cx);
-        paste(w, cx, "0.000005");
+        paste(w, cx, "0.000006");
     });
     refused(cx, window, &wallet, "Wrong Solana cluster");
     refused(cx, window, &wallet, "insufficient lamports");
@@ -325,11 +325,19 @@ fn solana_precision_network_and_funds(cx: &mut TestAppContext) {
             "rent",
             SOL,
             "1000000",
-            "5000",
+            "6000",
             HASH,
         ],
     );
     server.join().unwrap();
+    frame(cx, window, |w, _| {
+        assert_eq!(
+            w.find("fee").label(),
+            Some(
+                "Maximum fee  0.000005 SOL  ·  5000 lamports\nFee cap  0.000006 SOL  ·  6000 lamports"
+            )
+        );
+    });
     let identity = wallet.result("plan", "rent")["identity"].clone();
     let report = json!({"version":1,"plan":"rent","fee":{"max":"5000"},"status":"partial","reason":null,
         "point":{"kind":"slot","id":"503","height":"503"},"changes":[],
@@ -430,6 +438,14 @@ fn ethereum_exact_amount(cx: &mut TestAppContext) {
         ],
     );
     server.join().unwrap();
+    frame(cx, window, |w, _| {
+        assert_eq!(
+            w.find("fee").label(),
+            Some(
+                "Maximum fee  0.00000000000042 ETH  ·  420000 wei\nFee cap  0.000000000001 ETH  ·  1000000 wei"
+            )
+        );
+    });
 }
 
 #[gpui_kit::test]
