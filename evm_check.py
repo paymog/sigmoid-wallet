@@ -12,6 +12,7 @@ import rlp
 
 from check import BINARY, invoke
 from test_profiles import ETH, PATH
+from test_results import stored_preview, view, without_previews
 from test_wallet import wallet
 
 ROOT = '0x' + '12' * 32
@@ -160,6 +161,9 @@ class Accounts(unittest.TestCase):
             if method != 'eth_simulateV1':
                 return self.respond(method, params)
             simulated = True
+            if scenario == 'race':
+                with sqlite3.connect(args[1]) as writer:
+                    writer.execute("UPDATE evm_plans SET raw='0x02' WHERE id='rent'")
             if scenario == 'unsupported':
                 return dict(code=-32601, message='private node text')
             calls = [word(maximum), word(0), dict(status='0x1', returnData='0x'), word(0), word(maximum)]
@@ -187,7 +191,7 @@ class Accounts(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         db = sqlite3.connect(args[1])
         self.addCleanup(db.close)
-        saved = list(db.iterdump())
+        saved = without_previews(args[1])
         for scenario in ('ok', 'advance', 'advanced-parent', 'inconsistent', 'unsupported', 'wrong', 'height', 'reorg', 'missing', 'extra',
                          'failed', 'conflict', 'oversize', 'short', 'malformed', 'occupied'):
             with self.subTest(scenario=scenario):
@@ -198,7 +202,17 @@ class Accounts(unittest.TestCase):
                 report = json.loads(result.stdout)
                 self.assertNotIn(b'private node text', result.stdout)
                 self.assertEqual(report['fee'], {'max': str(21000 * 256)})
-                self.assertEqual(list(db.iterdump()), saved)
+                self.assertEqual(without_previews(args[1]), saved)
+                stored = stored_preview(self, args, 'rent', report)
+                self.assertEqual(stored['synced'], {'id': TIP})
+                self.assertEqual(stored['observation'], 'unknown' if not report['point'] else
+                                 'same' if report['point']['id'] == TIP else 'changed')
+                if scenario == 'ok':
+                    with db:
+                        db.execute("UPDATE evm_accounts SET tip=?", (TX,))
+                    self.assertEqual(json.loads(view(*args, 'preview', 'rent').stdout)['result']['observation'], 'changed')
+                    with db:
+                        db.execute("UPDATE evm_accounts SET tip=?", (TIP,))
                 if scenario == 'ok' or (hyper and scenario in ('advance', 'advanced-parent')):
                     self.assertEqual(report['status'], 'complete', report)
                     expected = (TX, '2') if scenario == 'advanced-parent' else (TIP, '1')
@@ -220,9 +234,19 @@ class Accounts(unittest.TestCase):
         self.assertNotEqual(wallet(*args, 'evm-preview', 'unknown', self.port).returncode, 0)
         self.chain = '0x1'
         self.assertIn(b'Wrong EVM chain ID', wallet(*args, 'evm-preview', 'rent', self.port).stderr)
+        self.chain = '0x3e6' if hyper else '0xaa36a7'
         with db:
             db.execute("UPDATE evm_plans SET nonce='8'")
         self.assertIn(b'nonce does not match', wallet(*args, 'evm-preview', 'rent', self.port).stderr)
+        with db:
+            db.execute("UPDATE evm_plans SET nonce='7'")
+        scenario = 'race'
+        previous = db.execute('SELECT * FROM previews').fetchall()
+        result = wallet(*args, 'evm-preview', 'rent', self.port)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'changed during simulation', result.stderr)
+        self.assertEqual(json.loads(result.stdout)['status'], 'complete')
+        self.assertEqual(db.execute('SELECT * FROM previews').fetchall(), previous)
 
     def test_nonce_families(self):
         args = self.create('families', 'hype', 'testnet')

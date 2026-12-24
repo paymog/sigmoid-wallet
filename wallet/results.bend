@@ -1,5 +1,6 @@
 import Base
 import ./plan.bend as Plan
+import ./preview-read.bend as Preview
 import ./queries.bend as Q
 import ./result.bend as R
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
@@ -44,31 +45,37 @@ def report(db: U32, command: String) -> IO(String):
     case other:
       IO.pure(String, other)
 
-def select(frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
-  match command values:
-    case "plan" Con{id, Nil{}}:
-      Plan.export(db, id)
-    case "tokens" Con{name, Nil{}}:
+def plan_command(+command: String) -> Bool:
+  String.eq(command, "plan") || String.eq(command, "preview")
+
+def select(plan: Bool, token: Bool, frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
+  match plan token values:
+    case True{} _ Con{id, Nil{}}:
+      Bool.pick(Unit -> IO(String), String.eq(command, "plan"), _ => Plan.export(db, id), _ => Preview.run(db, id))(Unit{})
+    case _ True{} Con{name, Nil{}}:
       tokens(db, name)
-    case _ Con{+name, rest}:
+    case _ _ Con{+name, rest}:
       do IO<String>:
         R.snapshot(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, command, name, sync(command))
         report_name : String <- report(db, command)
         R.scalar(db, command, query(report_name, frozen), Con{name, rest})
-    case _ Nil{}:
+    case _ _ Nil{}:
       R.scalar(db, command, Q.profiles(), [])
+
+def empty(plan: Bool, command: String, values: List<&2, String>) -> IO(String):
+  match plan values:
+    case True{} Con{id, Nil{}}: R.no_plan(String, command, id)
+    case _ Con{name, _}: R.fail(String, command, "not_found", "No public profile named " ++ name)
+    case _ _: IO.pure(String, "{\"profiles\":[]}")
 
 def snapshot(version: String, db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match version:
     case "1":
-      select(False{}, db, command, values)
+      select(plan_command(command), String.eq(command, "tokens"), False{}, db, command, values)
     case "1f":
-      select(True{}, db, command, values)
+      select(plan_command(command), String.eq(command, "tokens"), True{}, db, command, values)
     case "0":
-      match command values:
-        case "plan" Con{id, Nil{}}: R.no_plan(String, "plan", id)
-        case cmd Con{name, _}: R.fail(String, cmd, "not_found", "No public profile named " ++ name)
-        case _ _: IO.pure(String, "{\"profiles\":[]}")
+      empty(plan_command(command), command, values)
     case _:
       R.fail(String, command, "storage", "Unsupported wallet database version")
 
@@ -118,7 +125,7 @@ def valid(args: List<&2, String>, arity: U32) -> Bool:
       False{}
 
 def arity(+command: String) -> U32:
-  single = String.eq(command, "tokens") || String.eq(command, "plan") || String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
+  single = String.eq(command, "tokens") || String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
            String.eq(command, "evm-show") || String.eq(command, "sol-show") || String.eq(command, "hyper-show")
   pair = String.eq(command, "status") || String.eq(command, "evm-token-show") || String.eq(command, "sol-token-show")
   Bool.pick(U32, String.eq(command, "list"), 0, Bool.pick(U32, single, 1, Bool.pick(U32, pair, 2, 3)))
@@ -133,7 +140,7 @@ def dispatch(count: U32, +file: String, +command: String, +args: List<&2, String
     case 3:
       R.fail(Unit, Bool.pick(String, public(command, 32n), command, ""), "unsupported", "Unsupported view command")
     case n:
-      ok = (valid(args, n) || (String.eq(command, "plan") && plan_name(args))) && Bool.not(String.eq(file, "") || String.eq(file, ":memory:"))
+      ok = (valid(args, n) || (plan_command(command) && plan_name(args))) && Bool.not(String.eq(file, "") || String.eq(file, ":memory:"))
       Bool.pick(Unit -> IO(Unit), ok, _ => read(file, command, args), _ => R.fail(Unit, command, "usage", "Invalid wallet account command or arguments"))(Unit{})
 
 def arguments(args: List<String>) -> List<&2, String>:

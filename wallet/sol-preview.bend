@@ -18,7 +18,7 @@ import ../sol/shape.bend as H
 import ../sol/token.bend as T
 import bend-kit-int@0.2.0.0/int.bend as Int
 import bend-kit-json@0.7.3.3/json.bend as Json
-import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
+import ./preview-store.bend as PreviewStore
 
 type Payment is Data:
   Native{dest: String, value: Int.U64}
@@ -242,7 +242,6 @@ def run_plan(plan: Payment & H.Budget, db: U32, node: Core.Node, id: String, pay
 def run(file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
     +db : U32 <- Store.plan(file, id, "sol_plans")
-    Store.execute(db, "PRAGMA query_only=ON", [])
     network : String <- Store.scalar(db, "SELECT network FROM sol_plans JOIN profiles USING(name,network) WHERE id=? AND payer=address AND chain='sol'", [id])
     +payer : String <- Store.scalar(db, "SELECT payer FROM sol_plans WHERE id=?", [id])
     +hash : String <- Store.scalar(db, "SELECT hash FROM sol_plans WHERE id=?", [id])
@@ -256,10 +255,9 @@ def run(file: String, +id: String, port: String) -> IO(Unit):
     block : B.Bytes <- S.fixed(hash, 32n)
     Input.check(M.same(T.key(msg, 4n), key) && String.eq(M.recent_hash(msg), hash), "Invalid saved payer or blockhash")
     plan : Payment & H.Budget <- payment(token, msg, key, block)
-    Store.execute(db, "COMMIT", [])
+    snapshot : PreviewStore.Snapshot <- PreviewStore.capture(db, id)
     node : Core.Node <- S.connect(network, port)
     output : String <- run_plan(plan, db, node, id, payer, message, D.base64_encode(B.unsigned(msg)), expiry)
-    IO.try(Unit, SQL.db.close(db))
-    IO.print(output)
+    PreviewStore.save(db, snapshot, output)
 
 

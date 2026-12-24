@@ -38,7 +38,7 @@ def unicode(bytes: Bytes.Bytes) -> String:
 def quote(value: String) -> String:
   unicode(Json.encode.bytes(Json.Str{Json.utf8(value)}))
 
-# Only fixed objects and SQLite json_object results enter the envelope as JSON.
+# Validate stored JSON before it enters the envelope.
 def encode(response: Response) -> String:
   match response:
     case Success{command, object}:
