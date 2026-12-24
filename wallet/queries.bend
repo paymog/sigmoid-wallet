@@ -12,7 +12,7 @@ def profiles() -> String:
 
 # SQLite keeps the first column name and suffixes duplicates, so old rows alone use the fallback.
 def saved(table: String) -> String:
-  "(SELECT *,NULL AS refreshed_at FROM " ++ table ++ ") AS saved"
+  "(SELECT *,NULL AS refreshed_at,NULL AS slot FROM " ++ table ++ ") AS saved"
 
 def fields() -> String:
   "'name',name,'chain',chain,'network',network,'refreshed_at',CAST(saved.refreshed_at AS TEXT),'asset',"
@@ -61,13 +61,13 @@ def erc20() -> String:
   "SELECT json_object(" ++ fields() ++ evm_id() ++ "||':erc20:'||lower(substr(contract,3))," ++ token() ++ "'contract',contract,'genesis',genesis,'observation',json_object('hash',block)) AS item FROM profiles JOIN " ++ saved("erc20") ++ " USING(name) JOIN evm_accounts USING(name,genesis) WHERE name=?1 AND domain=chain||':'||network"
 
 def sol() -> String:
-  "SELECT json_object(" ++ fields() ++ "'sol:'||network||':native','observation',json_object('blockhash',hash,'last_valid_height',expiry),'balance',balance," ++
+  "SELECT json_object(" ++ fields() ++ "'sol:'||network||':native','slot',saved.slot,'observation',json_object('blockhash',hash,'last_valid_height',expiry),'balance',balance," ++
   coverage("Pruned ledger or signature limit reached") ++
   "'history',(SELECT json_group_array(json_object('slot',CAST(slot AS TEXT),'signature',signature,'status',status)) " ++
   "FROM (SELECT * FROM sol_history WHERE name=?1 ORDER BY idx))) FROM profiles JOIN " ++ saved("sol_accounts") ++ " USING(name) WHERE name=?1 AND chain='sol'"
 
 def spl() -> String:
-  "SELECT json_object(" ++ fields() ++ "'sol:'||network||':spl:'||mint," ++ token() ++ "'mint',mint,'account',account,'observation',NULL) AS item FROM profiles JOIN " ++ saved("spl") ++ " USING(name,network) WHERE name=?1 AND chain='sol'"
+  "SELECT json_object(" ++ fields() ++ "'sol:'||network||':spl:'||mint," ++ token() ++ "'mint',mint,'account',account,'slot',saved.slot,'observation',NULL) AS item FROM profiles JOIN " ++ saved("spl") ++ " USING(name,network) WHERE name=?1 AND chain='sol'"
 
 def tokens(query: String) -> String:
   "SELECT json_object('tokens',json_group_array(json(item))) FROM (" ++ query ++ " ORDER BY id)"

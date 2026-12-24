@@ -330,6 +330,37 @@ fn solana_precision_network_and_funds(cx: &mut TestAppContext) {
         ],
     );
     server.join().unwrap();
+    let identity = wallet.result("plan", "rent")["identity"].clone();
+    let report = json!({"version":1,"plan":"rent","fee":{"max":"5000"},"status":"partial","reason":null,
+        "point":{"kind":"slot","id":"503","height":"503"},"changes":[],
+        "missing":[{"account":SOL,"asset":{"kind":"native","id":null,"decimals":9},"reason":"Balance not returned."}]});
+    review::sql(
+        &wallet,
+        &format!(
+            "CREATE TABLE previews(plan TEXT PRIMARY KEY,identity TEXT,at INTEGER,report TEXT);
+             INSERT INTO previews VALUES('rent','{}',unixepoch(),'{report}')",
+            identity.as_str().unwrap()
+        ),
+    );
+    for (sql, expected) in [
+        ("", "Balance age unknown"),
+        (
+            "ALTER TABLE sol_accounts ADD COLUMN slot TEXT; UPDATE sol_accounts SET slot='502'",
+            "Stale balance. The simulation used a later slot. Refresh the balance.",
+        ),
+        (
+            "UPDATE sol_accounts SET slot='503'",
+            "at least as recent as the simulation",
+        ),
+    ] {
+        review::sql(&wallet, sql);
+        frame(cx, window, |w, cx| w.click("recheck", cx));
+        frame(cx, window, |w, _| {
+            let text = w.find("simulation").label().unwrap().to_owned();
+            assert!(text.contains(expected), "{text}");
+            assert!(!w.find("saved").label().unwrap().contains("Export blocked"));
+        });
+    }
 }
 
 #[gpui_kit::test]

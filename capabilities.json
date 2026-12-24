@@ -401,6 +401,7 @@
       "limits": [
         "Check the cluster and recent blockhash independently. Sign again after expiry.",
         "History needs a short, unpruned page.",
+        "Review warns if the SOL balance slot is missing or older than the simulation. Refresh the balance.",
         "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
       ]
     },
@@ -429,6 +430,7 @@
       "limits": [
         "Check the cluster and recent blockhash independently. Sign again after expiry.",
         "Classic SPL only. Token-2022 is unsupported. Recheck associated accounts.",
+        "Review checks the SOL and source token balance slots. Refresh both balances if either slot is missing or older than the simulation.",
         "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."
       ]
     },

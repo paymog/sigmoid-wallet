@@ -1,5 +1,6 @@
 import Base
 import ./sol-net.bend as Net
+import ./preview-binding.bend as P
 import ./sol-budget.bend as Budget
 import ./sol-pay.bend as Pay
 import ./spl-pay.bend as Spl
@@ -83,7 +84,7 @@ def ask(node: Core.Node, method: String, params: List<&1, Json.Val>) -> IO(Strin
 def slot(db: U32, doc: String) -> IO(Maybe<&2, Int.U64>):
   do IO<Maybe<&2, Int.U64>>:
     text : String <- Store.scalar(db, "SELECT coalesce(?1->'$.context.slot','')", [doc])
-    return amount(text)
+    return P.slot(text)
 
 def minimum(s: Maybe<&2, Int.U64>) -> Json.Val:
   match s:

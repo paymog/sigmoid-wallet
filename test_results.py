@@ -415,11 +415,13 @@ class Results(unittest.TestCase):
         sol = self.result('sol-show', 'bob')
         self.assertEqual(sol['asset'], 'sol:devnet:native')
         self.assertEqual(sol['history'][0]['slot'], BIG)
+        self.assertIsNone(sol['slot'])
         self.assertIs(sol['complete'], True)
         self.assertIsNone(sol['reason'])
         spl = self.result('sol-token-show', 'bob', 'coin')
         self.assertEqual(spl['asset'], 'sol:devnet:spl:MINT')
         self.assertIsNone(spl['observation'])
+        self.assertIsNone(spl['slot'])
         self.assertEqual(spl['balance'], BIG)
         self.assertEqual(self.result('tokens', 'bob'), {'tokens': [spl]})
         with sqlite3.connect(self.db) as db:

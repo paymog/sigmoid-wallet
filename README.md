@@ -186,8 +186,8 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `history NAME`, `utxos NAME` | Bitcoin `outputs`: `txid`, `vout`, `sats`, `address`, `depth`, `state` and nullable `spender`. `utxos` excludes spent outputs. If the database has transaction tracking, `history` also lists `unsettled` tracked transactions without confirmations. Each has the fields of `status` below. A transaction can also have an output. Do not add these records to the balance. |
 | `status NAME TXID` | Bitcoin `txid`, `state`, `depth`, `in_pool` and nullable `rival`. |
 | `evm-show NAME` | `balance` and `base_fee` in wei, `pending_nonce`, `genesis`, observation `height` and `hash`, and top-level `history` with `height`, `txid`, `sender`, nullable `recipient` and `wei`. |
-| `sol-show NAME` | `balance` in lamports, observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
-| `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint` and `account`. SPL stores no observation. Neither records token history. |
+| `sol-show NAME` | `balance` in lamports, the balance `slot` (`null` for an older snapshot), observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
+| `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint`, `account` and the token balance `slot` (`null` for an older snapshot). Neither records token history. |
 | `tokens NAME` | `tokens` lists all saved token snapshots for the account in local ID order. Each has the fields of its token command above, including its policy `asset`. An account without tokens returns an empty array. |
 | `hyper-show NAME` | `available`, `escrow` (held until the account is activated, never part of `available`) and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. Transfer times come from the node, not the wallet clock. |
 | `plan NAME` | Saved payment `name`, `identity`, `chain`, `network`, `profile`, `address`, `state`, `submitted`, `confirmed`, `payload` and `signer`. |
@@ -201,7 +201,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 
 Use `sigmoid-view --db public.db preview rent` to read the saved report without contacting a node. Only `binding: current` includes a report and the wallet time `at` in Unix seconds. `none` means no preview is available. `mismatch` means the plan identity or name differs, or the report is invalid. In both cases `report` and `at` are null and `observation` is `none`.
 
-`current` does not mean fresh or successful. Check `report.status` and `report.missing`. `observation` is `same` or `changed` when the wallet can compare the simulated block hash with the last synced account hash (`synced.id`). Otherwise it is `unknown`, including on Solana. Neither a matching block nor the wallet clock proves what will happen when you send the payment.
+`current` does not mean fresh or successful. Check `report.status` and `report.missing`. On EVM, `observation` is `same` or `changed` when the wallet can compare the simulated block hash with the last synced account hash (`synced.id`). On Solana, `synced.id` is the saved SOL balance slot. For SPL it is the earlier of the SOL and source token balance slots. `observation` is `stale` if the simulation used a later slot, or `fresh` if it used the same or an earlier slot. A missing comparison point gives `unknown`. Neither a matching block nor the wallet clock proves what will happen when you send the payment.
 
 Quantities in `result` are decimal strings. The nested preview report uses numbers for its version and known asset precision. Amounts use base units. Coverage describes the saved history, not freshness. Use the [policy identifiers](#review-and-sign-under-a-policy), not the local token alias, to identify an asset.
 
@@ -251,6 +251,8 @@ Choose **Save plan** to open **Review**. To reopen a payment, choose **Payments*
 Compare every recipient and amount with your payment request. Check the full token contract or mint, not just its name. Check Bitcoin change on your signing device. The app checks the saved key origin and recipients. It does not derive the change address. Only Bitcoin stores the total fee cap.
 
 For Ethereum, HyperEVM and Solana, check the local port and choose **Simulate**. The node estimates balance changes. The fee is separate. A missing balance is unknown. A stale report refers to an older observation or a different plan. Choose **Check again** to read the saved data again. A failed check, failed simulation or plan mismatch blocks export. No simulation is a warning, not a refusal. If the node does not answer or the wallet cannot save the report, the app shows the error and keeps any previous report.
+
+Solana slots usually advance in less than a second. Even a recent balance can be older than the simulation. This warning does not block export. Sync the SOL balance again. For SPL, also refresh the source token account with `sol-token`. Then choose **Check again**.
 
 For exact conversion without a wallet or node, run `sigmoid-wallet units evm DECIMALS AMOUNT` for a hex quantity or `sigmoid-wallet units sol DECIMALS AMOUNT` for a decimal integer. For example, `sigmoid-wallet units sol 9 0.001` prints `1000000`. Excess decimal places are refused, not rounded.
 
