@@ -33,6 +33,7 @@ pub struct Record {
     network: String,
     pub asset: String,
     pub observation: Option<Observation>,
+    pub refreshed_at: Option<String>,
     pub complete: bool,
     pub reason: Option<String>,
 }

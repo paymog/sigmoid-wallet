@@ -86,5 +86,6 @@ def run(file: String, +name: String, port: String, +id: String, token: String, +
     +node : Core.Node <- E.connect(db, net, port, root)
     +block : String <- observation(Domain.hyper(net), db, node, name)
     units : D.Octets <- balance(node, Domain.state_tag(net, Some{block}), address, scale, sender)
-    Store.execute(db, "UPDATE erc20 SET units=?,block=? WHERE name=? AND id=?", [Amount.decimal(units),block,name,id])
+    Store.refresh_column(db, "erc20")
+    Store.execute(db, "UPDATE erc20 SET units=?,block=?,refreshed_at=unixepoch() WHERE name=? AND id=?", [Amount.decimal(units),block,name,id])
     show(db, name, id)

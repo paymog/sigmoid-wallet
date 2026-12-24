@@ -16,6 +16,8 @@ CREATE TABLE reservations(network,txid,vout,plan);
 CREATE TABLE evm_accounts(name,genesis,tip,balance,nonce,base,coverage);
 INSERT INTO evm_accounts VALUES('Ethereum',printf('0x%064x',12),printf('0x%064x',100),'18446744073709551617','7','8','incomplete'),
  ('Hyperliquid',printf('0x%064x',15),printf('0x%064x',200),'0','7','8','complete');
+ALTER TABLE evm_accounts ADD COLUMN refreshed_at INTEGER;
+UPDATE evm_accounts SET refreshed_at=1735689599 WHERE name='Ethereum';
 CREATE TABLE evm_blocks(name,height,hash);
 INSERT INTO evm_blocks VALUES('Ethereum',18500000,printf('0x%064x',100)),('Hyperliquid',7984,printf('0x%064x',200));
 CREATE TABLE evm_transfers(name,height,idx,txid,sender,recipient,wei);
@@ -23,12 +25,12 @@ INSERT INTO evm_transfers VALUES('Ethereum',18500000,1,printf('0x%064x',9),'0x98
 CREATE TABLE erc20(name,id,domain,genesis,contract,scale,units,block);
 INSERT INTO erc20 VALUES('Ethereum','coin','eth:sepolia',printf('0x%064x',12),'0xabababababababababababababababababababab','-','18446744073709551617',printf('0x%064x',95)),
  ('Ethereum','coin','eth:sepolia',printf('0x%064x',12),'0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd','18','18446744073709551617',printf('0x%064x',98));
-CREATE TABLE sol_accounts(name,balance,hash,expiry,coverage);
+CREATE TABLE sol_accounts(name PRIMARY KEY,balance,hash,expiry,coverage);
 INSERT INTO sol_accounts VALUES('Solana','1030000000','HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk','550','complete');
 CREATE TABLE sol_history(name,idx,signature,slot,status);
 INSERT INTO sol_history VALUES('Solana',1,printf('%088d',55),502,'ok');
-CREATE TABLE spl(name,id,network,mint,account,scale,units);
-INSERT INTO spl VALUES('Solana','coin','devnet','So11111111111111111111111111111111111111112','acct','6','1234567');
+CREATE TABLE spl(name,id,network,mint,account,scale,units,refreshed_at INTEGER);
+INSERT INTO spl VALUES('Solana','coin','devnet','So11111111111111111111111111111111111111112','acct','6','1234567',1740787200);
 CREATE TABLE hyper_snapshots(name,token,idx,units,escrow,coverage);
 INSERT INTO hyper_snapshots VALUES('Hyperliquid','HYPE:0x7317beb7cceed72ef0b346074cc8e7ab','1','230000000','6000','incomplete');
 CREATE TABLE hyper_history(name,time,hash,sender,destination,amount);

@@ -20,7 +20,7 @@ from solders.signature import Signature
 
 from evm_check import Replay
 from test_profiles import SOL
-from test_results import stored_preview, view, without_previews
+from test_results import check_refresh, stored_preview, view, without_previews
 from test_wallet import wallet
 
 DEV = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -70,6 +70,10 @@ class Solana(unittest.TestCase):
     def sync(self, limit='3'):
         return wallet(*self.args, 'sol-sync', 'payer', self.port, limit)
 
+    def test_refresh_time(self):
+        self.create('refresh')
+        check_refresh(self.args, self.sync, ('sol-show', 'payer'), 'sol_accounts')
+
     def test_tokens(self):
         self.create('tokens')
         program = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
@@ -98,6 +102,7 @@ class Solana(unittest.TestCase):
             return wallet(*self.args, 'sol-token', 'payer', self.port, label, m, a)
 
         symbol = 'USD'
+        check_refresh(self.args, track, ('sol-token-show', 'payer', 'one'), 'spl')
         saved = track()
         self.assertIn(f'devnet mint: {mint} account: {account} decimals: 0 base units: {units}'.encode(),
                       saved.stdout, saved.stderr)

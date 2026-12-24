@@ -15,7 +15,7 @@ from check import PHRASE, check_substitution, invoke
 
 from test_hype import ACTION, MAINNET_ACTION
 from test_profiles import ETH, PATH
-from test_results import view
+from test_results import check_refresh, view
 from test_wallet import wallet
 
 
@@ -227,6 +227,10 @@ class Hyper(unittest.TestCase):
                     'Available (10^-8 HYPE): 100000000012345677', 'Transfer history: complete',
                     f"1000 {self.rows[0]['hash']} {ETH.lower()} -> {ACTION['destination']} 1.23 HYPE"])
                 self.assertEqual(wallet(*self.args, 'hyper-show', 'alice').stdout, report.stdout)
+
+    def test_refresh_time(self):
+        self.create('refresh')
+        check_refresh(self.args, self.sync, ('hyper-show', 'alice'), 'hyper_snapshots')
 
     def test_escrow(self):
         self.create('escrow')
