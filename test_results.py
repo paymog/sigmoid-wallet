@@ -20,6 +20,21 @@ def view(*args):
                           capture_output=True, timeout=5)
 
 
+def without_previews(path):
+    with sqlite3.connect(path) as db:
+        return [line for line in db.iterdump()
+                if not line.startswith(('CREATE TABLE previews(', 'INSERT INTO "previews" VALUES('))]
+
+
+def stored_preview(test, args, plan, report):
+    saved = json.loads(view(*args, 'preview', plan).stdout)['result']
+    test.assertEqual(saved['binding'], 'current', saved)
+    test.assertEqual(saved['report'], report)
+    test.assertEqual(saved['identity'], json.loads(view(*args, 'plan', plan).stdout)['result']['identity'])
+    test.assertGreater(int(saved['at']), 0)
+    return saved
+
+
 def unique(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
@@ -56,8 +71,8 @@ class Results(unittest.TestCase):
         body = doc.pop('error' if error else 'result')
         self.assertFalse(doc)
         self.assertIsInstance(body, dict)
-        # Version is the only numeric field on the wire.
-        json.loads(json.dumps(body), parse_int=reject)
+        # The nested simulation has its own version and numeric token precision.
+        json.loads(json.dumps({k: v for k, v in body.items() if command != 'preview' or k != 'report'}), parse_int=reject)
         if error:
             self.assertEqual(set(body), {'code', 'message'})
             self.assertEqual(body['code'], error)
@@ -67,6 +82,7 @@ class Results(unittest.TestCase):
     def test_isolated_reader(self):
         root = BINARY.parent
         allowed = {'view.bend', 'wallet/result.bend', 'wallet/results.bend', 'wallet/queries.bend',
+                   'wallet/preview-binding.bend', 'wallet/preview-read.bend',
                    'wallet/plan.bend', 'wallet/identity.bend', 'decoding.bend', 'bitcoin/tx.bend',
                    'sol/build.bend', 'sol/intent.bend', 'sol/message.bend', 'sol/address.bend',
                    'address.bend', 'amount.bend', 'amount-word.bend', 'bitcoin/address.bend'}
@@ -93,9 +109,47 @@ class Results(unittest.TestCase):
         doc = json.loads(proc.stdout, object_pairs_hook=unique, parse_float=reject, parse_constant=reject)
         self.assertEqual(doc, {'version': 1, 'ok': True, 'command': 'help', 'result': doc['result']})
         self.assertIn('sigmoid-view --db FILE', doc['result']['usage'])
-        self.assertCountEqual(doc['result']['commands'], ['list', 'plan', 'balance', 'history', 'utxos', 'status',
+        self.assertCountEqual(doc['result']['commands'], ['list', 'plan', 'preview', 'balance', 'history', 'utxos', 'status',
                               'evm-show', 'evm-token-show', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
         self.assertEqual(self.db.read_bytes(), before)
+
+    def test_preview(self):
+        self.result('preview', 'unknown', error='no_plan')
+        plan = 'a' * 64
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO profiles VALUES('alice','eth','sepolia',?,?)", (ETH, PATH))
+            db.execute('CREATE TABLE evm_plans(id TEXT PRIMARY KEY,name,sender,raw,state)')
+            for name in (plan, 'other'):
+                db.execute("INSERT INTO evm_plans VALUES(?,'alice',?,'0x01','prepared')", (name, ETH.lower()))
+            db.commit()
+            identity = self.result('plan', plan)['identity']
+            empty = dict(identity=identity, binding='none', at=None, report=None, synced=None, observation='none')
+            self.assertEqual(self.result('preview', plan), empty)
+            db.execute('CREATE TABLE previews(plan TEXT PRIMARY KEY, identity TEXT, at INTEGER, report TEXT)')
+            report = dict(version=1, plan=plan, status='unavailable', reason='No reply.', point=None,
+                          changes=[], missing=[], fee=dict(max='1'))
+            text = json.dumps(report)
+            db.execute('INSERT INTO previews VALUES(?,?,123,?)', (plan, identity, text))
+            db.commit()
+            self.assertEqual(self.result('preview', plan),
+                             dict(empty, binding='current', report=report, at='123', observation='unknown'))
+            db.execute("INSERT INTO previews SELECT 'other',identity,at,report FROM previews")
+            db.commit()
+            other = self.result('plan', 'other')['identity']
+            self.assertEqual(self.result('preview', 'other'), dict(empty, identity=other, binding='mismatch'))
+            for corrupt in (None, b'{}', '{', '{}', text + '\\0', text + ' ' * 8192, text + ',\"extra\":true',
+                            text.replace(plan, 'other'), text.replace('unavailable', 'complete'),
+                            text.replace('\"version\": 1', '\"version\": 1,\"plan\":\"other\"')):
+                with self.subTest(corrupt=str(corrupt)[:40]):
+                    db.execute('UPDATE previews SET report=? WHERE plan=?', (corrupt, plan))
+                    db.commit()
+                    self.assertEqual(self.result('preview', plan), dict(empty, binding='mismatch'))
+            db.execute('UPDATE previews SET report=? WHERE plan=?', (text, plan))
+            db.execute("UPDATE evm_plans SET raw='0x02' WHERE id=?", (plan,))
+            db.commit()
+            changed = self.result('plan', plan)['identity']
+            self.assertNotEqual(identity, changed)
+            self.assertEqual(self.result('preview', plan), dict(empty, identity=changed, binding='mismatch'))
 
     def test_profiles(self):
         self.assertEqual(self.result('list'), {'profiles': []})

@@ -20,7 +20,7 @@ from solders.signature import Signature
 
 from evm_check import Replay
 from test_profiles import SOL
-from test_results import view
+from test_results import stored_preview, view, without_previews
 from test_wallet import wallet
 
 DEV = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
@@ -280,14 +280,17 @@ class Solana(unittest.TestCase):
 
         self.server.respond = respond
         again = before
-        saved = Path(self.args[1]).read_bytes()
+        saved = without_previews(self.args[1])
 
         def preview(status):
             reads.clear()
             result = wallet(*self.args, 'sol-preview', 'rent', self.port)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(Path(self.args[1]).read_bytes(), saved)
+            self.assertEqual(without_previews(self.args[1]), saved)
             report = json.loads(result.stdout)
+            stored = stored_preview(self, self.args, 'rent', report)
+            self.assertIsNone(stored['synced'])
+            self.assertEqual(stored['observation'], 'unknown')
             self.assertEqual(report['status'], status, report)
             if status in ('failed', 'unavailable'):
                 self.assertTrue(report['reason'])

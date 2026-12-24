@@ -14,7 +14,7 @@ import rlp
 
 from check import BINARY, PHRASE, check_substitution, invoke
 from test_profiles import ETH, PATH
-from test_results import view
+from test_results import stored_preview, view
 from test_wallet import wallet
 
 TO = '0x' + '12' * 20
@@ -101,6 +101,7 @@ class Anvil(unittest.TestCase):
     def preview(self, plan='rent', gas=21000, cap=CAP):
         head = self.rpc('eth_getBlockByNumber', 'latest', False)
         report = json.loads(self.ok('evm-preview', plan, self.port))
+        stored_preview(self, self.args, plan, report)
         self.assertEqual(report['status'], 'complete', report)
         self.assertEqual(report['version'], 1)
         self.assertEqual(report['plan'], plan)

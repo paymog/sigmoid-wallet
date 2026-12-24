@@ -191,8 +191,15 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `tokens NAME` | `tokens` lists all saved token snapshots for the account in local ID order. Each has the fields of its token command above, including its policy `asset`. An account without tokens returns an empty array. |
 | `hyper-show NAME` | `available`, `escrow` (held until the account is activated, never part of `available`) and transfer `history` with `time` in milliseconds, `hash`, `sender`, `destination` and `amount`. Units are 10^-8 HYPE. No snapshot time is stored. |
 | `plan NAME` | Saved payment `name`, `identity`, `chain`, `network`, `profile`, `address`, `state`, `submitted`, `confirmed`, `payload` and `signer`. |
+| `preview NAME` | Current plan `identity`, `binding`, `report`, `at`, `synced` and `observation`. |
 
-All quantities in `result` are decimal strings. Amounts use base units. Coverage describes the saved history, not freshness. Use the [policy identifiers](#review-and-sign-under-a-policy), not the local token alias, to identify an asset.
+`evm-preview` and `sol-preview` print the report and save it in the public database. Each preview replaces the previous report for that plan. If the database changes during simulation or the save fails, the wallet still prints the report. It writes an error to stderr and exits nonzero.
+
+Use `sigmoid-view --db public.db preview rent` to read the saved report without contacting a node. Only `binding: current` includes a report and the wallet time `at` in Unix seconds. `none` means no preview is available. `mismatch` means the plan identity or name differs, or the report is invalid. In both cases `report` and `at` are null and `observation` is `none`.
+
+`current` does not mean fresh or successful. Check `report.status` and `report.missing`. `observation` is `same` or `changed` when the wallet can compare the simulated block hash with the last synced account hash (`synced.id`). Otherwise it is `unknown`, including on Solana. Neither a matching block nor the wallet clock proves what will happen when you send the payment.
+
+Quantities in `result` are decimal strings. The nested preview report uses numbers for its version and known asset precision. Amounts use base units. Coverage describes the saved history, not freshness. Use the [policy identifiers](#review-and-sign-under-a-policy), not the local token alias, to identify an asset.
 
 ### Open a wallet in the desktop app
 
@@ -728,7 +735,7 @@ For either `sol-prepare` or `sol-token-prepare`, append `--compute-unit-limit UN
 
 The wallet shows the priority fee, rent bound and total fee bound in lamports. The cap and available SOL must cover 5,000 lamports for the signature plus both charges. A lower RPC quote does not reduce the bound. The wallet refuses a quote above the signature and priority fee bound.
 
-Run `./sigmoid-wallet --db public.db sol-preview rent 8899` to simulate the saved SOL or classic SPL plan `rent` without signing, sending or changing it. Read `status` in the JSON line. `complete` covers every requested balance. `partial` lists gaps in `missing`. `failed` means the payment failed in simulation. `unavailable` means the wallet could not get a reliable simulation, for example after the blockhash expired. All four exit successfully.
+Run `./sigmoid-wallet --db public.db sol-preview rent 8899` to simulate the saved SOL or classic SPL plan `rent` without signing, sending or changing it. Read `status` in the JSON line. `complete` covers every requested balance. `partial` lists gaps in `missing`. `failed` means the payment failed in simulation. `unavailable` means the wallet could not get a reliable simulation, for example after the blockhash expired. All four exit successfully if the wallet saves the report.
 
 `changes` shows base units at the simulation slot. Token rows identify the owner and mint. The payer's `after` and `delta` exclude the quoted network fee but include any rent paid to create a token account. `fee.max` bounds the signature and priority fees in lamports. Balances can change before submission.
 

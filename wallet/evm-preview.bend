@@ -7,6 +7,7 @@ import ./evm-speed-up.bend as Speed
 import ./erc20.bend as ERC
 import ./delta.bend as Delta
 import ./store.bend as Store
+import ./preview-store.bend as PreviewStore
 import ./core.bend as Core
 import ./watch.bend as W
 import ./result.bend as R
@@ -319,8 +320,8 @@ def run(file: String, +id: String, port: String) -> IO(Unit):
     gas : Nat <- Speed.gas(p, nonce)
     xs : List<&2, Watch> <- watches(p, db, id)
     root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [id])
+    snapshot : PreviewStore.Snapshot <- PreviewStore.capture(db, id)
     +node : Core.Node <- E.connect(db, net, port, root)
-    Store.finish(db)
     head : Block <- fetch(node, "eth_getBlockByNumber", "latest")
     result : String <- preview(head, node, net, xs, token, p)
-    IO.print("{\"version\":1,\"plan\":" ++ R.quote(id) ++ "," ++ result ++ ",\"fee\":{\"max\":" ++ R.quote(fee(S.fees(p), gas)) ++ "}}")
+    PreviewStore.save(db, snapshot, "{\"version\":1,\"plan\":" ++ R.quote(id) ++ "," ++ result ++ ",\"fee\":{\"max\":" ++ R.quote(fee(S.fees(p), gas)) ++ "}}")

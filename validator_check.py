@@ -14,6 +14,7 @@ from solders.transaction import Transaction
 from check import BINARY, invoke
 from sol_check import DEV, SOL
 from test_wallet import wallet
+from test_results import without_previews
 from test_spl import MINT, OWNER, PAYER, PROGRAM, ata, packet
 from solders.hash import Hash
 from solders.keypair import Keypair
@@ -139,9 +140,9 @@ class Validator(unittest.TestCase):
                               input=data, capture_output=True, timeout=20)
 
     def preview(self, plan):
-        saved = Path(self.db).read_bytes()
+        saved = without_previews(self.db)
         report = json.loads(self.ok('sol-preview', plan, self.port))
-        self.assertEqual(Path(self.db).read_bytes(), saved)
+        self.assertEqual(without_previews(self.db), saved)
         self.assertEqual(report['status'], 'complete', report)
         self.assertEqual(report['missing'], [])
         self.assertEqual(report['plan'], plan)
