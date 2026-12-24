@@ -98,6 +98,42 @@ class Anvil(unittest.TestCase):
         self.assertFalse(result.stdout)
         return result.stderr
 
+    def preview(self, plan='rent', gas=21000, cap=CAP):
+        head = self.rpc('eth_getBlockByNumber', 'latest', False)
+        report = json.loads(self.ok('evm-preview', plan, self.port))
+        self.assertEqual(report['status'], 'complete', report)
+        self.assertEqual(report['version'], 1)
+        self.assertEqual(report['plan'], plan)
+        self.assertEqual(report['point'], dict(kind='block', id=head['hash'], height=str(int(head['number'], 16))))
+        self.assertEqual(report['fee'], {'max': str(gas * cap)})
+        self.assertIsNone(report['reason'])
+        self.assertEqual(report['missing'], [])
+        return report['changes']
+
+    def balances(self, recipient=None, token=False):
+        def balance(owner):
+            data = '0x70a08231' + owner[2:].zfill(64)
+            return int(self.rpc('eth_call', {'to': TO, 'data': data}, 'latest'), 16)
+
+        amounts = [int(self.rpc('eth_getBalance', ETH, 'latest'), 16)]
+        if token:
+            amounts.extend([balance(ETH), balance(recipient)])
+        elif recipient:
+            amounts.append(int(self.rpc('eth_getBalance', recipient, 'latest'), 16))
+        return amounts
+
+    def compare(self, preview, receipt, before, recipient=None, token=False):
+        after = self.balances(recipient, token)
+        after[0] += int(receipt['gasUsed'], 16) * int(receipt['effectiveGasPrice'], 16)
+        self.assertEqual(len(preview), len(before))
+        for i, (change, a, b) in enumerate(zip(preview, before, after)):
+            dest = recipient and i == len(before) - 1
+            asset = (dict(kind='token', id=TO, decimals=6) if token and i
+                     else dict(kind='native', id=None, decimals=18))
+            self.assertEqual(change, dict(account=recipient if dest else ETH.lower(),
+                                         role='recipient' if dest else 'sender', asset=asset,
+                                         before=str(a), after=str(b), delta=str(b - a)))
+
     def test_hyper_deposit(self):
         self.start('hype', 'testnet', 998)
         system = '0x' + '22' * 20
@@ -118,6 +154,10 @@ class Anvil(unittest.TestCase):
         faster = self.ok('evm-speed-up', 'rent', self.port, 'faster', hex(2 * TIP), hex(2 * CAP), hex(2 * CAP * 50000))
         fields = rlp.decode(bytes.fromhex(unsigned.decode()[4:]))
         fields[2:4] = [2 * TIP, 2 * CAP]
+        gas = int.from_bytes(fields[4])
+        preview = self.preview(gas=gas)
+        self.assertEqual(self.preview('faster', gas, 2 * CAP), preview)
+        before = self.balances(system)
         self.assertEqual(faster.strip(), b'0x02' + rlp.encode(fields).hex().encode())
         cancel = self.ok('evm-cancel', 'rent', self.port, 'stop', hex(3 * TIP), hex(3 * CAP), hex(3 * CAP * 21000))
         stop = invoke(['hype', 'sign', '--network', 'testnet'], cancel)
@@ -135,6 +175,7 @@ class Anvil(unittest.TestCase):
         receipt = self.rpc('eth_getTransactionReceipt', txid)
         self.assertGreater(int(receipt['gasUsed'], 16), 21000)
         self.assertEqual(receipt['to'], system)
+        self.compare(preview, receipt, before, system)
         self.assertEqual(int(receipt['logs'][0]['topics'][0], 16), amount)
         winner = self.ok('evm-status', 'rent', self.port)
         self.assertIn(b'plan rent', winner)
@@ -218,6 +259,8 @@ class Anvil(unittest.TestCase):
         self.assertEqual(signed.returncode, 0, signed.stderr)
         self.assertIn(f'Gas limit: {gas}\n'.encode(), signed.stderr)
         self.assertIn(f'Total fee bound: {budget} wei\n'.encode(), signed.stderr)
+        preview = self.preview(gas=gas)
+        before = self.balances(TO)
         sent = self.submit(signed.stdout)
         self.assertEqual(sent.returncode, 0, sent.stderr)
         self.rpc('evm_mine')
@@ -225,6 +268,7 @@ class Anvil(unittest.TestCase):
         self.assertIn(txid + ' confirmed at ', self.status())
         receipt = self.rpc('eth_getTransactionReceipt', txid)
         self.assertLessEqual(int(receipt['gasUsed'], 16) * int(receipt['effectiveGasPrice'], 16), budget)
+        self.compare(preview, receipt, before, TO)
         self.assertEqual(int(self.rpc('eth_getBalance', TO, 'latest'), 16), VALUE)
 
     def payment(self, chain, net, identity):
@@ -406,6 +450,7 @@ class Anvil(unittest.TestCase):
         self.assertIn(b'Wrong signer', self.submit(wrong.stdout, plan='stop').stderr)
         stop = invoke(args, result.stdout)
         self.assertEqual(stop.returncode, 0, stop.stderr)
+        preview = self.preview('stop', cap=cap)
         before = int(self.rpc('eth_getBalance', ETH, 'latest'), 16)
         sent = self.submit(stop.stdout, plan='stop')
         self.assertTrue(sent.stdout.endswith(b' submitted\n'), sent.stderr)
@@ -415,6 +460,7 @@ class Anvil(unittest.TestCase):
         receipt = self.rpc('eth_getTransactionReceipt', txid.decode())
         fee = int(receipt['gasUsed'], 16) * int(receipt['effectiveGasPrice'], 16)
         self.assertGreater(fee, 0)
+        self.compare(preview, receipt, [before])
         self.assertEqual(int(self.rpc('eth_getBalance', ETH, 'latest'), 16), before - fee)
         conflict = self.ok('evm-status', 'stop', self.port)
         self.assertIn(b'plan stop', conflict)
@@ -502,6 +548,8 @@ class Anvil(unittest.TestCase):
         self.assertNotEqual(self.submit(signed.stdout).returncode, 0)
         self.assertEqual(self.rpc('eth_getTransactionCount', ETH, 'pending'), '0x0')
         install()
+        before = self.balances(recipient, True)
+        preview = self.preview(gas=100000)
         sent = self.submit(signed.stdout)
         self.assertEqual(sent.returncode, 0, sent.stderr)
         txid = '0x' + keccak(bytes.fromhex(signed.stdout.decode().strip()[2:])).hex()
@@ -510,10 +558,43 @@ class Anvil(unittest.TestCase):
         receipt = self.rpc('eth_getTransactionReceipt', txid)
         self.assertEqual(receipt['status'], '0x1')
         self.assertIn(txid + ' confirmed at ', self.status())
+        self.compare(preview, receipt, before, recipient, True)
         for owner, units in ((ETH, 0), (recipient, VALUE)):
             data = '0x70a08231' + owner[2:].zfill(64)
             self.assertEqual(int(self.rpc('eth_call', {'to': TO, 'data': data}, 'latest'), 16), units)
         self.assertIn(b'base units: 0 ', self.ok(*track))
+
+    def test_preview_token_behavior(self):
+        self.start('eth', 'sepolia', 11155111)
+        recipient = '0x' + '34' * 20
+        # Report six decimals and use each account address as its storage key.
+        code = '0x60003560e01c8063313ce56714601c576370a0823114602757603456'
+        code += '5b600660005260206000f35b6004355460005260206000f35b'
+        success = '600160005260206000f3'
+        # Emit Transfer(sender, recipient, value) without updating storage.
+        log = '602435600052600435337f' + keccak(text='Transfer(address,address,uint256)').hex() + '60206000a3'
+        self.rpc('anvil_setStorageAt', TO, '0x' + ETH[2:].zfill(64), '0x' + f'{VALUE:064x}')
+        self.rpc('anvil_setCode', TO, code + log + success)
+        self.rpc('evm_mine')
+        self.sync()
+        self.ok('evm-token', 'alice', self.port, 'coin', TO, '6')
+        unsigned = self.ok('evm-token-prepare', 'alice', self.port, 'rent', 'coin', recipient,
+                           hex(VALUE), hex(TIP), hex(CAP), hex(CAP * 100000))
+        self.assertEqual([row['delta'] for row in self.preview(gas=100000)], ['0', '0', '0'])
+        # Debit the whole amount, but retain one unit.
+        transfer = '602435335403335560016024350360043555'
+        self.rpc('anvil_setCode', TO, code + transfer + success)
+        self.rpc('evm_mine')
+        before = self.balances(recipient, True)
+        preview = self.preview(gas=100000)
+        self.assertEqual(preview[-1]['delta'], str(VALUE - 1))
+        signed = invoke(['eth', 'sign', '--network', 'sepolia'], unsigned)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        sent = self.submit(signed.stdout)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        self.rpc('evm_mine')
+        receipt = self.rpc('eth_getTransactionReceipt', sent.stdout.decode().split()[0])
+        self.compare(preview, receipt, before, recipient, True)
 
     def test_token_balances(self):
         self.start('eth', 'sepolia', 11155111)

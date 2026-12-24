@@ -64,6 +64,7 @@ def operations(chain, kind):
     if prefix == 'sol':
         ops['preview'] = 'sol-preview'
     if prefix == 'evm':
+        ops['preview'] = 'evm-preview'
         ops['replace'] = 'evm-speed-up'
         ops['cancel'] = 'evm-cancel'
     if chain == 'hyperevm' and kind == 'native':

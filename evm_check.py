@@ -121,6 +121,109 @@ class Accounts(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(message, result.stderr)
 
+    def test_preview(self):
+        for hyper in (False, True):
+            with self.subTest(hyper=hyper):
+                self.preview(hyper)
+
+    def preview(self, hyper):
+        self.chain = '0x3e6' if hyper else '0xaa36a7'
+        args = self.create('preview-hype', 'hype', 'testnet') if hyper else self.create('preview')
+        scenario = ''
+        simulated = False
+        maximum = 2**256 - 1
+
+        def word(n):
+            return dict(status='0x1', returnData=f'0x{n:064x}')
+
+        def respond(method, params):
+            nonlocal simulated
+            if method == 'eth_getBlockByNumber':
+                tag = params[0]
+                if tag == '0x2' or (tag == 'latest' and simulated and scenario == 'advance'):
+                    return dict(hash=TX, number='0x2')
+                if tag == 'latest' and not simulated and scenario == 'inconsistent':
+                    return dict(hash=TIP, number='0x0')
+                if tag == '0x1' and scenario == 'reorg':
+                    return dict(hash=TX, number='0x1')
+                return dict(self.respond(method, params), number='0x0' if tag == '0x0' else '0x1')
+            if method == 'eth_getBlockByHash' and params[0] == TX:
+                return dict(hash=TX, number='0x2')
+            if method == 'eth_getCode':
+                return '0x01' if scenario == 'occupied' else '0x'
+            if method in ('eth_getBalance', 'eth_getTransactionCount') and params[0] != ETH.lower():
+                return '0x0'
+            if method == 'eth_estimateGas':
+                return '0x5208'
+            if method == 'eth_call':
+                return '0x'
+            if method != 'eth_simulateV1':
+                return self.respond(method, params)
+            simulated = True
+            if scenario == 'unsupported':
+                return dict(code=-32601, message='private node text')
+            calls = [word(maximum), word(0), dict(status='0x1', returnData='0x'), word(0), word(maximum)]
+            if scenario == 'missing':
+                calls.pop(0)
+            if scenario == 'extra':
+                calls.append(word(1))
+            if scenario == 'failed':
+                calls[2] = dict(status='0x0', error=dict(code=-3200, message='private node text'))
+            if scenario == 'conflict':
+                calls[2]['error'] = dict(code=-3200)
+            if scenario == 'malformed':
+                calls[3]['returnData'] = '0x' + 'g' * 64
+            if scenario == 'oversize':
+                calls[0]['returnData'] += '00'
+            if scenario == 'short':
+                calls[0] = dict(status='0x1')
+            return [dict(parentHash=TX if scenario in ('wrong', 'advanced-parent') else TIP,
+                         number='0x3' if scenario in ('height', 'advanced-parent') else '0x2', calls=calls)]
+
+        self.server.respond = respond
+        for cmd in [('evm-sync', 'alice', self.port, ROOT, '2'),
+                    ('evm-prepare', 'alice', self.port, 'rent', OTHER, '0x1', '0x1', '0x100', '0x2000000')]:
+            result = wallet(*args, *cmd)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        db = sqlite3.connect(args[1])
+        self.addCleanup(db.close)
+        saved = list(db.iterdump())
+        for scenario in ('ok', 'advance', 'advanced-parent', 'inconsistent', 'unsupported', 'wrong', 'height', 'reorg', 'missing', 'extra',
+                         'failed', 'conflict', 'oversize', 'short', 'malformed', 'occupied'):
+            with self.subTest(scenario=scenario):
+                simulated = False
+                self.server.calls.clear()
+                result = wallet(*args, 'evm-preview', 'rent', self.port)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertNotIn(b'private node text', result.stdout)
+                self.assertEqual(report['fee'], {'max': str(21000 * 256)})
+                self.assertEqual(list(db.iterdump()), saved)
+                if scenario == 'ok' or (hyper and scenario in ('advance', 'advanced-parent')):
+                    self.assertEqual(report['status'], 'complete', report)
+                    expected = (TX, '2') if scenario == 'advanced-parent' else (TIP, '1')
+                    self.assertEqual(report['point'], dict(kind='block', id=expected[0], height=expected[1]))
+                    self.assertEqual([c['delta'] for c in report['changes']], [str(-maximum), str(maximum)])
+                    request, tag = next(p for m, p in self.server.calls if m == 'eth_simulateV1')
+                    self.assertEqual(tag, 'latest' if hyper else dict(blockHash=TIP, requireCanonical=True))
+                    self.assertEqual(request['blockStateCalls'][0]['calls'][2], {
+                        'from': ETH.lower(), 'nonce': '0x7', 'to': OTHER, 'value': '0x1', 'data': '0x',
+                        'gas': '0x5208', 'gasPrice': '0x0'})
+                elif scenario in ('short', 'malformed', 'oversize'):
+                    self.assertEqual(report['status'], 'partial', report)
+                    self.assertEqual([c['account'] for c in report['missing']], [ETH.lower()])
+                    self.assertEqual([c['account'] for c in report['changes']], [OTHER])
+                else:
+                    self.assertEqual(report['status'], 'failed' if scenario == 'failed' else 'unavailable', report)
+                    self.assertEqual(report['changes'], [])
+                    self.assertTrue(report['reason'])
+        self.assertNotEqual(wallet(*args, 'evm-preview', 'unknown', self.port).returncode, 0)
+        self.chain = '0x1'
+        self.assertIn(b'Wrong EVM chain ID', wallet(*args, 'evm-preview', 'rent', self.port).stderr)
+        with db:
+            db.execute("UPDATE evm_plans SET nonce='8'")
+        self.assertIn(b'nonce does not match', wallet(*args, 'evm-preview', 'rent', self.port).stderr)
+
     def test_nonce_families(self):
         args = self.create('families', 'hype', 'testnet')
         self.chain = '0x3e6'

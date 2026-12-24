@@ -31,6 +31,7 @@
         "cpfp",
         "evm-cancel",
         "evm-prepare",
+        "evm-preview",
         "evm-speed-up",
         "evm-status",
         "evm-submit",
@@ -254,6 +255,7 @@
         "export": "evm-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "preview": "evm-preview",
         "replace": "evm-speed-up",
         "cancel": "evm-cancel",
         "recover": "evm-sync"
@@ -283,6 +285,7 @@
         "export": "evm-token-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "preview": "evm-preview",
         "replace": "evm-speed-up",
         "cancel": "evm-cancel",
         "recover": "evm-sync"
@@ -314,6 +317,7 @@
         "export": "evm-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "preview": "evm-preview",
         "replace": "evm-speed-up",
         "cancel": "evm-cancel",
         "recover": "evm-sync"
@@ -344,6 +348,7 @@
         "export": "evm-token-prepare",
         "submit": "evm-submit",
         "status": "evm-status",
+        "preview": "evm-preview",
         "replace": "evm-speed-up",
         "cancel": "evm-cancel",
         "recover": "evm-sync"

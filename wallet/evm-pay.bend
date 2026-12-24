@@ -45,15 +45,18 @@ def quantity(xs: I.Octets) -> String:
 def gas_bytes(gas: Nat) -> I.Octets:
   Wire.trim_zero(A.octets(4n, Int.Int.bits(32n, gas), []))
 
+# A 256-bit price times a 25-bit limit can exceed 256 bits.
+def max_fee(gas: Nat, price: I.Octets) -> String:
+  w = A.from_le(36n, List.reverse(&2, Nat, price))
+  fee = Word.mul(288n, w, Int.Int.bits(288n, gas))
+  Amount.decimal(A.octets(36n, fee, []))
+
 def check_budget(ok: Bool, +gas: Nat, price: I.Octets, amount: I.Octets, limit: I.Octets) -> IO(Unit):
   match ok amount:
     case True{} _: IO.pure(Unit, Unit{})
     case False{} Nil{}: IO.die(Unit, 1, "Zero payment value")
     case False{} _:
-      # A 256-bit price times a 25-bit limit can exceed 256 bits.
-      w = A.from_le(36n, List.reverse(&2, Nat, price))
-      fee = Word.mul(288n, w, Int.Int.bits(288n, gas))
-      IO.die(Unit, 1, "Gas budget exceeded: " ++ Nat.show(gas) ++ " gas needs a maximum fee of " ++ Amount.decimal(A.octets(36n, fee, [])) ++ " wei; budget " ++ Amount.decimal(limit) ++ " wei")
+      IO.die(Unit, 1, "Gas budget exceeded: " ++ Nat.show(gas) ++ " gas needs a maximum fee of " ++ max_fee(gas, price) ++ " wei; budget " ++ Amount.decimal(limit) ++ " wei")
 
 def require_budget(+gas: Nat, +price: I.Octets, +amount: I.Octets, +limit: I.Octets) -> IO(Unit):
   check_budget(Budget.permitted(gas, price, amount, limit), gas, price, amount, limit)
