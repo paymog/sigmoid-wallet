@@ -1,4 +1,5 @@
 import Base
+import ./wallet/connect-answer.bend as A
 import ./wallet/connect.bend as C
 import ./wallet/connect-relay.bend as L
 import ./wallet/connect-session.bend as S
@@ -90,7 +91,7 @@ def revoke(+db: U32,relay: L.Relay,s: Session) -> IO(Unit):
     WS.shutdown(last)
 
 def usage() -> String:
-  "Usage: sigmoid-connect STORE list | requests\n       sigmoid-connect STORE prepare SESSION REQUEST WALLET PORT PRIORITY MAX_FEE GAS_BUDGET\n       sigmoid-connect STORE prepare SESSION REQUEST WALLET --governor ADDRESS FILE\n       sigmoid-connect STORE --relay URL [--project ID] COMMAND\npair (read URI on stdin) | approve ID WALLET PROFILE METHODS [UNIX_EXPIRY] | reject ID | listen ID SECONDS | revoke ID\nMETHODS: eth_sendTransaction, eth_signTypedData_v4 or both separated by a comma. Default expiry: one day."
+  "Usage: sigmoid-connect STORE list | requests\n       sigmoid-connect STORE prepare SESSION REQUEST WALLET PORT PRIORITY MAX_FEE GAS_BUDGET\n       sigmoid-connect STORE prepare SESSION REQUEST WALLET --governor ADDRESS FILE\n       sigmoid-connect STORE --relay URL [--project ID] COMMAND\npair (read URI on stdin) | approve ID WALLET PROFILE METHODS [UNIX_EXPIRY] | reject ID | listen ID SECONDS | revoke ID\nanswer SESSION REQUEST WALLET | vote SESSION REQUEST SIGNATURE | refuse SESSION REQUEST | resend SESSION REQUEST\nMETHODS: eth_sendTransaction, eth_signTypedData_v4 or both separated by a comma. Default expiry: one day."
 
 def invalid() -> IO(Unit):
   IO.die(Unit,2,usage())
@@ -116,6 +117,10 @@ def dispatch(+db: U32,relay: L.Relay,args: List<String>,cmd: String) -> IO(Unit)
       do IO<Unit>:
         s : Session <- active(db,id)
         listen(db,relay,s,seconds)
+    case [session,id,file] "answer": A.run(db,relay,session,id,A.Payment{file})
+    case [session,id,file] "vote": A.run(db,relay,session,id,A.Vote{file})
+    case [session,id] "refuse": A.run(db,relay,session,id,A.Rejection{})
+    case [session,id] "resend": A.run(db,relay,session,id,A.Resend{})
     case [id] "revoke":
       do IO<Unit>:
         s : Session <- active(db,id)

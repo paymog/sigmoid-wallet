@@ -32,7 +32,7 @@ async function main() {
     const sent = new Promise(resolve => client.once('session_request_sent', resolve));
     client.request({
       topic: session.topic, chainId: 'eip155:11155111', request: JSON.parse(line),
-    }).then(() => process.exit(1), () => {});
+    }).then(result => console.log(JSON.stringify({result})), error => console.log(JSON.stringify({error: error.code})));
     await sent;
     console.log('sent');
   }

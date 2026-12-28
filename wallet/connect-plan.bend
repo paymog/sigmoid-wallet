@@ -85,6 +85,15 @@ def prefix(p: C.Payment) -> String:
     case C.Transfer{_,_,_}: "erc20:0x"
     case C.Approve{_,_,_}: "approve:0x"
 
+def verify(+i: C.Intent,+saved: String) -> IO(Unit):
+  C.Intent{_,_,p} = i
+  do IO<Unit>:
+    +tag : String = prefix(p)
+    L.check(String.starts_with(saved,tag),"Wrong saved payment kind")
+    +raw : I.Octets <- Input.require(I.Octets,D.hex(String.drop(saved,String.length(tag))),"Invalid saved payment")
+    local : C.Fees <- Input.accepted(C.Fees,C.local(raw))
+    L.check(I.equal_bytes(raw,C.packet(i,local)),"Saved payment differs from the request")
+
 def payment(+db: U32,r: Record,+i: C.Intent,fees: Limits) -> IO(String):
   Record{session,+topic,+id,+profile,origin,_,+digest,_} = r
   C.Intent{net,sender,p} = i
@@ -95,18 +104,14 @@ def payment(+db: U32,r: Record,+i: C.Intent,fees: Limits) -> IO(String):
     +family : String <- Store.scalar(db,Plan.families(tables),[plan])
     Bool.pick(Unit -> IO(Unit),String.is_empty(family),_ => create(db,p,profile,plan,fees,topic,session,id,origin,digest),_ => L.check(String.eq(family,"evm"),"Plan name conflict"))(Unit{})
     +saved : String <- Store.scalar(db,"SELECT e.raw FROM evm_plans e JOIN connect_plans c ON e.id=c.plan WHERE e.id=? AND e.name=? AND e.sender=? AND e.chain_id=? AND e.raw=c.raw AND c.digest=? AND c.topic=? AND c.request=?",[plan,profile,sender,Reserve.chain(net),digest,topic,id])
-    +tag : String = prefix(p)
-    L.check(String.starts_with(saved,tag),"Wrong saved payment kind")
-    +raw : I.Octets <- Input.require(I.Octets,D.hex(String.drop(saved,String.length(tag))),"Invalid saved payment")
-    local : C.Fees <- Input.accepted(C.Fees,C.local(raw))
-    L.check(I.equal_bytes(raw,C.packet(i,local)),"Saved payment differs from the request")
+    verify(i,saved)
     return "Unsigned plan: " ++ plan
 
 def prepare(db: U32,args: List<String>,+r: Record) -> IO(String):
   match args r:
     case [port,tip,cap,budget] Record{_,_,_,_,_,_,_,Q.Send{i}}:
       payment(db,r,i,Limits{port,tip,cap,budget})
-    case [flag,contract,file] Record{_,_,_,_,_,_,_,Q.Ballot{text,claim,_}}:
+    case [flag,contract,file] Record{_,_,_,_,_,_,_,Q.Ballot{text,claim,_,_}}:
       do IO<String>:
         L.check(String.eq(flag,"--governor"),"Supply --governor ADDRESS FILE")
         pin : I.Octets <- Q.pin(contract)

@@ -10,7 +10,7 @@
     "cli-connect": {
       "asset": "sigmoid-connect",
       "signs": false,
-      "commands": ["pair", "approve", "reject", "list", "listen", "requests", "prepare", "revoke"]
+      "commands": ["pair", "approve", "reject", "list", "listen", "requests", "prepare", "answer", "vote", "refuse", "resend", "revoke"]
     },
     "cli-view": {
       "asset": "sigmoid-view",

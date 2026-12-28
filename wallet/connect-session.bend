@@ -19,6 +19,7 @@ def store(+path: String) -> IO(U32):
     L.exec(db,"CREATE TABLE IF NOT EXISTS sessions(id INTEGER PRIMARY KEY,pair TEXT UNIQUE,topic TEXT UNIQUE,secret TEXT,doc TEXT,expiry INTEGER,status TEXT,profile TEXT,chain TEXT,account TEXT,methods TEXT)",[])
     L.exec(db,"CREATE TABLE IF NOT EXISTS seen(session INTEGER,id TEXT,PRIMARY KEY(session,id))",[])
     L.exec(db,"CREATE TABLE IF NOT EXISTS requests(session INTEGER,id TEXT,origin TEXT,doc TEXT,review TEXT,digest TEXT,PRIMARY KEY(session,id))",[])
+    L.exec(db,"CREATE TABLE IF NOT EXISTS answers(topic TEXT,id TEXT,digest TEXT,message TEXT,refusal INTEGER,confirmed INTEGER DEFAULT 0,PRIMARY KEY(topic,id))",[])
     L.exec(db,"UPDATE sessions SET status='expired',secret=NULL WHERE expiry<=unixepoch() AND status IN ('active','pending')",[])
     return db
 

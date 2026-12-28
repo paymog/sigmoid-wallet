@@ -60,7 +60,7 @@ Operations name `sigmoid-wallet` commands. For account chains, preparation also 
 
 ### Workflows and sources
 
-These examples compare specific workflows. They do not rank wallet security. Sigmoid has a macOS app. It exchanges files with signing devices and does not connect to dapps.
+These examples compare specific workflows. They do not rank wallet security. Sigmoid has a macOS app. The app exchanges files with signing devices. The separate `sigmoid-connect` command connects to applications.
 
 | If you need… | Other tools | How Sigmoid differs |
 | --- | --- | --- |
@@ -211,7 +211,7 @@ Quantities in `result` are decimal strings. The nested preview report uses numbe
 
 ### Pair with an application over WalletConnect
 
-Only `sigmoid-connect` contacts a relay, and only when you run it. It needs SQLite 3.38 or newer, OpenSSL 3 and libsodium. **The pairing URI is a secret.** Pipe it from a trusted source. Never put it on the command line. Keep the session file in a private directory, separate from the wallet. It contains unencrypted keys and must have mode `0600`.
+Only `sigmoid-connect` contacts a relay, and only when you run it. It needs SQLite 3.38 or newer, OpenSSL 3, libsodium and libsecp256k1 for votes. **The pairing URI is a secret.** Pipe it from a trusted source. Never put it on the command line. Keep the session file in a private directory, separate from the wallet. It contains unencrypted keys and must have mode `0600`.
 
 ```sh
 ./sigmoid-connect sessions.db --relay "$RELAY" pair < private-uri
@@ -242,7 +242,23 @@ For `eth_signTypedData_v4`, only Governor ballots are supported. Verify the gove
 ./sigmoid vote review --network eth:sepolia --governor "$GOVERNOR" < ballot.json
 ```
 
-Neither command sends an answer. To close the session, run `sigmoid-connect sessions.db --relay "$RELAY" revoke 1`. Revocation takes effect locally even if the relay fails to deliver the notice. It does not cancel a saved plan.
+Neither command sends an answer. Applications often allow only five minutes. Check the expiry with `requests`. Sigmoid does not send an answer after the request or session expires, after you revoke the session or after `listen` records a disconnect.
+
+Choose one response for each request:
+
+```sh
+./sigmoid-connect sessions.db --relay "$RELAY" answer 1 123 public.db
+./sigmoid-connect sessions.db --relay "$RELAY" vote 1 456 signature.txt
+./sigmoid-connect sessions.db --relay "$RELAY" refuse 1 789
+```
+
+- Use `answer` only after signing offline and submitting with `sigmoid-wallet evm-submit`. It returns the saved transaction hash. It never submits a payment. If submission is uncertain, check `evm-status` first.
+- For `vote`, save the output of `sigmoid vote sign` in `signature.txt`. Sigmoid checks the signature against the saved ballot and session account. Anyone with the signature can submit the vote.
+- Use `refuse` to tell the application you declined. This does not cancel a payment.
+
+Sigmoid shows the saved request and exact reply and saves the encrypted answer before connecting. You cannot change it. If the connection breaks, delivery is unknown. Run `sigmoid-connect sessions.db --relay "$RELAY" resend 1 123` to send only the same bytes. A relay confirmation stops retries but does not prove that the application received the answer.
+
+To close the session, run `sigmoid-connect sessions.db --relay "$RELAY" revoke 1`. Revocation takes effect locally even if the relay fails to deliver the notice. It does not cancel a saved plan.
 
 ### Read saved data with a local agent
 

@@ -214,7 +214,7 @@ class Results(unittest.TestCase):
         allowed = {'connect.bend', 'address.bend', 'amount.bend', 'amount-word.bend', 'amount-ratio.bend',
                    'decoding.bend', 'decoding-json.bend', 'input.bend', 'preimage.bend'}
         for folder, modules in {
-            'wallet': ('connect connect-call connect-crypto connect-plan connect-relay connect-request connect-session '
+            'wallet': ('connect connect-answer connect-reply recover-words connect-call connect-crypto connect-plan connect-relay connect-request connect-session '
                        'abi account allowance allowances approval base-fees base-oracle batch change core erc20 evm '
                        'evm-batch evm-budget evm-domain evm-family evm-pay evm-reserve fee identifier identity ledger '
                        'payment plan profile queries result rpc scale snapshot sol-history store token-pay vault-plan watch'),
@@ -227,7 +227,7 @@ class Results(unittest.TestCase):
             'spend': 'facts rules',
         }.items():
             allowed.update(f'{folder}/{name}.bend' for name in modules.split())
-        native = {'wallet/connect.c', 'wallet/connect.js'}
+        native = {'wallet/connect.c', 'wallet/connect.js', 'wallet/recover.c', 'wallet/recover.js'}
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(['bash', 'release/connect.sh', tmp], cwd=root, check=True)
             staged = {str(path.relative_to(tmp)) for path in Path(tmp).rglob('*') if path.is_file()}
