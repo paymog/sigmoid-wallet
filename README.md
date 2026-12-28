@@ -189,6 +189,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `reconcile PLAN` | Bitcoin or SOL rows checked against one saved transaction, with `total`, `fee` and `cap` in satoshis or lamports. ETH and HYPE rows checked against separate plans, with nonces, saved states and totals in wei. |
 | `evm-show NAME` | `balance` and `base_fee` in wei, `pending_nonce`, `genesis`, observation `height` and `hash`, and top-level `history` with `height`, `txid`, `sender`, nullable `recipient` and `wei`. |
 | `sol-show NAME` | `balance` in lamports, the balance `slot` (`null` for an older snapshot), observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
+| `sol-nonce-show NAME ID` | `id`, `account`, `payer`, `authority`, finalized `slot` and the last observation (`nonce`, `lamports_per_signature`). |
 | `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint`, `account` and the token balance `slot` (`null` for an older snapshot). Neither records token history. |
 | `tokens NAME` | `tokens` lists all saved token snapshots for the account in local ID order. Each has the fields of its token command above, including its policy `asset`. An account without tokens returns an empty array. |
 | `evm-allowances NAME` | `allowances` lists only the spenders you asked about. Each row gives the token ID, asset, network, genesis or anchor, contract, owner, spender, `amount` in base units as a decimal string, `unlimited`, `observation`, `refreshed_at` and `stale`. `complete` is always false. |
@@ -906,6 +907,27 @@ Use `sol-token NAME PORT ID MINT TOKEN_ACCOUNT` to track one classic SPL account
 For offline SPL signing, use `spl:` before the base64 unsigned transaction. The signer checks a single classic `TransferChecked` and derives both associated token addresses. The message includes the recipient owner as a read-only key. Check the mint, owner, decimals and base units. Account state still requires an online check.
 
 After `sol-sync` and `sol-token`, run `sol-token-prepare NAME PORT PLAN ASSET RECIPIENT_OWNER UNITS FEE_CAP BLOCKHASH`. The payer must use its existing associated token account. If the finalized lookup returns `null` for the recipient account, the wallet adds `CreateIdempotent` and budgets another 2,039,280 lamports. This instruction also works if another payer creates that account first. A missing or malformed reply stops preparation. Use integer base units and a lamport fee cap. Sign offline, then use `sol-submit` and `sol-status`. The wallet checks finalized account ownership, mint precision and simulation again before sending. Account state can still change before execution.
+
+### Track a Solana nonce account
+
+The wallet can watch an existing nonce account. It does not create the account or use it for payments. The payer must be the nonce authority. The rent-exempt minimum stays locked while the account is open. The authority can withdraw the funds by closing it.
+
+To try account creation on a disposable local validator, use a funded test keypair in `funder.json`, a fresh account keypair in `nonce.json` and the payer's public address in `PAYER`:
+
+```sh
+solana --url http://127.0.0.1:8899 --keypair funder.json create-nonce-account nonce.json 0.01 --nonce-authority "$PAYER"
+solana-keygen pubkey nonce.json
+```
+
+A test validator has its own genesis. The wallet rejects it. To register an account on the profile's cluster, set `ADDRESS` to its public address and use a loopback node for that cluster:
+
+```sh
+./sigmoid-wallet --db public.db sol-nonce payer 8899 work "$ADDRESS"
+./sigmoid-wallet --db public.db sol-nonce-show payer work
+./sigmoid-view --db public.db sol-nonce-show payer work
+```
+
+Repeat `sol-nonce NAME PORT ID ADDRESS` to refresh. The ID pins the address. Only a newer finalized slot replaces the saved observation. Each account can belong to one profile per cluster in a database, even if two profiles share the same payer. Both reads show saved data, which may have changed on chain. After restoring a profile from its public export, register the account again.
 
 ## HyperCore spot payments
 

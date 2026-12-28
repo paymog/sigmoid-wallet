@@ -237,7 +237,7 @@ class Results(unittest.TestCase):
         self.assertEqual(doc, {'version': 1, 'ok': True, 'command': 'help', 'result': doc['result']})
         self.assertIn('sigmoid-view --db FILE', doc['result']['usage'])
         self.assertCountEqual(doc['result']['commands'], ['list', 'addresses', 'plan', 'plans', 'payments', 'outcome', 'preview', 'review', 'reconcile', 'balance', 'history', 'utxos', 'status',
-                              'evm-show', 'evm-token-show', 'evm-allowances', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
+                              'evm-show', 'evm-token-show', 'evm-allowances', 'sol-nonce-show', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
         self.assertEqual(self.db.read_bytes(), before)
 
     def test_addresses(self):

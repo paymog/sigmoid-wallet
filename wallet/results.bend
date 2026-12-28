@@ -100,7 +100,7 @@ def arity(+command: String) -> U32:
   single = account || String.eq(command, "reconcile") || String.eq(command, "outcome") || String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") ||
            String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
            String.eq(command, "evm-show") || String.eq(command, "sol-show") || String.eq(command, "hyper-show")
-  pair = String.eq(command, "status") || String.eq(command, "evm-token-show") || String.eq(command, "sol-token-show")
+  pair = String.eq(command, "status") || String.eq(command, "evm-token-show") || String.eq(command, "sol-token-show") || String.eq(command, "sol-nonce-show")
   Bool.pick(U32, String.eq(command, "list"), 0, Bool.pick(U32, single, 1, Bool.pick(U32, pair, 2, 3)))
 
 def plan_name(args: List<&2, String>) -> Bool:

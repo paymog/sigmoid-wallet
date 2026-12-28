@@ -108,6 +108,7 @@ def source(sync: String) -> String & String:
     case "evm-sync": ("'eth','hype','base'", "evm_accounts")
     case "sol-sync": ("'sol'", "sol_accounts")
     case "hyper-sync": ("'hype'", "hyper_snapshots")
+    case "sol-nonce": ("'sol'", "sol_nonces")
     case "sol-token": ("'sol'", "spl")
     case "evm-token": ("'eth','hype','base'", "erc20")
     case _: ("'btc'", "checkpoints")

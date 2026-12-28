@@ -69,6 +69,8 @@ def operations(chain, kind):
         ops['reconcile'] = 'reconcile'
     if prefix == 'sol':
         ops['preview'] = 'sol-preview'
+        ops['nonce'] = 'sol-nonce'
+        ops['saved-nonce'] = 'sol-nonce-show'
     if prefix == 'evm':
         if kind == 'erc20':
             ops['allowance'] = 'evm-allowance'

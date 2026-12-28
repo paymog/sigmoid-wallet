@@ -10,6 +10,7 @@ type Snapshot is Data:
   Evm{}
   Erc20{}
   Sol{}
+  Nonce{}
   Spl{}
   Hyper{}
   UnknownSnapshot{}
@@ -20,7 +21,8 @@ def classify(+s: String) -> Snapshot:
   Bool.pick(Snapshot,String.eq(s,"evm-token-show"),Erc20{},
   Bool.pick(Snapshot,String.eq(s,"sol-show"),Sol{},
   Bool.pick(Snapshot,String.eq(s,"sol-token-show"),Spl{},
-  Bool.pick(Snapshot,String.eq(s,"hyper-show"),Hyper{},UnknownSnapshot{}))))))
+  Bool.pick(Snapshot,String.eq(s,"sol-nonce-show"),Nonce{},
+  Bool.pick(Snapshot,String.eq(s,"hyper-show"),Hyper{},UnknownSnapshot{})))))))
 
 def query(kind: Snapshot, command: String, frozen: Bool) -> String:
   match kind:
@@ -32,6 +34,7 @@ def query(kind: Snapshot, command: String, frozen: Bool) -> String:
       Q.erc20() ++ " AND id=?2"
     case Sol{}:
       Q.sol()
+    case Nonce{}: Q.nonce()
     case Spl{}:
       Q.spl() ++ " AND id=?2"
     case Hyper{}:
@@ -44,6 +47,7 @@ def sync(kind: Snapshot) -> String:
     case Evm{}: "evm-sync"
     case Erc20{}: "evm-token"
     case Sol{}: "sol-sync"
+    case Nonce{}: "sol-nonce"
     case Spl{}: "sol-token"
     case Hyper{}: "hyper-sync"
     case _: "sync"

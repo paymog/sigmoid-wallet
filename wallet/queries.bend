@@ -87,6 +87,10 @@ def sol() -> String:
   "'history',(SELECT json_group_array(json_object('slot',CAST(slot AS TEXT),'signature',signature,'status',status)) " ++
   "FROM (SELECT * FROM sol_history WHERE name=?1 ORDER BY idx))) FROM profiles JOIN " ++ saved("sol_accounts") ++ " USING(name) WHERE name=?1 AND chain='sol'"
 
+def nonce() -> String:
+  "SELECT json_object(" ++ fields() ++ "'sol:'||network||':native','id',id,'account',account,'authority',authority,'payer',address," ++
+  "'slot',slot,'observation',json_object('nonce',nonce,'lamports_per_signature',lamports_per_signature)) FROM profiles JOIN sol_nonces AS saved USING(name,network) WHERE name=?1 AND id=?2 AND chain='sol' AND authority=address"
+
 def spl() -> String:
   "SELECT json_object(" ++ fields() ++ "'sol:'||network||':spl:'||mint," ++ token() ++ "'mint',mint,'account',account,'slot',saved.slot,'observation',NULL) AS item FROM profiles JOIN " ++ saved("spl") ++ " USING(name,network) WHERE name=?1 AND chain='sol'"
 

@@ -7,7 +7,7 @@ def help() -> String:
   "(Bitcoin receive addresses: addresses NAME)\",\"commands\":[" ++
   "\"list\",\"addresses\",\"plan\",\"plans\",\"payments\",\"outcome\",\"preview\",\"review\",\"reconcile\"," ++
   "\"balance\",\"history\",\"utxos\",\"status\"," ++
-  "\"evm-show\",\"evm-token-show\",\"evm-allowances\",\"sol-show\",\"sol-token-show\",\"hyper-show\",\"tokens\"]}"
+  "\"evm-show\",\"evm-token-show\",\"evm-allowances\",\"sol-nonce-show\",\"sol-show\",\"sol-token-show\",\"hyper-show\",\"tokens\"]}"
 
 def run(args: List<String>) -> IO(Unit):
   match args:

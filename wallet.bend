@@ -36,6 +36,7 @@ import ./wallet/evm-preview.bend as EvmPreview
 import ./wallet/evm-speed-up.bend as Speed
 import ./wallet/evm-submit.bend as EvmSubmit
 import ./wallet/sol-sync.bend as SolSync
+import ./wallet/sol-nonce.bend as Nonce
 import ./wallet/sol-pay.bend as SolPay
 import ./wallet/sol-preview.bend as SolPreview
 import ./wallet/sol-submit.bend as SolSubmit
@@ -52,6 +53,7 @@ def usage() -> String:
   "Base mainnet and sepolia use the EVM commands for ETH, tokens and allowance changes.\n" ++
   "sigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage() ++
   "\nsigmoid-wallet --db FILE prepare NAME --network NETWORK --port PORT --cookie FILE PLAN (--rate SAT_VB | --blocks TARGET) MAX_FEE_SAT [--only POINTS] (ADDRESS BTC ... | --batch FILE)\nCSV: address,amount,reference (BTC, 128 payments, 24 KiB)\nsigmoid-wallet --db FILE reconcile PLAN" ++
+  "\nsigmoid-wallet --db FILE sol-nonce NAME PORT ID ADDRESS\nsigmoid-wallet --db FILE sol-nonce-show NAME ID" ++
   "\nsigmoid-wallet --db FILE sol-prepare NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]\nCSV: address,amount,reference (SOL, up to 9 decimal places, 1232-byte transaction)" ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
   "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities." ++
@@ -211,11 +213,11 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
     case False{}:
       local(String.eq(cmd, "reconcile") || String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "import-signed") || String.eq(cmd, "combine") || String.eq(cmd, "status"), args, file)
 
-def route(machine: Bool, +cmd: String, args: List<String>, file: String) -> IO(Unit):
-  match machine:
-    case True{}:
-      Handoff.run(cmd, file, args)
-    case False{}:
+def route(machine: Bool, nonce: Bool, +cmd: String, args: List<String>, file: String) -> IO(Unit):
+  match machine nonce:
+    case True{} _: Handoff.run(cmd, file, args)
+    case _ True{}: Nonce.run(cmd, file, args)
+    case _ _:
       account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), cmd <> args, file, cmd)
 
 def node_flags(network: String, port: String, cookie: String) -> Bool:
@@ -227,7 +229,7 @@ def node_usage() -> IO(Unit):
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
-      route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan") || String.eq(cmd, "cosigners"), cmd, args, file)
+      route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan") || String.eq(cmd, "cosigners"), String.eq(cmd, "sol-nonce") || String.eq(cmd, "sol-nonce-show"), cmd, args, file)
     case True{}:
       match args:
         case name <> n <> network <> p <> port <> c <> cookie <> rest:
