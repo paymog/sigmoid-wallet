@@ -8,9 +8,9 @@ import runpy
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-CHAINS = {'bitcoin': 'btc', 'ethereum': 'eth', 'hyperevm': 'hype', 'solana': 'sol', 'hypercore': 'hype'}
-PREFIX = {'ethereum': 'evm', 'hyperevm': 'evm', 'solana': 'sol', 'hypercore': 'hyper'}
-KINDS = {'bitcoin': ('bip84', 'bip86', 'hardware', 'multisig'), 'ethereum': ('native', 'erc20'),
+CHAINS = {'base': 'base', 'bitcoin': 'btc', 'ethereum': 'eth', 'hyperevm': 'hype', 'solana': 'sol', 'hypercore': 'hype'}
+PREFIX = {'base': 'evm', 'ethereum': 'evm', 'hyperevm': 'evm', 'solana': 'sol', 'hypercore': 'hyper'}
+KINDS = {'base': ('native', 'erc20'), 'bitcoin': ('bip84', 'bip86', 'hardware', 'multisig'), 'ethereum': ('native', 'erc20'),
          'hyperevm': ('native', 'erc20'), 'solana': ('native', 'spl'), 'hypercore': ('spot',)}
 
 
@@ -42,10 +42,14 @@ def commands(entry):
         dispatch = source('wallet/results.bend').split('def arity(', 1)[1].split('\ndef ', 1)[0]
         return set(re.findall(r'String\.eq\(command, "([a-z-]+)"\)', dispatch))
     text = source(entry + '.bend')
+    if entry == 'wallet':
+        text += source('wallet/profile.bend')
     return set(re.findall(r'(?m)(?:^\s*case (?:\[|Con\{(?:_, Con\{)?)?|String\.eq\((?:cmd|kind), )"([a-z-]+)"', text))
 
 
 def operations(chain, kind):
+    if chain == 'base':
+        return {'inspect': 'inspect', 'import': 'import'}
     if chain == 'bitcoin':
         watch = {'hardware': 'import-hardware', 'multisig': 'import-multisig'}.get(kind, 'import-btc')
         ops = {'watch': watch, 'receive': 'receive', 'sync': 'sync', 'prepare': 'prepare',
@@ -98,6 +102,8 @@ def safety(mode, chain, kind, claims):
         review = f'{family}/policy-proof.bend:decided_{action}'
     levels = {'offline-review': 'proved', 'spending-policy': 'tested', 'local-signature': 'tested',
               'simulation': 'tested', 'settlement': 'tested', 'recovery': 'tested'}
+    if chain == 'base':
+        levels.update(simulation='none', settlement='none', recovery='none')
     if kind == 'hardware':
         levels.update({'offline-review': 'assumed', 'spending-policy': 'none'})
     if kind in ('erc20', 'spl'):
@@ -161,6 +167,7 @@ def check(data):
             require(listed == {'create', 'address', 'policy', 'review', 'sign'}, interface, 'wrong signer commands')
 
     networks = set(re.findall(r'case "(\w+)" "(\w+)":', source('wallet/account.bend')))
+    networks.update(re.findall(r'case \w+\{\}: Domain\{"(\w+):(\w+)"', source('evm/intent.bend')))
     rows = re.findall(r'^\| `(\w+)` \| ([^|]+) \|', source('README.md'), re.M)
     documented = {(cmd, network) for cmd, cell in rows for network in re.findall(r'`(\w+)`', cell)}
     modes = data['modes']

@@ -302,7 +302,7 @@ class EvmSigner(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, text(bytes.fromhex(signed)))
                 self.assertIn(('Destination: 0x' + TO.hex() + '\n').encode(), result.stderr)
-                self.assertIn(f'Network: {network}\n'.encode(), result.stderr)
+                self.assertIn(f'Network: {network} chain ID: {scope.split(":")[1]}\n'.encode(), result.stderr)
                 self.assertIn(f'Review: {scope}  signer:'.encode(), result.stderr)
                 self.assertIn(f': {amount} wei\n'.encode(), result.stderr)
                 self.assertIn(f'Gas limit: {gas}\n'.encode(), result.stderr)

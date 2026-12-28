@@ -1,4 +1,5 @@
 import Base
+import ../evm/intent.bend as I
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
 import bend-kit-json@0.7.3.3/json.bend as Json
 import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
@@ -123,7 +124,8 @@ def source(sync: String) -> String & String:
 def check_snapshot(~get: U32 -> String -> String -> List<&2, String> -> IO(String), +db: U32, +cmd: String, +name: String, sync: String, pair: String & String) -> IO(Unit):
   (chains, table) = pair
   do IO<Unit>:
-    profile : String <- get(db, cmd, "SELECT CAST(EXISTS(SELECT 1 FROM profiles WHERE name=? AND chain IN (" ++ chains ++ ")) AS TEXT)", [name])
+    +profile : String <- get(db, cmd, "SELECT coalesce((SELECT CASE WHEN chain='base' THEN 'base' WHEN chain IN (" ++ chains ++ ") THEN '1' END FROM profiles WHERE name=?),'0')", [name])
+    require(Bool.not(String.eq(profile, "base")), cmd, "unsupported", I.unsupported())
     require(String.eq(profile, "1"), cmd, "not_found", "No public profile named " ++ name)
     saved : Bool <- present(~get, db, cmd, table, "name=?", [name])
     require(saved, cmd, "no_snapshot", "No synced snapshot for " ++ name ++ ". Run " ++ sync ++ " first")

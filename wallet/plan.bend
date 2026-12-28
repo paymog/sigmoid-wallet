@@ -1,4 +1,5 @@
 import Base
+import ../evm/intent.bend as Evm
 import ./identity.bend as I
 import ./result.bend as R
 import ../bitcoin/tx.bend as Tx
@@ -52,7 +53,7 @@ def query(family: String, +tables: String, command: String, id: String) -> IO(St
       IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",b.psbt,'' FROM plans b JOIN profiles p USING(name,network)" ++ joins ++ " WHERE b.id=? AND p.chain='btc'")
     case "evm":
       state = Bool.pick(String, has(tables, "evm_attempts"), "CASE WHEN state='prepared' AND EXISTS(SELECT 1 FROM evm_attempts WHERE plan=e.id) THEN 'attempting' ELSE state END", "state")
-      IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",e.raw,'' FROM evm_plans e JOIN profiles p USING(name) WHERE e.id=? AND p.chain IN ('eth','hype') AND lower(p.address)=e.sender")
+      IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",e.raw,'' FROM evm_plans e JOIN profiles p USING(name) WHERE e.id=? AND p.chain IN ('eth','hype','base') AND lower(p.address)=e.sender")
     case "solana":
       state = Bool.pick(String, has(tables, "sol_attempts"), "coalesce((SELECT coalesce(state,'attempting') FROM sol_attempts WHERE plan=s.id),'prepared')", "'prepared'")
       IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",s.message,s.hash FROM sol_plans s JOIN profiles p USING(name,network) WHERE s.id=? AND p.chain='sol' AND p.address=s.payer")
@@ -91,11 +92,13 @@ def columns(count: Nat, +stmt: U32, +index: U32) -> IO(List<&2, String>):
         rest : List<&2, String> <- columns(k, stmt, U32.add(index, 1))
         return prepend(value, rest)
 
-def decode(values: List<&2, String>, more: Bool, id: String, +family: String, command: String) -> IO(Read):
+def decode(values: List<&2, String>, more: Bool, id: String, +family: String, +command: String) -> IO(Read):
   match values more:
     case _ True{}: IO.pure(Read, Invalid{"usage", "Ambiguous plan profile"})
-    case [profile, chain, network, address, path, state, raw, hash] False{}:
-      identify(payload(String.eq(family, "solana"), raw), family, profile, state, chain, network, address, id, path, hash, command)
+    case [profile, +chain, network, address, path, state, raw, hash] False{}:
+      do IO<Read>:
+        R.require(Bool.not(String.eq(chain, "base")), command, "unsupported", Evm.unsupported())
+        identify(payload(String.eq(family, "solana"), raw), family, profile, state, chain, network, address, id, path, hash, command)
     case _ _: IO.pure(Read, Invalid{"storage", "Incomplete saved plan"})
 
 def fields(found: Bool, +stmt: U32, +command: String, +id: String, +family: String) -> IO(Read):

@@ -1,7 +1,7 @@
 import Base
 
 def evm_id() -> String:
-  "CASE chain||':'||network WHEN 'eth:mainnet' THEN 'evm:1' WHEN 'eth:sepolia' THEN 'evm:11155111' WHEN 'hype:mainnet' THEN 'evm:999' WHEN 'hype:testnet' THEN 'evm:998' END"
+  "CASE chain||':'||network WHEN 'base:mainnet' THEN 'base:8453' WHEN 'base:sepolia' THEN 'base:84532' WHEN 'eth:mainnet' THEN 'evm:1' WHEN 'eth:sepolia' THEN 'evm:11155111' WHEN 'hype:mainnet' THEN 'evm:999' WHEN 'hype:testnet' THEN 'evm:998' END"
 
 def profiles() -> String:
   "SELECT json_object('profiles',json_group_array(json_object('name',name,'chain',chain,'network',network," ++

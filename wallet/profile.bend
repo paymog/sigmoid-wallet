@@ -1,6 +1,7 @@
 import Base
 import ./snapshot.bend as Snapshot
 import ./account.bend as Account
+import ../evm/intent.bend as I
 import ./store.bend as Store
 import ../input.bend as Input
 import ../bitcoin/bip32.bend as Bip
@@ -41,8 +42,8 @@ def path_ok(chain: String, network: String, kind: String, steps: List<&2, Bip.St
       btc_path(Btc.kind(steps, False{}, net), kind)
     case "sol":
       sol_path(steps)
-    case _:
-      Evm.valid(steps)
+    case family:
+      Maybe.is_some(&2, I.Network, I.lookup(family ++ ":" ++ network)) && Evm.valid(steps)
 
 def save(file: String, +name: String, +account: Account.Account, +path: String) -> IO(Unit):
   Account.Account{+chain, +net, +address, kind, _} = account

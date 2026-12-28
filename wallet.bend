@@ -48,7 +48,9 @@ import ./input.bend as Input
 import ./decoding.bend as Decode
 
 def usage() -> String:
-  "Usage: sigmoid-wallet inspect <btc|eth|sol|hype> --network NETWORK ADDRESS\nsigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage() ++
+  "Usage: sigmoid-wallet inspect <btc|eth|base|sol|hype> --network NETWORK ADDRESS\n" ++
+  "Base mainnet and sepolia: inspect, create, import, select and list only.\n" ++
+  "sigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage() ++
   "\nsigmoid-wallet --db FILE prepare NAME --network NETWORK --port PORT --cookie FILE PLAN (--rate SAT_VB | --blocks TARGET) MAX_FEE_SAT [--only POINTS] (ADDRESS BTC ... | --batch FILE)\nCSV: address,amount,reference (BTC, 128 payments, 24 KiB)\nsigmoid-wallet --db FILE reconcile PLAN" ++
   "\nsigmoid-wallet --db FILE sol-prepare NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]\nCSV: address,amount,reference (SOL, up to 9 decimal places, 1232-byte transaction)" ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++

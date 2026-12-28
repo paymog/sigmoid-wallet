@@ -39,16 +39,19 @@ def lines(revoke: Bool, p: T.Payment) -> List<&2, String>:
    "Gas limit: " ++ Amount.decimal(gas), "Max priority fee: " ++ Amount.decimal(tip) ++ " wei/gas",
    "Max fee: " ++ Amount.decimal(cap) ++ " wei/gas", "Contract behavior is not verified."]
 
+def scope(net: I.Network) -> String:
+  I.scope(net) ++ ":approve"
+
 def finish(cost: Maybe<&2, Word(256n)>, signer: String, +p: T.Payment) -> I.Parse(S.Accepted<T.Payment>):
   match cost:
     case None{}: Fail{"EVM maximum fee exceeds 256 bits"}
     case Some{fee}:
       T.Payment{+net, _, _, _, _, contract, spender, +units} = p
       +revoke = I.equal_bytes(units, List.replicate(Nat, 32n, 0n))
-      +id = "evm:" ++ Amount.decimal(I.chain(net))
+      +id = I.spending(net)
       payments = Bool.pick(List<&2, F.Payment>, revoke, [], [F.Payment{"0x" ++ D.hex_encode(spender), S.units(units)}])
       facts : F.Facts = F.Facts{id, signer, R.Transfer{}, id ++ ":erc20:" ++ D.hex_encode(contract), payments, fee}
-      Done{S.Accepted{p, I.scope(net) ++ ":approve", lines(revoke, p), raw(p), facts}}
+      Done{S.Accepted{p, scope(net), lines(revoke, p), raw(p), facts}}
 
 def review(signer: String, +p: T.Payment) -> I.Parse(S.Accepted<T.Payment>):
   T.Payment{_, _, _, cap, gas, _, _, _} = p

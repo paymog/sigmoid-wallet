@@ -293,7 +293,10 @@ impl Backend {
 
     pub fn profiles(&self, db: &Path) -> Result<Vec<Profile>, Error> {
         self.query::<Profiles>(db, Query::Profiles, None)
-            .map(|r| r.profiles)
+            .map(|mut r| {
+                r.profiles.retain(Profile::can_sync);
+                r.profiles
+            })
     }
 
     pub fn addresses(&self, db: &Path, profile: &Profile) -> Result<Vec<ReservedAddress>, Error> {
@@ -725,6 +728,16 @@ mod tests {
 
     fn reply(json: &str) -> Result<Vec<Profile>, Error> {
         Fake::new(&format!("printf '%s\\n' '{json}'")).profiles()
+    }
+
+    #[test]
+    fn offline_only_profiles_do_not_offer_wallet_actions() {
+        let json = r#"{"version":1,"ok":true,"command":"list","result":{"profiles":[
+            {"name":"base","chain":"base","network":"mainnet","address":"a","path":"p","selected":true,"asset":"base:8453:native"},
+            {"name":"eth","chain":"eth","network":"mainnet","address":"a","path":"p","selected":false,"asset":"evm:1:native"}]}}"#;
+        let profiles = reply(json).unwrap();
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].name, "eth");
     }
 
     #[test]

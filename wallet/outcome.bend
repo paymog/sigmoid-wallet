@@ -8,7 +8,6 @@ import ./result.bend as R
 import ../decoding.bend as D
 import ../bitcoin/tx.bend as Tx
 import ./replacement.bend as Replacement
-import ./review.bend as Review
 import ../bitcoin/psbt.bend as Psbt
 import ../evm/intent.bend as Eth
 import ../evm/token.bend as Token
@@ -277,12 +276,12 @@ def parsed(-A: Data, result: Result<&2, &2, String, A>) -> Bool:
     case Done{_}: True{}
     case Fail{_}: False{}
 
-def transaction(raw: Maybe<&2, D.Octets>, grant: Bool, token: Bool, net: Eth.Network) -> Bool:
-  match raw grant token:
-    case None{} _ _: False{}
-    case Some{bytes} True{} _: parsed(Token.Payment, Grant.prepare(bytes, net))
-    case Some{bytes} False{} True{}: parsed(Token.Payment, Token.prepare(bytes, net))
-    case Some{bytes} False{} False{}: parsed(Eth.Plan, Eth.prepare(bytes, net))
+def transaction(raw: Maybe<&2, D.Octets>, grant: Bool, token: Bool, network: Maybe<&2, Eth.Network>) -> Bool:
+  match raw grant token network:
+    case Some{bytes} True{} _ Some{net}: parsed(Token.Payment, Grant.prepare(bytes, net))
+    case Some{bytes} False{} True{} Some{net}: parsed(Token.Payment, Token.prepare(bytes, net))
+    case Some{bytes} False{} False{} Some{net}: parsed(Eth.Plan, Eth.prepare(bytes, net))
+    case _ _ _ _: False{}
 
 def solana(packet: Result<&2, &2, String, Sol.Input>, payer: Maybe<&2, D.Octets>) -> Bool:
   match packet payer:
@@ -303,13 +302,14 @@ def readable(family: String, plan: I.Plan) -> Bool:
     case "hypercore":
       I.Plan{_, network, signer, _, text} = plan
       parsed(Spot.Accepted, Spot.decide(String.eq(network, "mainnet"), signer, text))
-    case _:
+    case "evm":
       I.Plan{chain, network, _, _, +text} = plan
       +token = String.starts_with(text, "erc20:0x")
       +grant = String.starts_with(text,"approve:0x")
       ok = (grant || token || String.starts_with(text, "0x")) && Nat.is_le(String.length(text), Bool.pick(Nat, grant, 392n, Bool.pick(Nat, token, 390n, 354n)))
       offset = Bool.pick(Nat,grant,10n,Bool.pick(Nat,token,8n,2n))
-      Bool.pick(Unit -> Bool, ok, _ => transaction(D.hex(String.drop(text,offset)), grant, token, Review.evm_network(chain, network)), _ => False{})(Unit{})
+      Bool.pick(Unit -> Bool, ok, _ => transaction(D.hex(String.drop(text,offset)), grant, token, Eth.lookup(chain ++ ":" ++ network)), _ => False{})(Unit{})
+    case _: False{}
 
 def failed(name: String) -> String:
   "{\"name\":" ++ R.quote(name) ++ ",\"error\":\"Cannot read this payment.\"}"

@@ -71,10 +71,12 @@
         "hyper-status",
         "hyper-submit",
         "hyper-sync",
+        "import",
         "import-btc",
         "import-hardware",
         "import-multisig",
         "import-signed",
+        "inspect",
         "preflight",
         "prepare",
         "receive",
@@ -108,6 +110,7 @@
   },
   "facts": {
     "simulated": {
+      "base": "Base simulation is unavailable.",
       "bitcoin": "Core accepted the finalized transaction in testmempoolaccept. It did not broadcast it.",
       "ethereum": "The node accepted a call at the saved block. Execution can change.",
       "hyperevm": "The node accepted a call at the saved block. Execution can change.",
@@ -115,6 +118,7 @@
       "hypercore": "No simulation. Balance and nonce checks do not predict execution."
     },
     "signed": {
+      "base": "An offline signature covers the transaction, not a limit on the L1 data fee.",
       "bitcoin": "The PSBT carries signatures. A partial PSBT may still need cosigners.",
       "ethereum": "A signed type 2 envelope is available. Submission checks its fields and recovered sender.",
       "hyperevm": "A signed type 2 envelope is available. Submission checks its fields and recovered sender.",
@@ -122,6 +126,7 @@
       "hypercore": "A signed spotSend request is available. Submission checks the action and recovered signer."
     },
     "submitted": {
+      "base": "Base submission is unavailable.",
       "bitcoin": "Core acknowledged the transaction or found it in the wallet. An attempt without a known outcome is null.",
       "ethereum": "The node acknowledged the transaction hash or reported the transaction. An unresolved attempt is null.",
       "hyperevm": "The node acknowledged the transaction hash or reported the transaction. An unresolved attempt is null.",
@@ -129,6 +134,7 @@
       "hypercore": "The exchange accepted the request or the ledger confirms it. An ambiguous attempt is null."
     },
     "confirmed": {
+      "base": "The wallet cannot check Base settlement.",
       "bitcoin": "After sync, Core reports the transaction in the active chain with positive depth. A reorg can remove it.",
       "ethereum": "Only this plan has a successful canonical receipt in its nonce family. Reorgs remain possible. Check token balances separately.",
       "hyperevm": "Only this plan has a successful canonical receipt in its nonce family. The latest nonce does not show pending payments. Reorgs remain possible. Check token balances separately.",
@@ -275,6 +281,36 @@
         "BIP143 does not commit to other input amounts.",
         "Restore needs descriptors, a suitable birthday and gap, and saved indices for unused addresses."
       ]
+    },
+    "base-native": {
+      "chain": "base",
+      "kind": "native",
+      "networks": ["mainnet", "sepolia"],
+      "operations": {"inspect": "inspect", "import": "import"},
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_native"},
+        "spending-policy": {"level": "tested", "evidence": "test_base.py:test_policy_and_usage"},
+        "local-signature": {"level": "tested", "evidence": "test_base.py:test_sign"},
+        "simulation": {"level": "none", "evidence": "VERIFICATION.md:Base"},
+        "settlement": {"level": "none", "evidence": "VERIFICATION.md:Base"},
+        "recovery": {"level": "none", "evidence": "VERIFICATION.md:Base"}
+      },
+      "limits": ["Public profiles and offline signing only. The execution fee limit excludes the L1 data fee."]
+    },
+    "base-erc20": {
+      "chain": "base",
+      "kind": "erc20",
+      "networks": ["mainnet", "sepolia"],
+      "operations": {"inspect": "inspect", "import": "import"},
+      "safety": {
+        "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_token"},
+        "spending-policy": {"level": "tested", "evidence": "test_base.py:test_policy_and_usage"},
+        "local-signature": {"level": "tested", "evidence": "test_base.py:test_sign"},
+        "simulation": {"level": "none", "evidence": "VERIFICATION.md:Base"},
+        "settlement": {"level": "none", "evidence": "VERIFICATION.md:Base"},
+        "recovery": {"level": "none", "evidence": "VERIFICATION.md:Base"}
+      },
+      "limits": ["Public profiles and offline signing only. The execution fee limit excludes the L1 data fee."]
     },
     "ethereum-native": {
       "chain": "ethereum",

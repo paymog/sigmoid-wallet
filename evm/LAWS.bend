@@ -37,6 +37,8 @@ def expected_chain(network: Intent.Network) -> Wire.Octets:
       [3n, 230n]
     case Intent.HyperEVMMainnet{}:
       [3n, 231n]
+    case Intent.BaseMainnet{}: [33n, 5n]
+    case Intent.BaseSepolia{}: [1n, 74n, 52n]
 
 def expected_scope(network: Intent.Network) -> String:
   match network:
@@ -48,6 +50,8 @@ def expected_scope(network: Intent.Network) -> String:
       "HYPE:998"
     case Intent.HyperEVMMainnet{}:
       "HYPE:999"
+    case Intent.BaseMainnet{}: "BASE:8453"
+    case Intent.BaseSepolia{}: "BASE:84532"
 
 def expected_symbol(network: Intent.Network) -> String:
   match network:
@@ -59,6 +63,8 @@ def expected_symbol(network: Intent.Network) -> String:
       "HYPE"
     case Intent.HyperEVMMainnet{}:
       "HYPE"
+    case Intent.BaseMainnet{}: "ETH"
+    case Intent.BaseSepolia{}: "ETH"
 
 def expected_name(network: Intent.Network) -> String:
   match network:
@@ -70,11 +76,13 @@ def expected_name(network: Intent.Network) -> String:
       "HyperEVM Testnet"
     case Intent.HyperEVMMainnet{}:
       "HyperEVM Mainnet"
+    case Intent.BaseMainnet{}: "Base Mainnet"
+    case Intent.BaseSepolia{}: "Base Sepolia"
 
 def expected_lines(hex: Wire.Octets -> String, +network: Intent.Network, t: Intent.Transfer) -> List<&2, String>:
   Intent.Transfer{_, nonce, priority, maximum, gas, to, amount} = t
   ["Destination: 0x" ++ hex(to),
-   "Network: " ++ expected_name(network),
+   "Network: " ++ expected_name(network) ++ " chain ID: " ++ Review.decimal(expected_chain(network)),
    "Amount (" ++ expected_symbol(network) ++ "): " ++ Review.decimal(amount) ++ " wei",
    "Nonce: " ++ Review.decimal(nonce),
    "Gas limit: " ++ Review.decimal(gas),

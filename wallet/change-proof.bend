@@ -85,6 +85,8 @@ def invert(xs: List<&2, I.Octets>) -> Maybe<&2,T.Payment>:
     case [[170n,54n,167n],n,t,c,g,a,s,u]: Some{T.Payment{I.Sepolia{},n,t,c,g,a,s,u}}
     case [[3n,230n],n,t,c,g,a,s,u]: Some{T.Payment{I.HyperEVM{},n,t,c,g,a,s,u}}
     case [[3n,231n],n,t,c,g,a,s,u]: Some{T.Payment{I.HyperEVMMainnet{},n,t,c,g,a,s,u}}
+    case [[33n, 5n],n,t,c,g,a,s,u]: Some{T.Payment{I.BaseMainnet{},n,t,c,g,a,s,u}}
+    case [[1n, 74n, 52n],n,t,c,g,a,s,u]: Some{T.Payment{I.BaseSepolia{},n,t,c,g,a,s,u}}
     case _: None{}
 
 def recover(+p: T.Payment) -> {invert(C.fields(p)) == Some{p} : Maybe<&2,T.Payment>}:
@@ -93,6 +95,8 @@ def recover(+p: T.Payment) -> {invert(C.fields(p)) == Some{p} : Maybe<&2,T.Payme
     case T.Payment{I.Sepolia{},_,_,_,_,_,_,_}: {==}
     case T.Payment{I.HyperEVM{},_,_,_,_,_,_,_}: {==}
     case T.Payment{I.HyperEVMMainnet{},_,_,_,_,_,_,_}: {==}
+    case T.Payment{I.BaseMainnet{},_,_,_,_,_,_,_}: {==}
+    case T.Payment{I.BaseSepolia{},_,_,_,_,_,_,_}: {==}
 
 def exact(+a: List<&2,I.Octets>, +b: List<&2,I.Octets>, +h: {C.same(a,b) == True{} : Bool}) -> {a == b : List<&2,I.Octets>}:
   match a b:

@@ -13,17 +13,10 @@ import bend-kit-json@0.7.3.3/json.bend as Json
 import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
 
 def network(domain: String) -> IO(Intent.Network):
-  match domain:
-    case "eth:mainnet":
-      IO.pure(Intent.Network, Intent.Ethereum{})
-    case "eth:sepolia":
-      IO.pure(Intent.Network, Intent.Sepolia{})
-    case "hype:mainnet":
-      IO.pure(Intent.Network, Intent.HyperEVMMainnet{})
-    case "hype:testnet":
-      IO.pure(Intent.Network, Intent.HyperEVM{})
-    case _:
-      IO.die(Intent.Network, 1, "Expected Ethereum or HyperEVM profile")
+  do IO<Intent.Network>:
+    +net : Intent.Network <- Input.require(Intent.Network, Intent.lookup(domain), "Expected Ethereum, Base or HyperEVM profile")
+    Input.check(Bool.not(Intent.rollup(net)), Intent.unsupported())
+    return net
 
 def text(m: Maybe<&1, Json.Val>) -> IO(String):
   match m:
@@ -102,6 +95,7 @@ def unchanged(+tip: String, pair: String & String) -> Bool:
 
 def connect(db: U32, +net: Intent.Network, port: String, +pin: String) -> IO(Core.Node):
   do IO<Core.Node>:
+    Input.check(Bool.not(Intent.rollup(net)), Intent.unsupported())
     +node : Core.Node <- Rpc.loopback(port)
     value : Json.Val <- Rpc.get(node, "eth_chainId", [])
     +chain : String <- text(Some{value})

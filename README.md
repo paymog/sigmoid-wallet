@@ -434,6 +434,7 @@ Two entries conflict if they spend a common input on the same network. If the ne
 Use the [signing commands](#signing) with the same network, input and options for both steps. No command or flag disables an enrolled policy.
 
 - **Bitcoin:** Use `btc:mainnet`, `btc:signet` or `btc:regtest` for both network and asset. Use the hex master public key and satoshis. Copy addresses exactly from review: lowercase Bech32 or Bech32m, or case-sensitive Base58Check for P2PKH. Supply full previous transactions for all inputs, including Taproot. Only verified change is exempt. For multisig, include `--account FILE` at both steps. The code binds the descriptor.
+- **Base:** Use `base:8453` or `base:84532` for the network. Append `:native` or `:erc20:CONTRACT` for the asset. Use the same address and amount formats as Ethereum. Ethereum rules do not authorize Base, even for the same signer.
 - **Ethereum and HyperEVM:** Use the checksummed signer address and `evm:CHAIN` with decimal chain ID 1, 11155111, 999 or 998. Use `evm:CHAIN:native` or `evm:CHAIN:erc20:CONTRACT` with 40 lowercase contract digits without `0x`. List the native destination, token recipient or allowance spender as `0x` and 40 lowercase hex digits. Use wei or token base units. The maximum fee is the gas limit times the maximum fee per gas in wei. The signer refuses EVM transactions if this product exceeds 256 bits, even without a spending policy.
 - **Solana:** Use `sol:mainnet` or `sol:devnet` and the fee payer's case-sensitive base58 public key. Supply an independently checked `--blockhash HASH`. For `sol:CLUSTER:native`, list base58 destinations. Repeated transfers all count. For `sol:CLUSTER:spl:MINT`, use the base58 mint and list the **wallet owner**, not the associated token account. Use lamports or token base units. The fee cap and native daily limit include 5,000 lamports for one signature, the priority fee and any account rent bound. Check ownership, mint precision, fees and rent independently.
 - **HyperCore:** Use the checksummed EVM signer address. Use `hype:testnet:spot:7317beb7cceed72ef0b346074cc8e7ab` or `hype:mainnet:spot:0d01dc56dcaaca66ad901c959b4011ec`. List the destination as `0x` and 40 lowercase hex digits. One unit is 0.00000001 HYPE. Use `fee 0`. The signed action has no signer-controlled fee.
@@ -504,13 +505,22 @@ Each signer command requires `--network`. Choose `mainnet` explicitly for live t
 | Command | Networks | Accepted signing requests |
 | --- | --- | --- |
 | `btc` | `mainnet`, `signet`, `regtest` | PSBT v0, BIP84, BIP86 or multisig with `--account` |
+| `base` | `mainnet` (8453), `sepolia` (84532) | Offline EIP-1559 ETH transfers, `erc20:` transfers and `approve:` allowances |
 | `eth` | `mainnet` (1), `sepolia` (11155111) | EIP-1559 native ETH, `erc20:` transfers or `approve:` allowances |
 | `hype` | `mainnet` (HyperEVM 999), `testnet` (998) | HyperEVM native HYPE, `erc20:` transfers, `approve:` allowances or HyperCore HYPE `spotSend` |
 | `sol` | `mainnet`, `devnet` | Native SOL (legacy or v0) or `spl:` classic checked transfer (legacy) |
 
+### Base
+
+Base uses Ethereum’s default path, `m/44'/60'/0'/0/0`. The same key gives the same address. Use `./sigmoid base address --network sepolia` or replace `sepolia` with `mainnet`. Review and sign an unsigned type 2 request with `base` instead of `eth` in the example below. Check the network and chain ID before approving.
+
+**The fee limit covers execution only.** Base charges a separate L1 data fee that the signature cannot limit. The offline signer cannot estimate it. A spending policy also counts only the execution fee.
+
+The wallet can inspect an address and create, import, list or select a public profile on either Base network. It cannot sync, prepare, submit or track Base payments. The desktop app hides these profiles.
+
 ### Ethereum and HyperEVM
 
-`eth` and `hype` use the same EIP-55 address at `m/44'/60'/0'/0/0`. For another key, use the same `--path "m/44'/60'/1'/0/7"` on `address`, `review` and `sign`, before `--approve`.
+`eth`, `base` and `hype` use the same EIP-55 address at `m/44'/60'/0'/0/0`. For another key, use the same `--path "m/44'/60'/1'/0/7"` on `address`, `review` and `sign`, before `--approve`.
 
 ```sh
 ./sigmoid eth review --network sepolia < eth.hex

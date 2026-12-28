@@ -33,27 +33,27 @@ def sign_approved(key: Maybe<&2, Octets>, preimage: Octets, signed: Octets -> Oc
     IO.print("0x" ++ Keys.hex(signed(sig)))
 
 def approve(-P: Data, mode: Policy.Mode, signer: String, key: Maybe<&2, Octets>, text: String, own: String,
-  accepted: Spend.Accepted<P>, signed: P -> Octets -> Octets) -> IO(Unit):
+  network: Intent.Network, accepted: Spend.Accepted<P>, signed: P -> Octets -> Octets) -> IO(Unit):
   Spend.Accepted{plan, scope, lines, preimage, +facts} = accepted
   F.Facts{_, _, _, _, _, fee} = facts
   do IO<Unit>:
     display(lines)
-    IO.print_err("Total fee bound: " ++ F.decimal(fee) ++ " wei")
+    IO.print_err(Bool.pick(String, Intent.rollup(network), "Execution fee bound: " ++ F.decimal(fee) ++ " wei\nThe extra L1 data fee is not included and the signer cannot limit it.", "Total fee bound: " ++ F.decimal(fee) ++ " wei"))
     Approval.authorize(mode, scope, signer, text, Some{G.Evidence{facts, own, []}}, _ => sign_approved(key, preimage, signed(plan)))
 
-def token(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, network: Intent.Network, +text: String, own: String) -> IO(Unit):
+def token(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, +network: Intent.Network, +text: String, own: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(Nat.is_le(String.length(text), 390n), "Oversize ERC-20 request")
     raw : Octets <- Keys.unhex(String.drop(text, 8n))
     accepted : Spend.Accepted<Token.Payment> <- Input.accepted(Spend.Accepted<Token.Payment>, Spend.decide_token(raw, network, signer))
-    approve(Token.Payment, mode, signer, key, text, own, accepted, Token.signed)
+    approve(Token.Payment, mode, signer, key, text, own, network, accepted, Token.signed)
 
-def grant(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, network: Intent.Network, +text: String, own: String) -> IO(Unit):
+def grant(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, +network: Intent.Network, +text: String, own: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(Nat.is_le(String.length(text), 392n), "Oversize ERC-20 approval")
     raw : Octets <- Keys.unhex(String.drop(text, 10n))
     accepted : Spend.Accepted<Token.Payment> <- Input.accepted(Spend.Accepted<Token.Payment>, Grant.decide(raw, network, signer))
-    approve(Token.Payment, mode, signer, key, text, own, accepted, Grant.signed)
+    approve(Token.Payment, mode, signer, key, text, own, network, accepted, Grant.signed)
 
 def deposit(accepted: Spend.Accepted<Intent.Plan>) -> Bool:
   Spend.Accepted{plan, _, _, _, _} = accepted
@@ -64,11 +64,11 @@ def credit(deposit: Bool, signer: String) -> IO(Unit):
     case True{}: IO.print_err("This payment credits the HyperCore spot account of the signing address: " ++ signer ++ "\nHyperCore holds the amount in escrow if that account is not active yet.")
     case False{}: IO.pure(Unit, Unit{})
 
-def sign(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, network: Intent.Network, +text: String, own: String) -> IO(Unit):
+def sign(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, +network: Intent.Network, +text: String, own: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(String.eq(String.take(text, 2n), "0x"), "Expected 0x-prefixed transaction hex")
     Input.check(Nat.is_le(String.length(text), 354n), "EIP-1559 transaction exceeds native transfer size limit")
     raw : Octets <- Keys.unhex(String.drop(text, 2n))
     +accepted : Spend.Accepted<Intent.Plan> <- Input.accepted(Spend.Accepted<Intent.Plan>, Spend.decide(raw, network, signer, Deposit.scale()))
     credit(deposit(accepted), signer)
-    approve(Intent.Plan, mode, signer, key, text, own, Spend.reviewed(accepted), Intent.signed)
+    approve(Intent.Plan, mode, signer, key, text, own, network, Spend.reviewed(accepted), Intent.signed)

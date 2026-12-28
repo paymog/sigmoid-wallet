@@ -2,6 +2,7 @@ import Base
 import ./btc/cli.bend as Bitcoin
 import ./input.bend as Input
 import ./evm/cli.bend as Evm
+import ./evm/intent.bend as I
 import ./sol/cli.bend as Sol
 import ./policy.bend as Policy
 import ./keys.bend as Keys
@@ -9,16 +10,13 @@ import ./source.bend as Source
 import ./spend/cli.bend as Spend
 
 type Chain is Data:
-  Eth{}
-  Hype{}
+  EvmChain{command: String, test: String}
   Solana{blockhash: String}
 
 def network(chain: Chain) -> String:
   match chain:
-    case Eth{}:
-      "sepolia"
-    case Hype{}:
-      "testnet"
+    case EvmChain{_, test}:
+      test
     case Solana{_}:
       "devnet"
 
@@ -35,32 +33,32 @@ def default_path(chain: Chain) -> String:
   match chain:
     case Solana{_}:
       "m/44'/501'/0'/0'"
-    case _:
+    case EvmChain{_, _}:
       "m/44'/60'/0'/0/0"
 
-def execute(chain: Chain, action: Maybe<&2, Policy.Mode>, mainnet: Bool, path: String) -> IO(Unit):
+def execute(chain: Chain, action: Maybe<&2, Policy.Mode>, net: String, mainnet: Bool, path: String) -> IO(Unit):
   match chain:
-    case Eth{}:
-      Evm.run(action, False{}, mainnet, path)
-    case Hype{}:
-      Evm.run(action, True{}, mainnet, path)
+    case EvmChain{command, _}:
+      do IO<Unit>:
+        network : I.Network <- Input.require(I.Network, I.lookup(command ++ ":" ++ net), "Unsupported EVM network")
+        Evm.run(action, network, path)
     case Solana{blockhash}:
       Sol.run(action, mainnet, blockhash, path)
 
-def account(+chain: Chain, +cmd: String, flag: String, net: String, +path: String) -> IO(Unit):
+def account(+chain: Chain, +cmd: String, flag: String, +net: String, +path: String) -> IO(Unit):
   +review = String.eq(cmd, "review")
   do IO<Unit>:
     Input.check(review || String.eq(cmd, "address"), "Expected address or review. To sign, add --approve CODE from review.")
     mainnet : Bool <- select(chain, flag, net)
     Input.bound_path(path)
-    execute(chain, Bool.pick(Maybe<&2, Policy.Mode>, review, Some{Policy.Review{}}, None{}), mainnet, path)
+    execute(chain, Bool.pick(Maybe<&2, Policy.Mode>, review, Some{Policy.Review{}}, None{}), net, mainnet, path)
 
-def approve(+chain: Chain, cmd: String, flag: String, net: String, +path: String, opt: String, code: String) -> IO(Unit):
+def approve(+chain: Chain, cmd: String, flag: String, +net: String, +path: String, opt: String, code: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(String.eq(cmd, "sign") && String.eq(opt, "--approve"), "Expected sign with --approve CODE")
     mainnet : Bool <- select(chain, flag, net)
     Input.bound_path(path)
-    execute(chain, Some{Policy.Sign{code}}, mainnet, path)
+    execute(chain, Some{Policy.Sign{code}}, net, mainnet, path)
 
 def option(approval: Bool, +chain: Chain, cmd: String, flag: String, net: String, opt: String, value: String) -> IO(Unit):
   match approval:
@@ -75,7 +73,7 @@ def usage(+chain: Chain) -> String:
   match chain:
     case Solana{_}:
       "address|review|sign --network " ++ networks(chain) ++ " [--blockhash HASH] [--path PATH] [--approve CODE]\nReview and sign require a recent blockhash from the selected cluster."
-    case _:
+    case EvmChain{_, _}:
       "address|review|sign --network " ++ networks(chain) ++ " [--path PATH] [--approve CODE]\nEVM input: 0x for native payments, erc20:0x for transfers, approve:0x for grants or revocations."
 
 def options(+chain: Chain, cmd: String, flag: String, net: String, args: List<String>) -> IO(Unit):
@@ -106,10 +104,8 @@ def route.options(chain: Chain, +cmd: String, flag: String, net: String, args: L
   match chain:
     case Solana{_}:
       solana(String.eq(cmd, "address"), cmd, flag, net, args)
-    case Eth{}:
-      options(Eth{}, cmd, flag, net, args)
-    case Hype{}:
-      options(Hype{}, cmd, flag, net, args)
+    case EvmChain{command, test}:
+      options(EvmChain{command, test}, cmd, flag, net, args)
 
 def run(+chain: Chain, args: List<String>) -> IO(Unit):
   match args:
@@ -122,21 +118,6 @@ def run(+chain: Chain, args: List<String>) -> IO(Unit):
     case _:
       IO.die(Unit, 2, usage(chain))
 
-def route(btc: Bool, eth: Bool, sol: Bool, hype: Bool, help: Bool, args: List<String>) -> IO(Unit):
-  match btc eth sol hype help:
-    case True{} _ _ _ _:
-      Bitcoin.run(args)
-    case _ True{} _ _ _:
-      run(Eth{}, args)
-    case _ _ True{} _ _:
-      run(Solana{""}, args)
-    case _ _ _ True{} _:
-      run(Hype{}, args)
-    case _ _ _ _ True{}:
-      IO.print("Usage: sigmoid create 12|24\n       sigmoid policy enroll FILE [--replace]\n       sigmoid policy show SIGNER\n       sigmoid <btc|eth|sol|hype> <command> [options]\nRun sigmoid <chain> --help for usage.")
-    case _ _ _ _ _:
-      IO.die(Unit, 2, "Unknown chain. Run sigmoid --help.")
-
 def create(strength: Keys.Strength) -> IO(Unit):
   do IO<Unit>:
     words : String <- Keys.generate(strength)
@@ -146,8 +127,15 @@ def select_command(+kind: String, rest: List<String>) -> IO(Unit):
   match kind:
     case "policy":
       Spend.run(rest)
+    case "btc": Bitcoin.run(rest)
+    case "eth": run(EvmChain{"eth", "sepolia"}, rest)
+    case "base": run(EvmChain{"base", "sepolia"}, rest)
+    case "hype": run(EvmChain{"hype", "testnet"}, rest)
+    case "sol": run(Solana{""}, rest)
+    case "--help":
+      IO.print("Usage: sigmoid create 12|24\n       sigmoid policy enroll FILE [--replace]\n       sigmoid policy show SIGNER\n       sigmoid <btc|eth|base|sol|hype> <command> [options]\nRun sigmoid <chain> --help for usage.")
     case _:
-      route(String.eq(kind, "btc"), String.eq(kind, "eth"), String.eq(kind, "sol"), String.eq(kind, "hype"), String.eq(kind, "--help"), rest)
+      IO.die(Unit, 2, "Unknown chain. Run sigmoid --help.")
 
 def dispatch(args: List<String>) -> IO(Unit):
   match args:
