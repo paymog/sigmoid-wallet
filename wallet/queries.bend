@@ -3,12 +3,12 @@ import Base
 def evm_id() -> String:
   "CASE chain||':'||network WHEN 'base:mainnet' THEN 'base:8453' WHEN 'base:sepolia' THEN 'base:84532' WHEN 'eth:mainnet' THEN 'evm:1' WHEN 'eth:sepolia' THEN 'evm:11155111' WHEN 'hype:mainnet' THEN 'evm:999' WHEN 'hype:testnet' THEN 'evm:998' END"
 
-def profiles() -> String:
+def profiles(scope: String) -> String:
   "SELECT json_object('profiles',json_group_array(json_object('name',name,'chain',chain,'network',network," ++
   "'address',address,'path',path,'selected',json(chosen),'asset',CASE chain WHEN 'btc' THEN 'btc:'||network " ++
   "WHEN 'sol' THEN 'sol:'||network||':native' ELSE " ++ evm_id() ++ "||':native' END))) " ++
   "FROM (SELECT p.*,CASE WHEN s.name IS NULL THEN 'false' ELSE 'true' END AS chosen " ++
-  "FROM profiles p LEFT JOIN selected s USING(chain,network,name) ORDER BY p.name)"
+  "FROM profiles p LEFT JOIN selected s USING(chain,network,name) " ++ scope ++ " ORDER BY p.name)"
 
 # SQLite keeps the first column name and suffixes duplicates, so old rows alone use the fallback.
 def saved(table: String) -> String:

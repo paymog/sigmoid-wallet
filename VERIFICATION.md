@@ -10,6 +10,12 @@
 
 The [checker](.github/check-capabilities.py) compares network pairs with the wallet and README. It checks dispatch words, including new `import-` and `prepare` routes, and validates evidence names. Review the mode list when adding a route with another naming pattern. `proved` covers only the cited pure decision. Offline review concerns the signing preimage, not the signature provider. Recovery covers discovery or the public snapshot, not local records. Policy applies only to enrolled software signers. Hardware review depends on the device. `none` means no guarantee.
 
+## Local agent access
+
+**P** [Soundness](wallet/mcp-proof.bend) (`sound`) covers every decoded tool name, argument value and grant. A list gets only the grant. Each accepted read carries a granted profile from `profile`, and a status read carries the supplied `plan`. `listing`, `complete` and `payment` prove acceptance for every valid granted request, including either key order. `indistinguishable` proves that exchanging two valid out-of-scope names leaves the decision unchanged for any tool with the same argument shape and plan. `split` preserves frames and pending bytes across chunk splits. `frame` recovers every line without an embedded LF up to the limit and yields the empty error frame, never a truncated request, above it. The accepted call type has no signing, submission, reservation or write operation. That is a type restriction, not a proof of the database effects.
+
+**T** The [isolated build](release/mcp.sh) and [import check](test_results.py) exclude signing, submission and network modules. [MCP tests](test_mcp.py) use the Python SDK and raw lines. They compare reader results and check request IDs, silent notifications, profile and plan separation, malformed input, size limits and recovery after errors. A granted but missing profile gets the same reply as an out-of-scope profile. The tests also hash the database in a read-only directory. **A** SQLite enforces read-only access and transaction isolation. The local database, host and client configuration are trusted. **?** The proofs do not cover JSON decoding, SQL ownership checks, native process isolation or delivery of replies.
+
 ## Desktop app
 
 | Claim | Evidence | Limits |

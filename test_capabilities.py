@@ -27,7 +27,7 @@ class Capabilities(unittest.TestCase):
             check(self.data)
 
     def test_agent_cannot_sign(self):
-        self.data['interfaces']['agent'] = {'signs': True}
+        self.data['interfaces']['agent']['signs'] = True
         with self.assertRaisesRegex(SystemExit, 'agent'):
             check(self.data)
 

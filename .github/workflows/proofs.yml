@@ -94,7 +94,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        binary: [sigmoid, sigmoid-wallet, sigmoid-view]
+        binary: [sigmoid, sigmoid-wallet, sigmoid-view, sigmoid-mcp]
     steps:
       - *checkout
       - *bend
@@ -139,6 +139,15 @@ jobs:
           bash release/view.sh "$view"
           (cd "$view" && timeout 600 bend view.bend -o sigmoid-view)
           cp "$view/sigmoid-view" .
+      - name: Build the agent server without submission or signer commands
+        if: matrix.binary == 'sigmoid-mcp'
+        run: |
+          ulimit -s 6144
+          mcp="$RUNNER_TEMP/mcp"
+          mkdir -p "$mcp"
+          bash release/mcp.sh "$mcp"
+          (cd "$mcp" && timeout 300 bend mcp.bend -o sigmoid-mcp)
+          cp "$mcp/sigmoid-mcp" .
       - uses: actions/upload-artifact@v7
         with:
           name: test-${{ matrix.binary }}
@@ -208,7 +217,7 @@ jobs:
         name: Install verified builds and offline dependencies
         run: |
           cd "$RUNNER_TEMP/tests"
-          install sigmoid sigmoid-wallet sigmoid-view usage-check gate-check "$GITHUB_WORKSPACE/"
+          install sigmoid sigmoid-wallet sigmoid-view sigmoid-mcp usage-check gate-check "$GITHUB_WORKSPACE/"
           python3 -m venv "$RUNNER_TEMP/references"
           "$RUNNER_TEMP/references/bin/pip" install --no-index --find-links=wheels -r "$GITHUB_WORKSPACE/requirements-test.txt"
           echo "$RUNNER_TEMP/references/bin" >> "$GITHUB_PATH"

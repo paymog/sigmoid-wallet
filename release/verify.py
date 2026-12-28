@@ -10,7 +10,7 @@ REPO = 'paymog/sigmoid-wallet'
 WORKFLOW = f'https://github.com/{REPO}/.github/workflows/release.yml@refs/heads/main'
 ISSUER = 'https://token.actions.githubusercontent.com'
 ROOT = Path(__file__).with_name('trusted_root.json')
-BINARIES = ('sigmoid', 'sigmoid-wallet', 'sigmoid-view')
+BINARIES = ('sigmoid', 'sigmoid-wallet', 'sigmoid-view', 'sigmoid-mcp')
 
 
 def provenance(directory, tag, revision):
