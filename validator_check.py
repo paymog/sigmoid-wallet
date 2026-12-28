@@ -164,7 +164,9 @@ class Validator(unittest.TestCase):
                 expected[row['owner'], row['mint']] = (before.get(row['accountIndex'], 0),
                                                        int(row['uiTokenAmount']['amount']))
         else:
-            expected[keys[1], None] = (meta['preBalances'][1], meta['postBalances'][1])
+            writable = len(keys) - receipt['transaction']['message']['header']['numReadonlyUnsignedAccounts']
+            for i in range(1, writable):
+                expected[keys[i], None] = (meta['preBalances'][i], meta['postBalances'][i])
         for change in report['changes']:
             a, b = expected.pop((change['account'], change['asset']['id']))
             self.assertEqual(change['role'], 'sender' if change['account'] == payer else 'recipient')
@@ -221,6 +223,34 @@ class Validator(unittest.TestCase):
         self.assertEqual(submitted.returncode, 0, submitted.stderr)
         self.until(lambda: self.rpc('getTokenAccountBalance', str(ata(new_owner)), {'commitment': 'finalized'})['value']['amount'] == '7')
         self.compare(preview, submitted.stdout.decode().split()[0])
+
+    def test_batch(self):
+        block = self.ok('sol-sync', 'payer', self.port, '10').splitlines()[1].split()[-1]
+        keys = [Keypair().pubkey(), Keypair().pubkey()]
+        csv = self.root / 'payments.csv'
+        csv.write_text(f'address,amount,reference\n{keys[0]},0.002,a\n{keys[1]},0.003,b\n{keys[0]},0.002,c\n')
+        packet = self.ok('sol-prepare', 'payer', self.port, 'batch', '--batch', str(csv), '5002', block,
+                         '--compute-unit-limit', '200000', '--compute-unit-price', '6')
+        preview = self.preview('batch')
+        self.assertEqual({c['account']: c['delta'] for c in preview['changes']},
+                         {str(PAYER): '-7000000', str(keys[0]): '4000000', str(keys[1]): '3000000'})
+        signed = invoke(['sol', 'sign', '--network', 'devnet', '--blockhash', block], packet.encode())
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        tx = Transaction.from_bytes(base64.b64decode(signed.stdout))
+        tx.verify()
+        signature = str(tx.signatures[0])
+        self.assertNotEqual(self.submit('batch', signed.stdout).returncode, 0)  # bridge drops the first reply
+        self.assertEqual(self.sends[0]['result'], signature)
+        self.until(lambda: (self.rpc('getSignatureStatuses', [signature])['value'][0] or {}).get('confirmationStatus') == 'finalized')
+        self.assertEqual(self.ok('sol-status', 'batch', self.port), signature + ' finalized')
+        self.assertEqual(self.submit('batch', signed.stdout).stdout.decode().strip(), signature + ' finalized')
+        self.assertEqual(len(self.sends), 1)
+        self.compare(preview, signature)
+        for key, value in zip(keys, [4000000, 3000000]):
+            self.assertEqual(self.rpc('getBalance', str(key), {'commitment': 'finalized'})['value'], value)
+        receipt = json.loads(self.ok('reconcile', 'batch'))['result']
+        self.assertEqual([(r['reference'], r['state']) for r in receipt['rows']],
+                         [(label, 'finalized') for label in 'abc'])
 
     def test_lifecycle(self):
         signed, _ = self.prepare('rent')

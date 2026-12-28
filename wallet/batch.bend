@@ -1,4 +1,7 @@
 import Base
+import ./scale.bend as Scale
+import ../sol/build.bend as B
+import ../sol/message.bend as M
 import ./account.bend as Account
 import ./payment.bend as P
 import ./ledger.bend as Ledger
@@ -10,8 +13,12 @@ import ../amount-word.bend as W
 import ../spend/rules.bend as Rules
 import bend-kit-int@0.2.0.0/int.bend as Int
 
+type Asset is Data:
+  Bitcoin{}
+  Solana{}
+
 type Row is Data:
-  Row{number: Nat, address: String, label: String, out: Tx.TxOut}
+  Row{number: Nat, address: String, label: String, value: Int.U64, payload: List<&2, Nat>}
 
 def Rows() -> Data: List<&2, Row>
 def Lines() -> Data: List<&2, String>
@@ -25,7 +32,12 @@ def Checked() -> Data: Result<&2, &2, String, Next>
 def outputs(rows: Rows) -> List<&2, Tx.TxOut>:
   match rows:
     case Nil{}: []
-    case Row{_, _, _, out} <> tail: out <> outputs(tail)
+    case Row{_, _, _, value, script} <> tail: Tx.TxOut{P.halves(value), script} <> outputs(tail)
+
+def transfers(rows: Rows) -> B.Rows:
+  match rows:
+    case Nil{}: []
+    case Row{_, _, _, value, key} <> tail: M.Transfer{key, B.little(value)} <> transfers(tail)
 
 def Bytes() -> Data: List<&2, Nat>
 
@@ -62,19 +74,19 @@ def printable(c: Char) -> Bool:
   Chr{+n} = c
   U32.is_le(32, n) && U32.is_le(n, 126) && Bool.not(U32.is_eq(n, 34))
 
-def duplicate(seen: Rows, +address: String, +v: Tx.Sats, +label: String) -> Maybe<&2, Nat>:
+def duplicate(seen: Rows, +address: String, +v: Int.U64, +label: String) -> Maybe<&2, Nat>:
   match seen:
     case Nil{}: None{}
-    case Row{n, a, +ref, Tx.TxOut{other, _}} <> rest:
-      conflict = String.eq(address, a) && Int.U64.is_eq(I.amount(v), I.amount(other)) &&
+    case Row{n, a, +ref, other, _} <> rest:
+      conflict = String.eq(address, a) && Int.U64.is_eq(v, other) &&
         (String.is_empty(label) || String.is_empty(ref) || String.eq(label, ref))
       Bool.pick(Unit -> Maybe<&2, Nat>, conflict, _ => Some{n}, _ => duplicate(rest, address, v, label))(Unit{})
 
-def checked(dust: Bool, duplicate_row: Maybe<&2, Nat>, sum: Maybe<&2, Int.U64>, row: Row) -> Checked:
+def checked(dust: Bool, duplicate_row: Maybe<&2, Nat>, sum: Maybe<&2, Int.U64>, row: Row, overflow: String) -> Checked:
   match dust duplicate_row sum:
     case False{} _ _: Fail{"zero or dust amount"}
     case _ Some{n} _: Fail{"duplicate payment with row " ++ Nat.show(n)}
-    case _ _ None{}: Fail{"total exceeds Bitcoin supply"}
+    case _ _ None{}: Fail{overflow}
     case True{} None{} Some{total}: Done{Next{row, total}}
 
 def recipient(account: Maybe<&2, Account.Account>, value: Amount, +label: String, n: Nat, seen: Rows, sum: Int.U64) -> Checked:
@@ -83,18 +95,43 @@ def recipient(account: Maybe<&2, Account.Account>, value: Amount, +label: String
     case _ None{}: Fail{"invalid BTC decimal or amount exceeds Bitcoin supply"}
     case Some{Account.Account{_, _, +address, kind, script}} Some{+v}:
       +sats = I.amount(v)
-      checked(Int.U64.is_le(P.dust(String.eq(kind, "P2TR")), sats), duplicate(seen, address, v, label), Ledger.add(sum, sats), Row{n, address, label, Tx.TxOut{v, script}})
+      checked(Int.U64.is_le(P.dust(String.eq(kind, "P2TR")), sats), duplicate(seen, address, sats, label), Ledger.add(sum, sats), Row{n, address, label, sats, script}, "total exceeds Bitcoin supply")
 
-def fields(xs: Lines, network: String, n: Nat, seen: Rows, sum: Int.U64) -> Checked:
+def lamports(+parts: Lines) -> Maybe<&2, Int.U64>:
+  match parts:
+    case +whole <> _:
+      do Maybe<&2, Int.U64>:
+        +text : String <- Scale.parse(9n, parts)
+        +n : Int.U64 <- Int.U64.read(text)
+        Bool.pick(Maybe<&2, Int.U64>, Rules.decimal_text(whole) && String.eq(Int.U64.show(n), text), Some{n}, None{})
+    case _: None{}
+
+def plus(a: Int.U64, b: Int.U64) -> Maybe<&2, Int.U64>:
+  match a b:
+    case Int.U64{x} Int.U64{y}: Maybe.map(&2, Word(64n), Int.U64, w => Int.U64{w}, B.add(x, Some{y}))
+
+def solana(account: Maybe<&2, Account.Account>, value: Maybe<&2, Int.U64>, +label: String, n: Nat, seen: Rows, sum: Int.U64) -> Checked:
+  match account value:
+    case None{} _: Fail{"invalid Solana address"}
+    case _ None{}: Fail{"invalid SOL decimal or amount exceeds 64 bits"}
+    case Some{Account.Account{_, _, +address, _, key}} Some{+v}:
+      checked(Bool.not(Int.U64.is_zero(v)), duplicate(seen, address, v, label), plus(sum, v), Row{n, address, label, v, key}, "total exceeds 64 bits")
+
+def payment(asset: Asset, network: String, address: String, text: String, label: String, n: Nat, seen: Rows, sum: Int.U64) -> Checked:
+  match asset:
+    case Bitcoin{}: recipient(Account.inspect("btc", network, address), amount(String.split(text, '.')), label, n, seen, sum)
+    case Solana{}: solana(Account.inspect("sol", network, address), lamports(String.split(text, '.')), label, n, seen, sum)
+
+def fields(xs: Lines, asset: Asset, network: String, n: Nat, seen: Rows, sum: Int.U64) -> Checked:
   match xs:
     case [address, text, +label]:
       good = Nat.is_le(String.length(label), 64n) && Rules.all(printable, label)
-      Bool.pick(Unit -> Checked, good, _ => recipient(Account.inspect("btc", network, address), amount(String.split(text, '.')), label, n, seen, sum), _ => Fail{"invalid reference"})(Unit{})
+      Bool.pick(Unit -> Checked, good, _ => payment(asset, network, address, text, label, n, seen, sum), _ => Fail{"invalid reference"})(Unit{})
     case _: Fail{"expected address,amount,reference"}
 
-def check(+line: String, network: String, +n: Nat, seen: Rows, sum: Int.U64) -> Checked:
+def check(+line: String, asset: Asset, network: String, +n: Nat, seen: Rows, sum: Int.U64) -> Checked:
   ok = Nat.is_le(n, 129n) && Nat.is_le(String.length(line), 173n)
-  Bool.pick(Unit -> Checked, ok, _ => fields(String.split(line, ','), network, n, seen, sum), _ => Fail{"row or batch too long"})(Unit{})
+  Bool.pick(Unit -> Checked, ok, _ => fields(String.split(line, ','), asset, network, n, seen, sum), _ => Fail{"row or batch too long"})(Unit{})
 
 def cons(row: Row, result: Parsed) -> Parsed:
   match result:
@@ -106,11 +143,11 @@ def step(result: Checked, n: Nat, next: Row -> Int.U64 -> Parsed) -> Parsed:
     case Fail{error}: Fail{"Row " ++ Nat.show(n) ++ ": " ++ error}
     case Done{Next{+row, sum}}: cons(row, next(row, sum))
 
-def scan(xs: Lines, +network: String, +n: Nat, +seen: Rows, sum: Int.U64) -> Parsed:
+def scan(xs: Lines, +asset: Asset, +network: String, +n: Nat, +seen: Rows, sum: Int.U64) -> Parsed:
   match xs:
     case Nil{}: Done{[]}
     case line <> rest:
-      step(check(line, network, n, seen, sum), n, row => total => scan(rest, network, 1n+n, row <> seen, total))
+      step(check(line, asset, network, n, seen, sum), n, row => total => scan(rest, asset, network, 1n+n, row <> seen, total))
 
 def crlf(line: String, parts: Lines) -> String:
   match parts:
@@ -131,10 +168,10 @@ def header(xs: Lines) -> Maybe<&2, Lines>:
 
 def lines(text: String) -> Maybe<&2, Lines>: header(normalize(String.lines(text)))
 
-def start(xs: Maybe<&2, Lines>, network: String) -> Parsed:
+def start(xs: Maybe<&2, Lines>, asset: Asset, network: String) -> Parsed:
   match xs:
-    case Some{first <> rest}: scan(first <> rest, network, 2n, [], Int.U64.from_u32(0))
+    case Some{first <> rest}: scan(first <> rest, asset, network, 2n, [], Int.U64.from_u32(0))
     case Some{Nil{}}: Fail{"Row 2: missing payment"}
     case None{}: Fail{"Row 1: expected address,amount,reference"}
 
-def parse(text: String, network: String) -> Parsed: start(lines(text), network)
+def parse(text: String, asset: Asset, network: String) -> Parsed: start(lines(text), asset, network)

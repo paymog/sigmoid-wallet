@@ -1,4 +1,7 @@
 import Base
+import ./batch.bend as Batch
+import ./batch-file.bend as Csv
+import ../sol/policy.bend as P
 import ../sol/shape.bend as H
 import ./rpc.bend as Rpc
 import ./core.bend as Core
@@ -95,6 +98,44 @@ def save(+db: U32, id: String, name: String, +network: String, address: String, 
     IO.print_err("Review on " ++ network ++ " with --blockhash " ++ hash)
     IO.print(raw)
 
+def transfer_rows(pair: Batch.Rows & String) -> IO(B.Rows & String):
+  (rows, csv) = pair
+  IO.pure(B.Rows & String, (Batch.transfers(rows), csv))
+
+def request(recipient: String, value: String, network: String) -> IO(B.Rows & String):
+  match recipient:
+    case "--batch":
+      do IO<B.Rows & String>:
+        pair : Batch.Rows & String <- Csv.load(value, Batch.Solana{}, network)
+        transfer_rows(pair)
+    case dest:
+      do IO<B.Rows & String>:
+        key : B.Bytes <- S.fixed(dest, 32n)
+        amount : Int.U64 <- S.amount(value)
+        return ([M.Transfer{key, B.little(amount)}], "")
+
+def save_batch(csv: String, db: U32, id: String) -> IO(Unit):
+  match csv:
+    case "": IO.pure(Unit, Unit{})
+    case text: Csv.save(db, id, text, "")
+
+def prepare(pair: B.Rows & String, +db: U32, +id: String, name: String, +network: String, +address: String,
+    +hash: String, +expiry: String, +cap: String, +b: H.Budget, port: String) -> IO(Unit):
+  (+rows, csv) = pair
+  do IO<Unit>:
+    payer : B.Bytes <- S.fixed(address, 32n)
+    block : B.Bytes <- S.fixed(hash, 32n)
+    +message : B.Bytes <- Input.accepted(B.Bytes, P.prepare("sol:" ++ network, payer, rows, block, b))
+    amount : Word(64n) <- Input.require(Word(64n), B.total(rows), "SOL total overflow")
+    +node : Core.Node <- S.connect(network, port)
+    +encoded : String = D.base64_encode(message)
+    +raw : String = D.base64_encode(B.unsigned(message))
+    budget(db, node, address, encoded, Some{Int.U64{amount}}, cap, H.Existing{}, b)
+    simulate(db, node, raw)
+    live(node, hash, expiry)
+    save_batch(csv, db, id)
+    save(db, id, name, network, address, hash, expiry, encoded, raw, cap)
+
 def run(args: List<String>, file: String) -> IO(Unit):
   match args:
     case +name <> port <> +id <> recipient <> value <> +cap <> +hash <> rest:
@@ -105,19 +146,7 @@ def run(args: List<String>, file: String) -> IO(Unit):
         +network : String <- Store.scalar(db, "SELECT network FROM profiles WHERE name=? AND chain='sol'", [name])
         +address : String <- Store.scalar(db, "SELECT address FROM profiles WHERE name=?", [name])
         +expiry : String <- Store.scalar(db, "SELECT expiry FROM sol_accounts WHERE name=? AND hash=?", [name, hash])
-        +payer : B.Bytes <- S.fixed(address, 32n)
-        dest : B.Bytes <- S.fixed(recipient, 32n)
-        block : B.Bytes <- S.fixed(hash, 32n)
-        +amount : Int.U64 <- S.amount(value)
-        +layout : H.Native = H.native(b, payer, dest, block, amount)
-        _ : M.Request <- Input.accepted(M.Request, M.prepare(H.plain(layout), payer))
-        +message : B.Bytes = H.extended(layout)
-        +node : Core.Node <- S.connect(network, port)
-        +encoded : String = D.base64_encode(message)
-        +raw : String = D.base64_encode(B.unsigned(message))
-        budget(db, node, address, encoded, Some{amount}, cap, H.Existing{}, b)
-        simulate(db, node, raw)
-        live(node, hash, expiry)
-        save(db, id, name, network, address, hash, expiry, encoded, raw, cap)
+        pair : B.Rows & String <- request(recipient, value, network)
+        prepare(pair, db, id, name, network, address, hash, expiry, cap, b, port)
     case _:
-      IO.die(Unit, 2, "Expected NAME PORT PLAN RECIPIENT LAMPORTS FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")
+      IO.die(Unit, 2, "Expected NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")

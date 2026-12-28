@@ -1,4 +1,9 @@
 import Base
+import ../sol/address.bend as Address
+import ../sol/build.bend as Sol
+import ../sol/policy.bend as S
+import ../sol/shape.bend as H
+import ../sol/message.bend as M
 import ./batch.bend as B
 import ./identity.bend as Identity
 import ./plan.bend as Plan
@@ -21,12 +26,17 @@ def rows(result: B.Parsed) -> IO(B.Rows):
     case Done{xs}: IO.pure(B.Rows, xs)
     case Fail{error}: R.fail(B.Rows, "reconcile", "storage", error)
 
-def render(xs: B.Rows, +index: Nat, sep: String) -> String:
+def detail(sol: Bool, value: String, index: String, state: String) -> String:
+  match sol:
+    case False{}: ",\"sats\":" ++ R.quote(value) ++ ",\"output_index\":" ++ R.quote(index)
+    case True{}: ",\"lamports\":" ++ R.quote(value) ++ ",\"instruction_index\":" ++ R.quote(index) ++ ",\"state\":" ++ R.quote(state)
+
+def render(xs: B.Rows, +index: Nat, sep: String, +sol: Bool, +state: String) -> String:
   match xs:
     case Nil{}: ""
-    case B.Row{n, address, label, Tx.TxOut{value, _}} <> tail:
+    case B.Row{n, address, label, value, _} <> tail:
       sep ++ "{\"row\":" ++ R.quote(Nat.show(n)) ++ ",\"reference\":" ++ R.quote(label) ++ ",\"address\":" ++ R.quote(address) ++
-        ",\"sats\":" ++ R.quote(Int.U64.show(I.amount(value))) ++ ",\"output_index\":" ++ R.quote(Nat.show(index)) ++ "}" ++ render(tail, 1n+index, ",")
+        detail(sol, Int.U64.show(value), Nat.show(index), state) ++ "}" ++ render(tail, 1n+index, ",", sol, state)
 
 def inputs(maps: List<&2, List<&2, P.Entry>>) -> Maybe<&2, List<&2, Tx.TxOut>>:
   match maps:
@@ -42,12 +52,11 @@ def fee(psbt: P.Psbt, tx: Tx.Tx) -> Maybe<&2, Int.U64>:
     sent : Int.U64 <- I.total(outs)
     I.fee(paid, sent)
 
-def show(+db: U32, +id: String, saved: Plan.Saved) -> IO(String):
+def bitcoin(+db: U32, +id: String, saved: Plan.Saved, csv: String) -> IO(String):
   Plan.Saved{family, _, state, Identity.Plan{_, +network, _, _, encoded}, _, _, _} = saved
   do IO<String>:
     R.require(String.eq(family, "bitcoin"), "reconcile", "unsupported", "Expected a Bitcoin plan")
-    csv : String <- R.scalar(db, "reconcile", "SELECT csv FROM batches WHERE plan=? AND length(CAST(csv AS BLOB))<=24576", [id])
-    +items : B.Rows <- rows(B.parse(csv, network))
+    +items : B.Rows <- rows(B.parse(csv, B.Bitcoin{}, network))
     extra : String <- R.scalar(db, "reconcile", "SELECT change_hex FROM batches WHERE plan=?", [id])
     change : B.Bytes <- require(B.Bytes, Decode.hex(extra), "Invalid saved change")
     +psbt : P.Psbt <- require(P.Psbt, P.parse.base64(encoded), "Invalid saved PSBT")
@@ -59,14 +68,59 @@ def show(+db: U32, +id: String, saved: Plan.Saved) -> IO(String):
     limit : Int.U64 <- require(Int.U64, Payment.sats(cap), "Invalid fee cap")
     R.require(Int.U64.is_le(cost, limit), "reconcile", "storage", "Fee above cap")
     return "{\"name\":" ++ R.quote(id) ++ ",\"network\":" ++ R.quote(network) ++ Plan.facts(state) ++ ",\"total\":" ++ R.quote(Int.U64.show(total)) ++
-      ",\"fee\":" ++ R.quote(Int.U64.show(cost)) ++ ",\"cap\":" ++ R.quote(cap) ++ ",\"rows\":[" ++ render(items, 0n, "") ++ "]}"
+      ",\"fee\":" ++ R.quote(Int.U64.show(cost)) ++ ",\"cap\":" ++ R.quote(cap) ++ ",\"rows\":[" ++ render(items, 0n, "", False{}, "") ++ "]}"
+
+def packet(result: Result<&2, &2, String, S.Input>) -> IO(Sol.Bytes):
+  match result:
+    case Done{S.Packet{False{}, msg}}: IO.pure(Sol.Bytes, msg)
+    case _: R.fail(Sol.Bytes, "reconcile", "storage", "Invalid saved SOL transaction")
+
+def budget(result: S.Decision, +rows: Sol.Rows) -> IO(H.Budget):
+  match result:
+    case Done{S.Accepted{_, _, S.NativeLines{_, actual, b}, _}}:
+      do IO<H.Budget>:
+        R.require(S.same_rows(actual, rows), "reconcile", "storage", "Batch and SOL transfers differ")
+        return b
+    case _: R.fail(H.Budget, "reconcile", "storage", "Invalid SOL message")
+
+def cost(fees: H.Fees) -> String:
+  H.Fees{_, _, total} = fees
+  Int.Int.show(256n, False{}, 10, total)
+
+def receipt(db: U32, +id: String, network: String, +state: String, items: B.Rows, total: Word(64n), +b: H.Budget) -> IO(String):
+  do IO<String>:
+    bill : H.Fees <- require(H.Fees, H.fees(H.Existing{}, b), "Invalid fee")
+    +fee : String = cost(bill)
+    +cap : String <- R.scalar(db, "reconcile", "SELECT fee_cap FROM sol_plans WHERE id=?", [id])
+    +limit : Int.U64 <- require(Int.U64, Int.U64.read(cap), "Invalid fee cap")
+    charged : Int.U64 <- require(Int.U64, Int.U64.read(fee), "Fee overflow")
+    R.require(String.eq(cap, Int.U64.show(limit)) && Int.U64.is_le(charged, limit), "reconcile", "storage", "Invalid or exceeded fee cap")
+    return "{\"name\":" ++ R.quote(id) ++ ",\"network\":" ++ R.quote(network) ++ Plan.facts(state) ++ ",\"total\":" ++ R.quote(Int.U64.show(Int.U64{total})) ++
+      ",\"fee\":" ++ R.quote(fee) ++ ",\"cap\":" ++ R.quote(cap) ++ ",\"rows\":[" ++ render(items, H.count(b), "", True{}, state) ++ "]}"
+
+def solana(+db: U32, +id: String, +network: String, +state: String, payer: String, hash: String, encoded: String, csv: String) -> IO(String):
+  do IO<String>:
+    +items : B.Rows <- rows(B.parse(csv, B.Solana{}, network))
+    +xs : Sol.Rows = B.transfers(items)
+    +msg : Sol.Bytes <- packet(S.packet(encoded))
+    key : Sol.Bytes <- require(Sol.Bytes, Address.decode(payer), "Invalid SOL payer")
+    R.require(String.eq(M.recent_hash(msg), hash), "reconcile", "storage", "Blockhash differs from plan")
+    +b : H.Budget <- budget(S.decide(S.Sol{}, "sol:" ++ network, msg, key), xs)
+    total : Word(64n) <- require(Word(64n), Sol.total(xs), "Invalid total")
+    receipt(db, id, network, state, items, total, b)
+
+def show(+db: U32, +id: String, +saved: Plan.Saved, +csv: String) -> IO(String):
+  Plan.Saved{family, _, state, Identity.Plan{_, network, payer, _, encoded}, _, hash, _} = saved
+  Bool.pick(Unit -> IO(String), String.eq(family, "solana"),
+    _ => solana(db, id, network, state, payer, hash, encoded, csv), _ => bitcoin(db, id, saved, csv))(Unit{})
 
 def read(+db: U32, +id: String) -> IO(String):
   do IO<String>:
     saved : Plan.Saved <- Plan.load(db, "reconcile", id)
     exists : Bool <- R.present(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, "reconcile", "batches", "plan=?", [id])
     R.require(exists, "reconcile", "not_found", "No batch for this plan")
-    show(db, id, saved)
+    csv : String <- R.scalar(db, "reconcile", "SELECT csv FROM batches WHERE plan=? AND length(CAST(csv AS BLOB))<=24576", [id])
+    show(db, id, saved, csv)
 
 def run(file: String, +id: String) -> IO(Unit):
   do IO<Unit>:

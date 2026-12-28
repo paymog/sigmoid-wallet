@@ -1,4 +1,5 @@
 import Base
+import ../sol/policy.bend as Policy
 import ./sol-net.bend as Net
 import ./preview-binding.bend as P
 import ./sol-budget.bend as Budget
@@ -22,27 +23,23 @@ import bend-kit-json@0.7.3.3/json.bend as Json
 import ./preview-store.bend as PreviewStore
 
 type Payment is Data:
-  Native{dest: String, value: Int.U64}
+  Native{keys: B.Keys, rows: B.Rows, value: Int.U64}
   Token{source: String, dest: String, mint: String, owner: String, decimals: Nat, create: Bool, value: Int.U64}
-
-def native_budget(layout: Maybe<&2, H.Native>) -> H.Budget:
-  match layout:
-    case Some{H.Layout{_, _, _, _, _, b, _, _}}: b
-    case None{}: H.Default{}
 
 def token_payment(t: T.Transfer, fields: H.Fields) -> Payment & H.Budget:
   T.Checked{_, source, dest, mint, owner, _, units, scale} = t
   H.Fields{_, _, _, c, b} = fields
   (Token{M.address(source), M.address(dest), M.address(mint), M.address(owner), scale, H.creates(c), M.amount.word(units)}, b)
 
-def native_payment(+layout: H.Native, msg: B.Bytes, payer: B.Bytes, dest: B.Bytes, +units: B.Bytes) -> IO(Payment & H.Budget):
-  H.Layout{_, _, _, _, _, b, _, _} = layout
-  do IO<Payment & H.Budget>:
-    Input.check(M.same(msg, H.extended(layout)) && Bool.not(Int.U64.is_zero(M.amount.word(units))), "Invalid SOL plan")
-    _ : M.Request <- Input.accepted(M.Request, M.prepare(H.plain(layout), payer))
-    return (Native{M.address(dest), M.amount.word(units)}, b)
+def native_payment(accepted: Policy.Accepted) -> IO(Payment & H.Budget):
+  match accepted:
+    case Policy.Accepted{_, _, Policy.NativeLines{_, +rows, b}, _}:
+      do IO<Payment & H.Budget>:
+        total : Word(64n) <- Input.require(Word(64n), B.total(rows), "SOL total overflow")
+        return (Native{B.recipients(rows), rows, Int.U64{total}}, b)
+    case _: IO.die(Payment & H.Budget, 1, "Invalid SOL plan")
 
-def payment(token: Bool, +msg: B.Bytes, +payer: B.Bytes, block: B.Bytes) -> IO(Payment & H.Budget):
+def payment(token: Bool, +msg: B.Bytes, +payer: B.Bytes) -> IO(Payment & H.Budget):
   match token:
     case True{}:
       do IO<Payment & H.Budget>:
@@ -50,20 +47,24 @@ def payment(token: Bool, +msg: B.Bytes, +payer: B.Bytes, block: B.Bytes) -> IO(P
         t : T.Transfer <- Spl.reconstruct(fields, msg)
         return token_payment(t, fields)
     case False{}:
-      +dest = T.key(msg, 36n)
-      +units = List.drop(&2, Nat, msg, Nat.sub(List.length(&2, Nat, msg), 8n))
-      layout = H.native(native_budget(H.layout(msg)), payer, dest, block, M.amount.word(units))
-      native_payment(layout, msg, payer, dest, units)
+      do IO<Payment & H.Budget>:
+        accepted : Policy.Accepted <- Input.accepted(Policy.Accepted, Policy.decide(Policy.Sol{}, "", msg, payer))
+        native_payment(accepted)
+
+def destinations(keys: B.Keys) -> List<&1, Json.Val>:
+  match keys:
+    case Nil{}: []
+    case key <> rest: W.string(M.address(key)) <> destinations(rest)
 
 
 def addresses(p: Payment, payer: String) -> Json.Val:
   match p:
-    case Native{dest, _}: Json.Arr{[W.string(payer), W.string(dest)]}
+    case Native{keys, _, _}: Json.Arr{W.string(payer) <> destinations(keys)}
     case Token{src, dest, _, _, _, _, _}: Json.Arr{[W.string(payer), W.string(src), W.string(dest)]}
 
 def count(p: Payment) -> String:
   match p:
-    case Native{_, _}: "2"
+    case Native{keys, _, _}: Nat.show(1n+List.length(&2, B.Bytes, keys))
     case _: "3"
 
 def amount(+s: String) -> Maybe<&2, Int.U64>:
@@ -146,13 +147,27 @@ def tokens(db: U32, list: String, index: String, mint: String, owner: String, ab
     raw : String <- Store.scalar(db, "SELECT CASE WHEN a='null' THEN 'null' WHEN a->'owner'=json_quote(?3) AND a->'space'='165' AND json_array_length(a,'$.data')=2 AND a->>'$.data[1]'='base64' AND json_type(a,'$.data[0]')='text' AND length(a->'$.data[0]')=222 THEN a->>'$.data[0]' ELSE '' END FROM (SELECT ?1->('$['||?2||']') a)", [list, index, Asset.program()])
     return decode_token(raw, mint, owner, absent)
 
+# Simulation reports a final balance per account, including all repeated transfers.
+def credit(rows: B.Rows, +dest: B.Bytes) -> Int.U64:
+  match rows:
+    case Nil{}: Int.U64.from_u32(0)
+    case M.Transfer{key, le} <> tail:
+      amount = Bool.pick(Int.U64, M.same(key, dest), M.amount.word(le), Int.U64.from_u32(0))
+      Int.U64.add(amount, credit(tail, dest))
+
+def balances(keys: B.Keys, +rows: B.Rows, +index: Nat, +db: U32, +before: String, +after: String) -> IO(Rows):
+  match keys:
+    case Nil{}: IO.pure(Rows, Rows{"", ""})
+    case +key <> tail:
+      do IO<Rows>:
+        +a : Maybe<&2, Int.U64> <- lamports(db, before, Nat.show(index), True{})
+        b : Maybe<&2, Int.U64> <- lamports(db, after, Nat.show(index), False{})
+        rest : Rows <- balances(tail, rows, 1n+index, db, before, after)
+        return row(a, Net.transfer(a, b, credit(rows, key)), M.address(key), sol(), "recipient", "Could not verify the recipient balance.", rest)
+
 def recipients(p: Payment, +db: U32, +payer: String, +before: String, +after: String) -> IO(Rows):
   match p:
-    case Native{+dest, units}:
-      do IO<Rows>:
-        +a : Maybe<&2, Int.U64> <- lamports(db, before, "1", True{})
-        b : Maybe<&2, Int.U64> <- lamports(db, after, "1", False{})
-        return row(a, Net.transfer(a, b, units), dest, sol(), "recipient", "Could not verify the recipient balance.", Rows{"", ""})
+    case Native{keys, rows, _}: balances(keys, rows, 1n, db, before, after)
     case Token{_, _, +mint, +owner, scale, create, +units}:
       +asset = "{\"kind\":\"token\",\"id\":\"" ++ mint ++ "\",\"decimals\":" ++ Nat.show(scale) ++ "}"
       do IO<Rows>:
@@ -170,7 +185,7 @@ def rent(value: Maybe<&2, Int.U64>) -> Maybe<&2, Int.U64>:
 
 def debit(p: Payment, +db: U32, before: String, after: String) -> IO(Maybe<&2, Int.U64>):
   match p:
-    case Native{_, units}: IO.pure(Maybe<&2, Int.U64>, Some{units})
+    case Native{_, _, units}: IO.pure(Maybe<&2, Int.U64>, Some{units})
     case Token{_, _, _, _, _, True{}, _}:
       do IO<Maybe<&2, Int.U64>>:
         created : String <- Store.scalar(db, "SELECT CASE WHEN ?1->'$[2]'='null' THEN coalesce(?2->'$[2].lamports','') ELSE '0' END", [before, after])
@@ -253,9 +268,9 @@ def run(file: String, +id: String, port: String) -> IO(Unit):
     +message : String = String.drop(saved, Bool.pick(Nat, token, 4n, 0n))
     +msg : B.Bytes <- Input.require(B.Bytes, D.base64(message), "Invalid saved message")
     +key : B.Bytes <- S.fixed(payer, 32n)
-    block : B.Bytes <- S.fixed(hash, 32n)
+    _ : B.Bytes <- S.fixed(hash, 32n)
     Input.check(M.same(T.key(msg, 4n), key) && String.eq(M.recent_hash(msg), hash), "Invalid saved payer or blockhash")
-    plan : Payment & H.Budget <- payment(token, msg, key, block)
+    plan : Payment & H.Budget <- payment(token, msg, key)
     snapshot : PreviewStore.Snapshot <- PreviewStore.capture(db, id)
     node : Core.Node <- S.connect(network, port)
     output : String <- run_plan(plan, db, node, id, payer, message, D.base64_encode(B.unsigned(msg)), expiry)

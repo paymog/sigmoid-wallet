@@ -8,6 +8,7 @@ import tempfile
 from threading import Thread
 import unittest
 
+from solders.compute_budget import set_compute_unit_limit, set_compute_unit_price
 from solders.hash import Hash
 from solders.message import Message
 from solders.pubkey import Pubkey
@@ -170,6 +171,102 @@ class Solana(unittest.TestCase):
         self.assertEqual(tx.message, message)
         tx.verify()
         return signed.stdout
+
+    def batch(self, name, rows, priority=False, cap='5002'):
+        csv = self.root / 'batch.csv'
+        csv.write_bytes(('address,amount,reference\r\n' + ''.join(
+            f'{dest},{amount},{label}\r\n' for dest, amount, label in rows)).encode())
+        options = ['--compute-unit-limit', '200000', '--compute-unit-price', '6'] if priority else []
+        return wallet(*self.args, 'sol-prepare', 'payer', self.port, name, '--batch', str(csv), cap, BLOCK, *options)
+
+    def test_batches(self):
+        self.create('batches')
+        self.assertEqual(self.sync().returncode, 0)
+        keys = [Pubkey.from_bytes(bytes([i])*32) for i in range(22, 0, -1)]
+        for name, dests, priced in [('one', keys[:1], False), ('several', keys[:4], True),
+                                    ('repeat', [keys[1], keys[0], keys[1]], False),
+                                    ('maximum', keys[:21], False), ('priced', keys[:20], True),
+                                    ('shared', keys[:1]*60, False), ('priced-shared', keys[:1]*57, True)]:
+            with self.subTest(name=name):
+                amounts = [1000000 + i % 2 for i in range(len(dests))]
+                rows = [(key, f'0.{n:09d}', str(i)) for i, (key, n) in enumerate(zip(dests, amounts))]
+                result = self.batch(name, rows, priced)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                prefix = [set_compute_unit_limit(200000), set_compute_unit_price(6)] if priced else []
+                transfers = [transfer(TransferParams(from_pubkey=PAYER, to_pubkey=key, lamports=n))
+                             for key, n in zip(dests, amounts)]
+                expected = Message.new_with_blockhash(prefix + transfers, PAYER, Hash.from_string(BLOCK))
+                raw = base64.b64decode(result.stdout)
+                self.assertEqual(raw, bytes(Transaction.new_unsigned(expected)))
+                self.assertLessEqual(len(raw), 1232)
+                actual = Transaction.from_bytes(raw).message
+                self.assertEqual(actual.instructions, expected.instructions)
+                self.assertEqual(len(actual.account_keys), 2 + len(set(dests)) + int(priced))
+                saved = self.result('reconcile', name)
+                self.assertEqual(saved, json.loads(wallet(*self.args, 'reconcile', name).stdout)['result'])
+                self.assertEqual(saved['total'], str(sum(amounts)))
+                self.assertEqual(saved['fee'], '5002' if priced else '5000')
+                self.assertEqual(saved['rows'], [dict(row=str(i+2), address=str(key), lamports=str(n),
+                    state='prepared', reference=str(i), instruction_index=str(i+len(prefix)))
+                    for i, (key, n) in enumerate(zip(dests, amounts))])
+                if name in ('repeat', 'maximum', 'shared'):
+                    signed = invoke(['sol', 'sign', '--network', 'devnet', '--blockhash', BLOCK], result.stdout)
+                    self.assertEqual(signed.returncode, 0, signed.stderr)
+                    Transaction.from_bytes(base64.b64decode(signed.stdout)).verify()
+                    lines = [f'{key}  {n} lamports' for key, n in zip(dests, amounts)]
+                    self.assertIn('\n'.join(lines + [f'Total: {sum(amounts)} lamports']), signed.stderr.decode())
+        with sqlite3.connect(self.args[1]) as db:
+            db.execute("UPDATE batches SET csv=replace(csv,'0.001000001','0.001000002') WHERE plan='repeat'")
+        self.assertNotEqual(view(*self.args, 'reconcile', 'repeat').returncode, 0)
+
+    def test_batch_expiry(self):
+        self.create('expiry')
+        self.assertEqual(self.sync().returncode, 0)
+        prepared = self.batch('expires', [(OWNER, '0.01', 'one'), (OWNER, '0.02', 'two')])
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        signed = invoke(['sol', 'sign', '--network', 'devnet', '--blockhash', BLOCK], prepared.stdout)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.height += 1
+        self.server.respond = lambda method, args: (dict(value=[None]) if method == 'getSignatureStatuses'
+                                                     else self.respond(method, args))
+        cmd = [BINARY.with_name('sigmoid-wallet'), *self.args, 'sol-submit', 'expires', self.port]
+        for _ in range(2):
+            result = subprocess.run(cmd, input=signed.stdout, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(result.stdout.endswith(b' expired\n'))
+        self.assertEqual([r['state'] for r in self.result('reconcile', 'expires')['rows']], ['expired']*2)
+        self.assertNotIn('sendTransaction', [method for method, _ in self.server.calls])
+
+    def test_batch_refusals(self):
+        self.create('refusals')
+        self.assertEqual(self.sync().returncode, 0)
+        keys = [Pubkey.from_bytes(bytes([i])*32) for i in range(1, 23)]
+        first = (keys[0], '1', 'a')
+        distinct = [(key, '1', '') for key in keys]
+        repeated = [(keys[0], '1', i) for i in range(61)]
+        def refused(rows, reason, priced=False, cap='5002'):
+            proc = self.batch('invalid', rows, priced, cap)
+            self.assertNotEqual(proc.returncode, 0, rows)
+            self.assertEqual(proc.stdout, b'')
+            self.assertIn(reason, proc.stderr.decode())
+        for value in ['0.0000000001', '1.', '.1', '01', '-1', '18446744073.709551616']:
+            refused([(keys[0], value, '')], 'invalid SOL')
+        refused([first, (keys[0], '1.000000000', '')], 'duplicate payment with row 2')
+        refused([first, first], 'duplicate payment with row 2')
+        refused([(PAYER, '1', '')], 'Duplicate Solana account')
+        refused([(keys[0], '0', '')], 'zero')
+        refused([first, (keys[1], '18446744073.709551615', '')], 'total exceeds')
+        refused([(keys[1], '18446744073.709551615', '')], 'total with fee')
+        for rows, priced in [(distinct, False), (distinct[:21], True), (repeated, False), (repeated[:58], True)]:
+            refused(rows, '1232 bytes', priced)
+        refused(distinct[:2], 'exceeds cap', True, '5001')
+        self.balance = 2000005001
+        refused(distinct[:2], 'insufficient lamports', True)
+        self.balance += 1
+        self.simulation = {'err': 'InsufficientFundsForRent'}
+        refused(distinct[:2], 'simulation failed', True)
+        with sqlite3.connect(self.args[1]) as db:
+            self.assertFalse(db.execute("SELECT name FROM sqlite_master WHERE name IN ('batches','sol_plans')").fetchall())
 
     def test_prepare(self):
         for net in ('devnet', 'mainnet'):

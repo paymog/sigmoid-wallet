@@ -131,7 +131,7 @@ def Output() -> Data: Maybe<&2, Tx.TxOut>
 
 def output(account: Maybe<&2, Account.Account>, amount: B.Amount) -> Output:
   match account amount:
-    case Some{Account.Account{_, _, _, _, script}} Some{v}: Some{Tx.TxOut{v, script}}
+    case Some{Account.Account{_, _, _, _, script}} Some{v}: Some{Tx.TxOut{P.halves(I.amount(v)), script}}
     case _ _: None{}
 
 def wanted(xs: B.Lines, net: String) -> Output:
@@ -142,10 +142,10 @@ def wanted(xs: B.Lines, net: String) -> Output:
 def source(result: B.Checked, want: Output) -> Type:
   match result:
     case Fail{_}: Unit
-    case Done{B.Next{B.Row{_, _, _, out}, _}}: {Some{out} == want : Output}
+    case Done{B.Next{B.Row{_, _, _, v, script}, _}}: {Some{Tx.TxOut{P.halves(v), script}} == want : Output}
 
-def retain(+dust: Bool, +duplicate: Maybe<&2, Nat>, +total: Maybe<&2, Int.U64>, +n: Nat, +a: String, +label: String, +out: Tx.TxOut) ->
-  source(B.checked(dust, duplicate, total, B.Row{n, a, label, out}), Some{out}):
+def retain(+dust: Bool, +duplicate: Maybe<&2, Nat>, +total: Maybe<&2, Int.U64>, +n: Nat, +a: String, +label: String, +v: Int.U64, +script: B.Bytes) ->
+  source(B.checked(dust, duplicate, total, B.Row{n, a, label, v, script}, "total exceeds Bitcoin supply"), Some{Tx.TxOut{P.halves(v), script}}):
   match dust duplicate total:
     case False{} None{} None{}: Unit{}
     case False{} None{} Some{_}: Unit{}
@@ -164,7 +164,7 @@ def recipient(+account: Maybe<&2, Account.Account>, +amount: B.Amount, +label: S
     case Some{Account.Account{_, _, _, _, _}} None{}: Unit{}
     case Some{Account.Account{_, _, +a, kind, script}} Some{+v}:
       +sats = I.amount(v)
-      retain(Int.U64.is_le(P.dust(String.eq(kind, "P2TR")), sats), B.duplicate(seen, a, v, label), Ledger.add(sum, sats), n, a, label, Tx.TxOut{v, script})
+      retain(Int.U64.is_le(P.dust(String.eq(kind, "P2TR")), sats), B.duplicate(seen, a, sats, label), Ledger.add(sum, sats), n, a, label, sats, script)
 
 def selected(+ok: Bool, +check: B.Checked, +message: String, +want: Output, h: source(check, want)) ->
   source(Bool.pick(Unit -> B.Checked, ok, _ => check, _ => Fail{message})(Unit{}), want):
@@ -173,7 +173,7 @@ def selected(+ok: Bool, +check: B.Checked, +message: String, +want: Output, h: s
     case False{}: Unit{}
 
 def fields(+xs: B.Lines, +net: String, +n: Nat, +seen: B.Rows, +sum: Int.U64) ->
-  source(B.fields(xs, net, n, seen, sum), wanted(xs, net)):
+  source(B.fields(xs, B.Bitcoin{}, net, n, seen, sum), wanted(xs, net)):
   match xs:
     case [a, text, +label]:
       +account = Account.inspect("btc", net, a)
@@ -186,9 +186,9 @@ def fields(+xs: B.Lines, +net: String, +n: Nat, +seen: B.Rows, +sum: Int.U64) ->
     case _ <> _ <> _ <> _ <> _: Unit{}
 
 def sourced(+line: String, +net: String, +n: Nat, +seen: B.Rows, +sum: Int.U64) ->
-  source(B.check(line, net, n, seen, sum), wanted(String.split(line, ','), net)):
+  source(B.check(line, B.Bitcoin{}, net, n, seen, sum), wanted(String.split(line, ','), net)):
   +xs = String.split(line, ',')
-  selected(Nat.is_le(n, 129n) && Nat.is_le(String.length(line), 173n), B.fields(xs, net, n, seen, sum),
+  selected(Nat.is_le(n, 129n) && Nat.is_le(String.length(line), 173n), B.fields(xs, B.Bitcoin{}, net, n, seen, sum),
     "row or batch too long", wanted(xs, net), fields(xs, net, n, seen, sum))
 
 def require_row(result: B.Checked, want: Output, next: B.Row -> Int.U64 -> Request) -> Request:
@@ -200,7 +200,7 @@ def expected(xs: B.Lines, +net: String, +n: Nat, +seen: B.Rows, sum: Int.U64) ->
   match xs:
     case Nil{}: Some{[]}
     case +line <> rest:
-      require_row(B.check(line, net, n, seen, sum), wanted(String.split(line, ','), net), row => total => expected(rest, net, 1n+n, row <> seen, total))
+      require_row(B.check(line, B.Bitcoin{}, net, n, seen, sum), wanted(String.split(line, ','), net), row => total => expected(rest, net, 1n+n, row <> seen, total))
 
 def valid(xs: Maybe<&2, B.Lines>, net: String) -> Request:
   match xs:
@@ -211,36 +211,36 @@ def valid(xs: Maybe<&2, B.Lines>, net: String) -> Request:
 law all_rows:
   for +text: String
   for +network: String
-  {projected(B.parse(text, network)) == valid(B.lines(text), network) : Request}
+  {projected(B.parse(text, B.Bitcoin{}, network)) == valid(B.lines(text), network) : Request}
 
-def cons(+n: Nat, +a: String, +label: String, +out: Tx.TxOut, +r: B.Parsed) ->
-  {projected(B.cons(B.Row{n, a, label, out}, r)) == P.cons(Some{out}, projected(r)) : Request}:
+def cons(+n: Nat, +a: String, +label: String, +v: Int.U64, +script: B.Bytes, +r: B.Parsed) ->
+  {projected(B.cons(B.Row{n, a, label, v, script}, r)) == P.cons(Some{Tx.TxOut{P.halves(v), script}}, projected(r)) : Request}:
   match r:
     case Done{_}: {==}
     case Fail{_}: {==}
 
 def step(+check: B.Checked, +want: Output, from_line: source(check, want), +net: String, +n: Nat, +seen: B.Rows, +tail: B.Lines,
-  ih: @+row: B.Row -> @+sum: Int.U64 -> {projected(B.scan(tail, net, 1n+n, row <> seen, sum)) == expected(tail, net, 1n+n, row <> seen, sum) : Request}) ->
-  {projected(B.step(check, n, row => sum => B.scan(tail, net, 1n+n, row <> seen, sum))) ==
+  ih: @+row: B.Row -> @+sum: Int.U64 -> {projected(B.scan(tail, B.Bitcoin{}, net, 1n+n, row <> seen, sum)) == expected(tail, net, 1n+n, row <> seen, sum) : Request}) ->
+  {projected(B.step(check, n, row => sum => B.scan(tail, B.Bitcoin{}, net, 1n+n, row <> seen, sum))) ==
     require_row(check, want, row => sum => expected(tail, net, 1n+n, row <> seen, sum)) : Request}:
   match check:
     case Fail{_}: {==}
-    case Done{B.Next{B.Row{+i, +a, +label, +out}, +sum}}:
-      +row : B.Row = B.Row{i, a, label, out}
-      +r = B.scan(tail, net, 1n+n, row <> seen, sum)
+    case Done{B.Next{B.Row{+i, +a, +label, +v, +script}, +sum}}:
+      +row : B.Row = B.Row{i, a, label, v, script}
+      +r = B.scan(tail, B.Bitcoin{}, net, 1n+n, row <> seen, sum)
       %from_line : {projected(B.cons(row, r)) == P.cons(_, expected(tail, net, 1n+n, row <> seen, sum)) : Request}
-      %ih(row, sum) : {projected(B.cons(row, r)) == P.cons(Some{out}, _) : Request}
-      cons(i, a, label, out, r)
+      %ih(row, sum) : {projected(B.cons(row, r)) == P.cons(Some{Tx.TxOut{P.halves(v), script}}, _) : Request}
+      cons(i, a, label, v, script, r)
 
 def scan(+xs: B.Lines, +net: String, +n: Nat, +seen: B.Rows, +sum: Int.U64) ->
-  {projected(B.scan(xs, net, n, seen, sum)) == expected(xs, net, n, seen, sum) : Request}:
+  {projected(B.scan(xs, B.Bitcoin{}, net, n, seen, sum)) == expected(xs, net, n, seen, sum) : Request}:
   match xs:
     case Nil{}: {==}
     case +line <> +tail:
-      step(B.check(line, net, n, seen, sum), wanted(String.split(line, ','), net), sourced(line, net, n, seen, sum),
+      step(B.check(line, B.Bitcoin{}, net, n, seen, sum), wanted(String.split(line, ','), net), sourced(line, net, n, seen, sum),
         net, n, seen, tail, +row => +total => scan(tail, net, 1n+n, row <> seen, total))
 
-def start(+xs: Maybe<&2, B.Lines>, +net: String) -> {projected(B.start(xs, net)) == valid(xs, net) : Request}:
+def start(+xs: Maybe<&2, B.Lines>, +net: String) -> {projected(B.start(xs, B.Bitcoin{}, net)) == valid(xs, net) : Request}:
   match xs:
     case None{}: {==}
     case Some{Nil{}}: {==}
@@ -327,14 +327,14 @@ law rows_exported:
   for +limit: String
   for +tx: Tx.Tx
   for +extra: B.Bytes
-  for parsed: {B.parse(text, network) == Done{rows} : B.Parsed}
+  for parsed: {B.parse(text, B.Bitcoin{}, network) == Done{rows} : B.Parsed}
   {valid(B.lines(text), network) == Some{B.outputs(rows)} : Request} & reviewed(rows, tx, extra) &
   {Budget.accepts(P.build(Some{B.outputs(rows)}, Some{rate}, limit, 0n, 1n)) == allowed(B.outputs(rows), rate, limit) : Bool} &
   carries(P.build(Some{B.outputs(rows)}, Some{rate}, limit, 0n, 1n), B.outputs(rows), limit, funds, change, fee)
 
 def rows_exported(text, network, rows, funds, change, fee, rate, limit, tx, extra, parsed):
   +outs = B.outputs(rows)
-  eq = Equal.trans(Request, valid(B.lines(text), network), projected(B.parse(text, network)), Some{outs},
-    Equal.sym(Request, projected(B.parse(text, network)), valid(B.lines(text), network), all_rows(text, network)),
-    Equal.cong(B.Parsed, Request, r => projected(r), B.parse(text, network), Done{rows}, parsed))
+  eq = Equal.trans(Request, valid(B.lines(text), network), projected(B.parse(text, B.Bitcoin{}, network)), Some{outs},
+    Equal.sym(Request, projected(B.parse(text, B.Bitcoin{}, network)), valid(B.lines(text), network), all_rows(text, network)),
+    Equal.cong(B.Parsed, Request, r => projected(r), B.parse(text, B.Bitcoin{}, network), Done{rows}, parsed))
   (eq, (checked(rows, tx, extra), (admission(outs, rate, limit), built(outs, limit, funds, change, fee, rate))))

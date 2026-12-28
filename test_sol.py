@@ -26,10 +26,17 @@ MESSAGE = bytes.fromhex(
     '0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20'
     '2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40'
     + '00' * 32 + '0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20'
-    '02030200010c02000000351cdcdf02000000030200020c02000000ffffffffffffffff'
+    '02030200010c02000000351cdcdf02000000030200020c0200000042d02320fdffffff'
 )
 V0 = b'\x80' + MESSAGE + b'\0'
 UNSIGNED = b'\x01' + bytes(64)
+
+
+def repeated():
+    key = Pubkey.from_string(PAYER.decode())
+    rows = [transfer(TransferParams(from_pubkey=key, to_pubkey=Pubkey.from_string(BLOCKHASH), lamports=n))
+            for n in (12345678901, 18446744061363867714)]
+    return bytes(Message.new_with_blockhash(rows, key, Hash.from_string(BLOCKHASH)))
 
 
 def check_policy(test, args, data, later, recipients, invalid, mint=None):
@@ -187,9 +194,8 @@ class Solana(unittest.TestCase):
 
     def test_policy(self):
         def packet(second, dest=1, version=False):
-            msg = bytearray(MESSAGE)
+            msg = bytearray(repeated() if dest == 1 else MESSAGE)
             msg[-25:-17] = (40000).to_bytes(8, 'little')
-            msg[-14] = dest
             msg[-8:] = second.to_bytes(8, 'little')
             return base64.b64encode(UNSIGNED + (b'\x80' + msg + b'\0' if version else msg))
 
@@ -200,7 +206,7 @@ class Solana(unittest.TestCase):
         check_policy(self, SIGN, packet(60000), packet(50000, version=True), BLOCKHASH, [
             (packet(60000, dest=2), b'recipient not allowed at payment 2'),
             (packet(60001), b'payment exceeds cap'),
-            (packet(2**64 - 1, version=True), b'payment exceeds cap'),
+            (packet(2**64 - 1, version=True), b'total with fee'),
             (priority, b'Expected a native SOL'),
         ])
 
@@ -217,17 +223,17 @@ class Solana(unittest.TestCase):
 
     def test_solders_transactions(self):
         for message, signature in [
-            (MESSAGE, 'c8ca1a36684705253fea3f1bbcf4b7eca1a13b79f1aab9911f1b06cf9f49ddd25'
-                      '70b1544fc29ec48306308700fd87393a5c819df0a768589b5992eb17b56c803'),
-            (V0, '1e79fe467c9a109cc17923075015b35ee523f71737e14705d3dfc6ca0631d06b50'
-                 '8987cd0f510d5c86b7ab307dc761731964d57192acad5f792452cec89f000b'),
+            (MESSAGE, '3d3807812e1178cdd7cda03734730ace775349191c119d5270e87e3849bb8b7a'
+                      '62168688d9e548e329775f5bc333a609627ef524c9a0c2c38946847ab46b6c07'),
+            (V0, 'ad0e326338f27dcc1c0527bf40410d38d7810552febaef8b74cddecbdf2301b0'
+                 '99d9f09453c423f36865a552662cc96245a226b170c9632251ef96dcbe99de0c'),
         ]:
             with self.subTest(version=message[0]):
                 result = invoke(SIGN, base64.b64encode(UNSIGNED + message) + b'\n')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), base64.b64encode(b'\x01' + bytes.fromhex(signature) + message))
                 self.assertIn(b'4wBqpZM9xaSheZzJSMawUKKwhdpChKbZ5eu5ky4Vigw  12345678901 lamports', result.stderr)
-                self.assertIn(b'3ELeRTTg5W5hAYaEFznzFV1jknNFkjHqS8ytwvQEQP1Z  18446744073709551615 lamports', result.stderr)
+                self.assertIn(b'3ELeRTTg5W5hAYaEFznzFV1jknNFkjHqS8ytwvQEQP1Z  18446744061363867714 lamports', result.stderr)
 
     def test_blockhash_and_cluster(self):
         data = base64.b64encode(UNSIGNED + V0)
@@ -242,15 +248,27 @@ class Solana(unittest.TestCase):
         self.assertIn(b'Approval mismatch', result.stderr)
         self.assertFalse(result.stdout)
 
+    def test_added_instruction_needs_new_approval(self):
+        original = MESSAGE[:-8] + (2).to_bytes(8, 'little')
+        expanded = original[:-35] + b'\x03' + original[-34:] + original[-17:]
+        check_substitution(self, SIGN, base64.b64encode(UNSIGNED + original),
+                           base64.b64encode(UNSIGNED + expanded))
+
     def test_last_instruction_substitution(self):
         for message in (MESSAGE, V0):
-            altered = message.replace(b'\xff' * 8, (2**64 - 2).to_bytes(8, 'little'))
+            altered = message.replace(MESSAGE[-8:], (18446744061363867713).to_bytes(8, 'little'))
             check_substitution(self, SIGN, base64.b64encode(UNSIGNED + message),
                                base64.b64encode(UNSIGNED + altered))
 
     def test_refuses_unsupported_transactions(self):
         for label, raw in {
             'bare message': MESSAGE,
+            'overflow with fee': UNSIGNED + MESSAGE[:-8] + (18446744061363867715).to_bytes(8, 'little'),
+            'overflow total': UNSIGNED + MESSAGE[:-8] + b'\xff'*8,
+            'unused account': UNSIGNED + MESSAGE[:-14] + b'\x01' + MESSAGE[-13:],
+            'payer destination': UNSIGNED + MESSAGE[:-14] + b'\x00' + MESSAGE[-13:],
+            'second signer': UNSIGNED + b'\x02' + MESSAGE[1:],
+            'hidden extra transfer': UNSIGNED + MESSAGE + MESSAGE[-17:],
             'overlong signature count': b'\x81\x00' + UNSIGNED[1:] + MESSAGE,
             'existing signature': b'\x01\x01' + UNSIGNED[2:] + MESSAGE,
             'unknown version': UNSIGNED + b'\x81' + MESSAGE + b'\0',

@@ -140,7 +140,7 @@ def accounts(token: Bool, +msg: D.Octets, payer: D.Octets) -> IO(S.Accounts):
 
 def sol_asset(review: S.Review, db: U32, profile: String) -> IO(String):
   match review:
-    case S.NativeLines{_}: IO.pure(String, Bitcoin.native("9"))
+    case S.NativeLines{_, _, _}: IO.pure(String, Bitcoin.native("9"))
     case S.TokenLines{Token.Checked{_, _, _, mint, _, _, _, decimals}}: tracked(db, profile, M.address(mint), True{}, Nat.show(decimals))
 
 def sol_facts(accepted: S.Accepted, +db: U32, profile: String, ok: Bool, name: String) -> IO(String):

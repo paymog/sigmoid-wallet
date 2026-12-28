@@ -1,4 +1,5 @@
 import Base
+import ./address.bend as Address
 import ./shape.bend as H
 import ./policy.bend as P
 import ./message.bend as M
@@ -155,23 +156,52 @@ def shape(msg: B.Bytes, payer: B.Bytes, b: H.Budget, rows: List<&2, M.Transfer>)
 
 def native(msg: B.Bytes, payer: B.Bytes, net: String, a: P.Accepted) -> Type:
   &rows: List<&2, M.Transfer> -> &b: H.Budget -> &xs: List<&2, F.Payment> -> &cost: Word(256n) -> &lines: List<&2, String> -> &x: P.Extra ->
-    {a == P.Accepted{net, F.Facts{net, M.address(payer), R.Transfer{}, net ++ ":native", xs, cost}, P.NativeLines{lines}, x} : P.Accepted} &
-    shape(msg, payer, b, rows) & covers(rows, xs) & fee(H.fee(), H.Existing{}, b, cost, x)
+    {a == P.Accepted{net, F.Facts{net, M.address(payer), R.Transfer{}, net ++ ":native", xs, cost}, P.NativeLines{lines, rows, b}, x} : P.Accepted} &
+    shape(msg, payer, b, rows) & {msg == H.canonical(msg, payer, rows, b) : B.Bytes} &
+    S.rendered(rows, lines) & covers(rows, xs) & fee(H.fee(), H.Existing{}, b, cost, x)
 
-def rendered(+r: Result<&2, &2, String, M.Request>, +net: String, +msg: B.Bytes, +payer: B.Bytes, +rows: List<&2, M.Transfer>, +b: H.Budget,
-    h: shape(msg, payer, b, rows)) -> ok(a => native(msg, payer, net, a), P.rendered(r, net, payer, rows, b)):
+def shown(rows: B.Rows, request: Result<&2, &2, String, M.Request>) -> Type:
+  match request:
+    case Fail{_}: Unit
+    case Done{M.Request{_, _, lines}}: S.rendered(rows, lines)
+
+def shown_lines(+msg: B.Bytes, +rows: B.Rows, +text: String, +ls: Maybe<&2, List<&2, String>>, h: Request.lines.ok(rows, ls)) ->
+    shown(rows, M.request.lines(msg, text, ls)):
+  match ls:
+    case None{}: Unit{}
+    case Some{_}: h
+
+def shown_signer(+msg: B.Bytes, +rows: B.Rows, +addr: Maybe<&2, String>) -> shown(rows, M.request.signer(msg, addr, rows)):
+  match addr:
+    case None{}: Unit{}
+    case Some{text}: shown_lines(msg, rows, text, M.lines(rows), Request.lines.exact(rows))
+
+def rendered(+r: Result<&2, &2, String, M.Request>, +net: String, +msg: B.Bytes, +payer: B.Bytes, +rows: B.Rows, +b: H.Budget,
+    h: shape(msg, payer, b, rows), canonical: {msg == H.canonical(msg, payer, rows, b) : B.Bytes}, display: shown(rows, r)) ->
+    ok(a => native(msg, payer, net, a), P.rendered(r, net, payer, rows, b)):
   match r:
     case Fail{_}: Unit{}
     case Done{M.Request{_, _, +lines}}:
-      finish(a => native(msg, payer, net, a), H.Existing{}, b, net, cost => P.native(net, M.address(payer), rows, cost), P.NativeLines{lines},
-        +cost => +x => proof => (rows, (b, (P.payments(rows), (cost, (lines, (x, ({==}, (h, (all_rows(rows), proof)))))))))
-      )
+      finish(a => native(msg, payer, net, a), H.Existing{}, b, net, cost => P.native(net, M.address(payer), rows, cost), P.NativeLines{lines, rows, b},
+        +cost => +x => proof => (rows, (b, (P.payments(rows), (cost, (lines, (x, ({==}, (h, (canonical, (display, (all_rows(rows), proof))))))))))))
 
-def parsed(+r: Result<&2, &2, String, List<&2, M.Transfer>>, +net: String, +msg: B.Bytes, +payer: B.Bytes, +b: H.Budget,
+def guarded(+valid: Bool, +net: String, +msg: B.Bytes, +payer: B.Bytes, +rows: B.Rows, +b: H.Budget,
+    h: shape(msg, payer, b, rows), check: {Bool.and(M.same(msg, H.canonical(msg, payer, rows, b)),
+      P.valid(rows, payer) && P.fits(B.total(rows), H.fees(H.Existing{}, b))) == valid : Bool}) ->
+    ok(a => native(msg, payer, net, a), P.guarded(valid, msg, net, payer, rows, b)):
+  match valid:
+    case False{}: Unit{}
+    case True{}:
+      +expected = H.canonical(msg, payer, rows, b)
+      same = I.and.left(M.same(msg, expected), P.valid(rows, payer) && P.fits(B.total(rows), H.fees(H.Existing{}, b)), check)
+      rendered(M.request(msg, payer, rows), net, msg, payer, rows, b, h, I.lists.equal(msg, expected, same), shown_signer(msg, rows, Address.render(payer)))
+
+def parsed(+r: Result<&2, &2, String, B.Rows>, +net: String, +msg: B.Bytes, +payer: B.Bytes, +b: H.Budget,
     h: S.holds(rows => shape(msg, payer, b, rows), r)) -> ok(a => native(msg, payer, net, a), P.parsed(r, net, msg, payer, b)):
   match r:
     case Fail{_}: Unit{}
-    case Done{+rows}: rendered(M.request(msg, payer, rows), net, msg, payer, rows, b, h)
+    case Done{+rows}:
+      guarded(M.same(msg, H.canonical(msg, payer, rows, b)) && (P.valid(rows, payer) && P.fits(B.total(rows), H.fees(H.Existing{}, b))), net, msg, payer, rows, b, h, {==})
 
 def plain(+net: String, +msg: B.Bytes, +payer: B.Bytes) ->
     ok(a => native(msg, payer, net, a), P.parsed(M.parse(msg, payer), net, msg, payer, H.Default{})):
@@ -206,6 +236,7 @@ def sol(+candidate: Maybe<&2, H.Native>, +net: String, +msg: B.Bytes, +payer: B.
     case None{}: plain(net, msg, payer)
     case Some{H.Layout{v0, ro, n, data, i, b, k, tail}}: select(H.program(ro, n, data, i), v0, ro, n, data, i, b, k, tail, net, msg, payer, {==})
 
+# A second key left behind after retargeting its instruction is not a valid account table.
 law decided_native:
   for +msg: B.Bytes
   for +payer: B.Bytes

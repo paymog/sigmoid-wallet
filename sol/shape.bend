@@ -222,8 +222,23 @@ def invoice(simple: Bool, c: Creation, b: Budget) -> Maybe<&2, Fees>:
 def fees(+c: Creation, +b: Budget) -> Maybe<&2, Fees>:
   invoice(basic(c, b), c, b)
 
-def native(+b: Budget, payer: B.Bytes, dest: B.Bytes, block: B.Bytes, value: Int.U64) -> Native:
+def native(+v0: Bool, +b: Budget, payer: B.Bytes, +rows: B.Rows, hash: B.Bytes) -> B.Bytes:
+  +keys = B.recipients(rows)
+  +system : Nat = 1n+List.length(&2, B.Bytes, keys)
   +has = Nat.is_lt(0n, count(b))
+  +ro = Bool.pick(Nat, has, 2n, 1n)
   programs = List.append(&2, Nat, List.replicate(Nat, 32n, 0n), Bool.pick(Unit -> B.Bytes, has, _ => compute(), _ => [])(Unit{}))
-  data = List.append(&2, Nat, payer, List.append(&2, Nat, dest, List.append(&2, Nat, programs, block)))
-  Layout{False{}, Bool.pick(Nat, has, 2n, 1n), Bool.pick(Nat, has, 4n, 3n), data, 3n, b, 1n, List.drop(&2, Nat, B.instruction(value), 1n)}
+  data = List.append(&2, Nat, payer, B.accounts(keys, List.append(&2, Nat, programs, hash)))
+  tail = B.transfers(rows, keys, system, Bool.pick(B.Bytes, v0, [0n], []))
+  extended(Layout{v0, ro, Nat.add(system, ro), data, 1n+system, b, List.length(&2, M.Transfer, rows), tail})
+
+def block(msg: B.Bytes) -> B.Bytes:
+  match msg:
+    case 128n <> _ <> _ <> _ <> n <> data: T.key(data, Nat.mul(n, 32n))
+    case _ <> _ <> _ <> n <> data: T.key(data, Nat.mul(n, 32n))
+    case _: []
+
+def canonical(+msg: B.Bytes, payer: B.Bytes, rows: B.Rows, b: Budget) -> B.Bytes:
+  match msg:
+    case 128n <> _: native(True{}, b, payer, rows, block(msg))
+    case _: native(False{}, b, payer, rows, block(msg))
