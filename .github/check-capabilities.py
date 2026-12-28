@@ -63,10 +63,10 @@ def operations(chain, kind):
     prepare = prefix + ('-token' if token else '') + '-prepare'
     ops = {'watch': prefix + '-token' if token else sync, 'sync': sync, 'prepare': prepare,
            'export': prepare, 'submit': prefix + '-submit', 'status': prefix + '-status', 'recover': sync}
+    if prefix in ('sol', 'evm') and kind == 'native':
+        ops['reconcile'] = 'reconcile'
     if prefix == 'sol':
         ops['preview'] = 'sol-preview'
-        if kind == 'native':
-            ops['reconcile'] = 'reconcile'
     if prefix == 'evm':
         if kind == 'erc20':
             ops['allowance'] = 'evm-allowance'

@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 from eth_utils import keccak
 import json
+import sqlite3
 from pathlib import Path
 import subprocess
 import tempfile
@@ -388,6 +389,174 @@ class Anvil(Node):
         self.assertIn(f'Total fee bound: {budget} wei\n'.encode(), signed.stderr)
         self.check_payment(signed.stdout, gas, TO)
         self.assertEqual(int(self.rpc('eth_getBalance', TO, 'latest'), 16), VALUE)
+
+    destinations = [TO, '0x' + '34' * 20, '0x' + '56' * 20]
+    amounts = [20 * 10**18 + 1, 10**18, 3]
+    batch_fee = 63000 * CAP
+
+    def batch(self, rows=None, cap=batch_fee, port=None, batch='pay'):
+        path = Path(self.args[1]).with_suffix('.csv')
+        if rows is None:
+            rows = list(zip(self.destinations, ('20.000000000000000001', '1', '0.000000000000000003'),
+                            ('rent', 'food', 'gas')))
+        path.write_text('address,amount,reference\r\n' + ''.join(','.join(r) + '\r\n' for r in rows))
+        return ('evm-prepare', 'alice', port or self.port, batch, '--batch', str(path), hex(TIP), hex(CAP), hex(cap))
+
+    def progress(self, confirmed, failed=0):
+        doc = json.loads(view(*self.args, 'reconcile', 'pay').stdout)
+        self.assertTrue(doc['ok'], doc)
+        self.assertEqual(json.loads(self.ok('reconcile', 'pay')), doc)
+        result = doc['result']
+        self.assertFalse(result['atomic'])
+        total = sum(self.amounts)
+        self.assertEqual([int(result[key]) for key in ('requested', 'confirmed', 'pending', 'failed', 'fee', 'cap')],
+                         [total, confirmed, total - confirmed - failed, failed, self.batch_fee, self.batch_fee])
+        self.assertEqual([(r['reference'], r['address'], int(r['wei']), r['plan'], int(r['nonce'])) for r in result['rows']],
+                         list(zip(('rent', 'food', 'gas'), self.destinations, self.amounts, ('pay-1', 'pay-2', 'pay-3'), range(3))))
+        return result['rows']
+
+    def sign_item(self, name, chain='eth', net='sepolia'):
+        result = invoke([chain, 'sign', '--network', net], self.plan(name)['payload'].encode() + b'\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def batch_balances(self, amounts):
+        self.assertEqual([int(self.rpc('eth_getBalance', address, 'latest'), 16)
+                          for address in self.destinations], amounts)
+
+    def test_batch_full(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.ok(*self.batch())
+        for i in range(1, 4):
+            name = f'pay-{i}'
+            review = json.loads(view(*self.args, 'review', name).stdout)['result']
+            self.assertEqual(review['fee']['cap'], str(CAP * 21000))
+            self.assertIn(b'submitted', self.submit(self.sign_item(name), plan=name).stdout)
+        self.rpc('evm_mine')
+        for i in range(1, 4):
+            self.assertIn(b'confirmed', self.ok('evm-status', f'pay-{i}', self.port))
+        self.progress(sum(self.amounts))
+        self.batch_balances(self.amounts)
+
+    def test_batch_resume(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.assertIn(b'Not atomic', self.ok(*self.batch()))
+        self.assertEqual([r['state'] for r in self.progress(0)], ['prepared'] * 3)
+        first, second, third = [self.sign_item(f'pay-{i}') for i in range(1, 4)]
+        Account.enable_unaudited_hdwallet_features()
+        signer = Account.from_mnemonic(PHRASE, account_path=PATH)
+        expected = signer.sign_transaction(dict(type=2, chainId=11155111, nonce=0, gas=21000, to=TO,
+            value=self.amounts[0], maxFeePerGas=CAP, maxPriorityFeePerGas=TIP))
+        self.assertEqual(bytes.fromhex(first.decode().strip()[2:]), expected.raw_transaction)
+        self.assertIn(b'nonce conflict', self.submit(second, plan='pay-2').stdout)
+        self.assertEqual(self.rpc('eth_getTransactionCount', ETH, 'pending'), '0x0')
+        posts = []
+
+        def drop(method, *args):
+            result = self.rpc(method, *args)
+            if method == 'eth_sendRawTransaction':
+                posts.append(result)
+                return None
+            return {'result': result}
+
+        with proxy(drop) as port:
+            self.assertNotEqual(self.submit(first, port, 'pay-1').returncode, 0)
+            self.assertIn(b'pending', self.submit(first, port, 'pay-1').stdout)
+            self.assertEqual(len(posts), 1)
+        self.assertIn(b'submitted', self.submit(second, plan='pay-2').stdout)
+        self.rpc('evm_mine')
+        for plan in ('pay-1', 'pay-2'):
+            self.assertIn(b'confirmed', self.ok('evm-status', plan, self.port))
+        self.progress(sum(self.amounts[:2]))
+        self.batch_balances(self.amounts[:2] + [0])
+        self.refused(*self.batch())
+        self.assertIn(b'confirmed', self.submit(second, plan='pay-2').stdout)
+        self.assertIn(b'submitted', self.submit(third, plan='pay-3').stdout)
+        self.rpc('evm_mine')
+        self.assertIn(b'confirmed', self.submit(third, plan='pay-3').stdout)
+        self.progress(sum(self.amounts))
+        self.batch_balances(self.amounts)
+        with sqlite3.connect(self.args[1]) as db:
+            db.execute("UPDATE batches SET csv=replace(csv,',1,food',',2,food')")
+        self.assertFalse(json.loads(view(*self.args, 'reconcile', 'pay').stdout)['ok'])
+        with sqlite3.connect(self.args[1]) as db:
+            db.execute("UPDATE batches SET csv=replace(csv,',2,food',',1,food')")
+            db.execute("UPDATE evm_plans SET raw=(SELECT raw FROM evm_plans WHERE id='pay-3') WHERE id='pay-2'")
+        self.assertFalse(json.loads(view(*self.args, 'reconcile', 'pay').stdout)['ok'])
+
+    def test_batch_cancel(self):
+        self.start('hype', 'testnet', 998)
+        self.ok(*self.batch())
+
+        def send(plan, port=None):
+            return self.submit(self.sign_item(plan, 'hype', 'testnet'), port, plan)
+
+        self.assertIn(b'submitted', send('pay-1').stdout)
+        self.assertIn(b'nonce conflict', send('pay-2').stdout)
+        self.rpc('evm_mine')
+        self.ok('evm-status', 'pay-1', self.port)
+
+        def reject(method, *args):
+            if method == 'eth_sendRawTransaction':
+                return {'error': {'code': -32000, 'message': 'underpriced'}}
+            return {'result': self.rpc(method, *args)}
+
+        with proxy(reject) as port:
+            self.assertNotEqual(send('pay-2', port).returncode, 0)
+        self.assertIn(b'missing', self.ok('evm-status', 'pay-2', self.port))
+        self.assertIn(b'nonce conflict', send('pay-3').stdout)
+        self.ok('evm-cancel', 'pay-2', self.port, 'stop', hex(TIP * 2), hex(CAP * 2), hex(CAP * 42000))
+        self.assertIn(b'submitted', send('stop').stdout)
+        self.rpc('evm_mine')
+        self.assertIn(b'plan stop', self.ok('evm-status', 'pay-2', self.port))
+        row = self.progress(self.amounts[0], self.amounts[1])[1]
+        self.assertEqual((row['active_plan'], row['kind'], row['state']), ('stop', 'cancellation', 'cancelled'))
+        self.assertIn(b'submitted', send('pay-3').stdout)
+        self.rpc('evm_mine')
+        self.ok('evm-status', 'pay-3', self.port)
+        self.progress(self.amounts[0] + 3, self.amounts[1])
+        self.batch_balances([self.amounts[0], 0, 3])
+
+    def test_batch_refusals(self):
+        self.start('eth', 'sepolia', 11155111)
+
+        def snapshot():
+            with sqlite3.connect(self.args[1]) as db:
+                return list(db.iterdump())
+
+        def refused(reason, *args, **kwargs):
+            before = snapshot()
+            self.assertIn(reason, self.refused(*self.batch(*args, **kwargs)))
+            self.assertEqual(before, snapshot())
+
+        first = (TO, '1', 'one')
+        refused(b'Row 3', [first, ('bad', '1', 'last')])
+        refused(b'duplicate', [('0x' + 'ab' * 20, '1.0', 'one'), ('0x' + 'AB' * 20, '1', '')])
+        refused(b'Row 2', [(TO, '0.0000000000000000001', 'x')])
+        refused(b'Row 2', [(TO, '0', 'x')])
+        refused(b'Row 130', [(TO, '1', str(i)) for i in range(129)])
+        refused(b'24 KiB', [(TO, '1', 'x' * 24576)])
+        refused(b'aggregate', cap=self.batch_fee - 1)
+        refused(b'Insufficient', [(TO, '700000', 'one'), (TO, '700000', 'two')])
+        self.rpc('anvil_setBalance', ETH, hex(2**256 - 1))
+        self.rpc('evm_mine')
+        self.sync()
+        whole, frac = divmod(2**255, 10**18)
+        refused(b'Insufficient', [(TO, f'{whole}.{frac:018}', label) for label in ('one', 'two')])
+        self.ok(*self.prepare(plan='pay-2'))
+        refused(b'Nonce already reserved', batch='another')
+        signed = self.sign_item('pay-2')
+        self.assertIn(b'submitted', self.submit(signed, plan='pay-2').stdout)
+        refused(b'Nonce already reserved', batch='pending')
+        self.rpc('anvil_dropAllTransactions')
+        self.rpc('anvil_setNonce', ETH, '0x1')
+        self.rpc('evm_mine')
+        self.sync()
+        refused(b'Plan name already in use')
+        self.rpc('anvil_setNonce', ETH, hex(2**64 - 2))
+        self.rpc('evm_mine')
+        self.sync()
+        refused(b'EIP-2681', batch='limit')
 
     def payment(self, chain, net, identity):
         self.start(chain, net, identity)

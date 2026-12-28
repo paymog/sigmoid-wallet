@@ -31,6 +31,7 @@ import ./wallet/erc20.bend as ERC
 import ./wallet/allowances.bend as Allowances
 import ./wallet/token-pay.bend as TokenPay
 import ./wallet/evm-pay.bend as EvmPay
+import ./wallet/evm-prepare-batch.bend as EvmBatch
 import ./wallet/evm-preview.bend as EvmPreview
 import ./wallet/evm-speed-up.bend as Speed
 import ./wallet/evm-submit.bend as EvmSubmit
@@ -52,6 +53,7 @@ def usage() -> String:
   "\nsigmoid-wallet --db FILE sol-prepare NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]\nCSV: address,amount,reference (SOL, up to 9 decimal places, 1232-byte transaction)" ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
   "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities." ++
+  "\nsigmoid-wallet --db FILE evm-prepare NAME PORT BATCH --batch FILE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nCSV: address,amount,reference (ETH or HYPE, up to 18 places, 128 payments, 24 KiB). Hex fees in wei. The budget covers all rows.\n" ++ EvmBatch.warning() ++
   "\nsigmoid-wallet --db FILE evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET" ++
   "\nsigmoid-wallet --db FILE evm-cancel ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nBoth commands support pending allowance changes. Balance previews do not."
 
@@ -184,7 +186,7 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
         case Con{"hyper-deposit", rest}:
           EvmPay.deposit(rest, file)
         case Con{"evm-prepare", rest}:
-          EvmPay.run(False{}, rest, file)
+          EvmBatch.dispatch(rest, file)
         case ["evm-preview", id, port]:
           EvmPreview.run(file, id, port)
         case Con{"evm-speed-up", rest}:

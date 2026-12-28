@@ -1,4 +1,5 @@
 import Base
+import ./evm-budget.bend as Budget
 import ./evm.bend as E
 import ./evm-domain.bend as Domain
 import ./evm-pay.bend as Pay
@@ -299,7 +300,7 @@ def preview(head: Block, node: Core.Node, net: I.Network, xs: List<&2, Watch>, t
 
 def fee(fees: S.Fees, gas: Nat) -> String:
   S.Fees{_, price} = fees
-  Pay.max_fee(gas, price)
+  Budget.max_fee(gas, price)
 
 def run(file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:

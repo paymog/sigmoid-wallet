@@ -4,29 +4,32 @@ import ./batch.bend as Batch
 import ./store.bend as Store
 import ../input.bend as Input
 
-def read_batch(pair: File & Result<&1, &1, U32 & String, String>, size: U32, asset: Batch.Asset, network: String) -> IO(Batch.Rows & String):
+def read_batch(-T: Data, pair: File & Result<&1, &1, U32 & String, String>, size: U32, parse: String -> Result<&2, &2, String, T>) -> IO(T & String):
   (f, result) = pair
-  do IO<Batch.Rows & String>:
+  do IO<T & String>:
     File.close(f)
     +csv : String <- IO.pass(String, result)
-    rows : Batch.Rows <- Input.accepted(Batch.Rows, Batch.parse(csv, asset, network))
+    rows : T <- Input.accepted(T, parse(csv))
     Input.check(Nat.is_eq(String.length(csv), U32.to_nat(size)), "Incomplete or non-ASCII batch")
     return (rows, csv)
 
-def batch(info: Fs.Info, path: String, asset: Batch.Asset, network: String) -> IO(Batch.Rows & String):
+def batch(-T: Data, info: Fs.Info, path: String, parse: String -> Result<&2, &2, String, T>) -> IO(T & String):
   match info:
     case Fs.Info{Fs.Regular{}, (0, +size), _}:
-      do IO<Batch.Rows & String>:
+      do IO<T & String>:
         Input.check(U32.is_le(size, 24576), "Batch exceeds 24 KiB")
         f : File <- IO.try(File, File.open(path, "r"))
         pair : File & Result<&1, &1, U32 & String, String> <- File.read(f, 24577)
-        read_batch(pair, size, asset, network)
-    case _: IO.die(Batch.Rows & String, 1, "Expected a regular batch file up to 24 KiB")
+        read_batch(T, pair, size, parse)
+    case _: IO.die(T & String, 1, "Expected a regular batch file up to 24 KiB")
 
-def load(+path: String, asset: Batch.Asset, network: String) -> IO(Batch.Rows & String):
-  do IO<Batch.Rows & String>:
+def csv(-T: Data, +path: String, parse: String -> Result<&2, &2, String, T>) -> IO(T & String):
+  do IO<T & String>:
     info : Fs.Info <- IO.try(Fs.Info, Fs.stat(path))
-    batch(info, path, asset, network)
+    batch(T, info, path, parse)
+
+def load(path: String, asset: Batch.Asset, network: String) -> IO(Batch.Rows & String):
+  csv(Batch.Rows, path, text => Batch.parse(text, asset, network))
 
 def save(+db: U32, id: String, text: String, change: String) -> IO(Unit):
   do IO<Unit>:
