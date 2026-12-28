@@ -76,6 +76,7 @@ def operations(chain, kind):
         if kind == 'erc20':
             ops['allowance'] = 'evm-allowance'
             ops['vault'] = 'evm-vault'
+            ops['vault-prepare'] = 'evm-vault-prepare'
             ops['approve'] = 'evm-approve'
             ops['saved-allowances'] = 'evm-allowances'
             if chain == 'ethereum':
@@ -118,10 +119,14 @@ def safety(mode, chain, kind, claims):
     proofs = {'offline-review': review}
     if kind == 'erc20':
         proofs.update({'vault-admission': 'evm/vault-proof.bend:exact',
+                       'vault-classification': 'wallet/swap-settlement-proof.bend:exact',
+                       'vault-difference': 'wallet/swap-settlement-proof.bend:difference',
                        'vault-review': 'evm/vault-review-proof.bend:reviewed',
                        'vault-budget': 'evm/vault-budget-proof.bend:vault_ceiling'})
         levels.update(dict.fromkeys(proofs, 'proved'))
         levels['vault-signature'] = 'tested'
+        levels['vault-simulation'] = 'tested'
+        levels['vault-settlement'] = 'tested'
     if mode == 'ethereum-erc20':
         proofs.update({'mainnet-swap-admission': 'evm/swap-proof.bend:exact',
                        'mainnet-swap-review': 'evm/swap-review-proof.bend:reviewed',

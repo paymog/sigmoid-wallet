@@ -745,6 +745,228 @@ class Anvil(Node):
             overrides['0x38d52e0f'] = dict(result='0x01')
             self.assertIn(b'unsupported (asset)', self.refused(*self.vault_args(port=port)))
 
+    def vault_ready(self, chain='eth', net='mainnet', amount=100):
+        if chain == 'base':
+            self.base()
+            self.install_oracle()
+        else:
+            self.start(chain, net, 998 if chain == 'hype' else 1)
+        vault.install(self.rpc, ETH)
+        self.sync()
+        self.ok('evm-token', 'alice', self.port, 'usd', uni.A, '6')
+        args = list(self.approve('grant', amount, uni.A, uni.B))
+        args[-1] = hex(CAP * 200000)
+        self.ok(*args)
+        sent = self.submit(self.sign_item('grant', chain, net), plan='grant')
+        self.assertIn(b'submitted', sent.stdout, sent.stderr)
+        self.rpc('evm_mine')
+        self.assertIn(b'allowance set', self.ok('evm-status', 'grant', self.port))
+        self.sync()
+
+    def vault_request(self, plan='rent', action='deposit', amount=100, port=None):
+        return ('evm-vault-prepare', 'alice', port or self.port, plan, uni.B, uni.A, action, str(amount),
+                hex(TIP), hex(CAP), hex(CAP * 500000))
+
+    def vault_sign(self, plan='rent'):
+        saved = self.plan(plan)
+        flags = saved['signer']['sign'][1:-2]
+        self.assertEqual(flags[4:8], ['--vault', uni.B, '--asset', uni.A])
+        result = invoke(flags, saved['payload'].encode() + b'\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'There is no minimum', result.stderr)
+        self.assertEqual(Account.recover_transaction(result.stdout.strip().decode()), ETH)
+        return result.stdout
+
+    def test_vault_settlement(self):
+        self.vault_ready()
+        calls = []
+
+        def record(method, *args):
+            if method in ('eth_getBalance', 'eth_call', 'eth_estimateGas', 'eth_getCode'):
+                calls.append((method, *args))
+            value = self.rpc(method, *args)
+            if method != 'eth_sendRawTransaction':
+                return dict(result=value)
+
+        tag = dict(blockHash=self.rpc('eth_getBlockByNumber', 'latest', False)['hash'], requireCanonical=True)
+        with proxy(record) as port:
+            prepared = wallet(*self.args, *self.vault_request(port=port))
+            self.assertIn(f'--vault {uni.B} --asset {uni.A}'.encode(), prepared.stderr)
+            self.assertEqual(self.plan('rent')['payload'], prepared.stdout.decode().strip())
+            self.assertTrue(prepared.stdout.startswith(b'vault:0x02'))
+            self.assertTrue(calls and all(state == tag for _, _, state in calls))
+            calls.clear()
+            review = json.loads(view(*self.args, 'review', 'rent').stdout)['result']['vault']
+            self.assertIn('Preparation estimate (output base units): 100', review)
+            signed = self.vault_sign()
+            altered = bytearray.fromhex(signed.decode().strip()[2:])
+            altered[altered.index(bytes.fromhex(vault.deposit(ETH, 100)[2:])) + 67] ^= 1
+            self.assertIn(b'modified', self.submit(('0x' + altered.hex()).encode()).stderr)
+            sent = self.submit(signed, port)
+            self.assertIn(b'submission unknown', sent.stdout, sent.stderr)
+            self.assertIn(b'Saved preview: 100; fresh preview: 100', sent.stderr)
+            self.assertTrue(calls and all(state == tag for _, _, state in calls))
+            self.assertIn(vault.deposit(ETH, 100), [tx['data'] for method, tx, _ in calls if method == 'eth_call'])
+        self.assertEqual(self.plan('rent')['state'], 'attempting')
+        self.assertIn('pending', self.status())
+        vault.configure(self.rpc, assets=2)
+        status = self.status()
+        for text in ('deposit complete', 'assets spent 100', 'shares received 50', 'preparation estimate 100',
+                     '-50 (lower than the estimate)', 'Not final'):
+            self.assertIn(text, status)
+        self.assertEqual(status.count('block balances agree'), 2)
+        self.assertIn('deposit complete', json.dumps(self.approval_result('rent')))
+        self.sync()
+
+        def limited(method, *args):
+            if method == 'eth_call' and args[0]['data'].startswith('0xd905777e'):
+                return dict(result=f'0x{24:064x}')
+            return dict(result=self.rpc(method, *args))
+
+        with proxy(limited) as port:
+            self.assertIn(b'maxRedeem', self.refused(*self.vault_request('exit', 'redeem', 25, port)))
+        self.ok(*self.vault_request('exit', 'redeem', 25))
+        sent = self.submit(self.vault_sign('exit'), plan='exit')
+        self.assertIn(b'submitted', sent.stdout, sent.stderr)
+        vault.configure(self.rpc, assets=3)
+        status = self.ok('evm-status', 'exit', self.port).decode()
+        for text in ('redeem complete', 'shares spent 25', 'assets received 75', 'preparation estimate 50',
+                     '+25 (higher than the estimate)'):
+            self.assertIn(text, status)
+        self.assertEqual(status.count('block balances agree'), 2)
+        self.assertNotIn('return', status)
+        self.assertIn('redeem complete', json.dumps(self.approval_result('exit')))
+
+        def short_burn(method, *args):
+            if method == 'eth_call':
+                return dict(error={'code': -32000, 'message': 'state pruned'})
+            value = self.rpc(method, *args)
+            if method == 'eth_getTransactionReceipt':
+                value['logs'][1]['data'] = f'0x{24:064x}'
+            return dict(result=value)
+
+        with proxy(short_burn) as port:
+            status = self.ok('evm-status', 'exit', port)
+        self.assertIn(b'redeem differs from signed terms', status)
+        self.assertIn(b'shares spent 24, not the exact input 25', status)
+
+    def test_vault_gate(self):
+        self.vault_ready()
+        for amount in (99, 101):
+            self.assertIn(b'evm-approve', self.refused(*self.vault_request(amount=amount)))
+        self.assertIn(b'Insufficient shares', self.refused(*self.vault_request(action='redeem')))
+        vault.configure(self.rpc, cap=99)
+        self.sync()
+        self.assertIn(b'maxDeposit', self.refused(*self.vault_request()))
+        vault.configure(self.rpc)
+        self.sync()
+        posts = []
+
+        def intercept(method, *args):
+            if method == 'eth_sendRawTransaction':
+                posts.append(args)
+            if method == 'eth_getBalance' and selector == 'eth':
+                return dict(result=reply)
+            if method == 'eth_call':
+                data = args[0]['data']
+                if data.startswith(selector):
+                    return dict(result=reply)
+            return dict(result=self.rpc(method, *args))
+
+        with proxy(intercept) as port:
+            for selector, reply, error in [('eth', '0x0', b'Insufficient ETH'),
+                                           ('0x70a08231', f'0x{99:064x}', b'Insufficient asset balance'),
+                                           ('0x6e553f65', '0x01', b'simulation output'),
+                                           ('0xef8b30f7', '0x', b'Unsupported vault preview'),
+                                           ('0x38d52e0f', '0x' + '11' * 32, b'Wrong vault asset')]:
+                self.assertIn(error, self.refused(*self.vault_request(port=port)))
+            self.ok(*self.vault_request())
+            signed = self.vault_sign()
+            for selector, reply, error in [('eth', '0x0', b'Insufficient ETH'),
+                                           ('0x70a08231', f'0x{99:064x}', b'Insufficient asset balance'),
+                                           ('0xdd62ed3e', '0x' + '00' * 32, b'evm-approve'),
+                                           ('0x402d267d', '0x' + '00' * 32, b'maxDeposit'),
+                                           ('0x6e553f65', '0x', b'simulation output')]:
+                self.assertIn(error, self.submit(signed, port).stderr)
+            selector = 'unused'
+            vault.configure(self.rpc, assets=2)
+            refused = self.submit(signed, port)
+            self.assertIn(b'Saved preview: 100; fresh preview: 50', refused.stderr)
+            self.assertIn(b'Prepare again', refused.stderr)
+            self.assertFalse(posts)
+
+    def test_vault_evidence(self):
+        self.vault_ready()
+        self.ok(*self.vault_request())
+        self.assertIn(b'submitted', self.submit(self.vault_sign()).stdout)
+        self.rpc('evm_mine')
+
+        def altered(method, *args):
+            if method == 'eth_call' and pruned:
+                return dict(error={'code': -32000, 'message': 'state pruned'})
+            value = self.rpc(method, *args)
+            if method == 'eth_getTransactionReceipt':
+                logs = value['logs']
+                change(logs, logs[0], logs[1])
+            return dict(result=value)
+
+        pruned = False
+        for change in [lambda logs, a, s: logs.clear(), lambda logs, a, s: logs.append(s),
+                       lambda logs, a, s: s['topics'].__setitem__(2, '0x' + '00' * 12 + TO[2:]),
+                       lambda logs, a, s: s['topics'].__setitem__(1, a['topics'][1]),
+                       lambda logs, a, s: s.update(data='0x' + 'ff' * 32)]:
+            with proxy(altered) as port:
+                self.assertIn(b'deposit unknown', self.ok('evm-status', 'rent', port))
+            self.assertNotIn('deposit complete', json.dumps(self.approval_result('rent')))
+        pruned = True
+        for change, reason in [(lambda logs, a, s: a.update(data=f'0x{99:064x}'), b'deposit differs from signed terms'),
+                               (lambda logs, a, s: s.update(data='0x' + '00' * 32), b'deposit complete')]:
+            with proxy(altered) as port:
+                status = self.ok('evm-status', 'rent', port)
+            self.assertIn(reason, status)
+            self.assertIn(b'balances unavailable', status)
+
+    def test_vault_replacement(self):
+        self.vault_ready()
+        self.ok(*self.vault_request())
+        self.assertIn(b'submitted', self.submit(self.vault_sign()).stdout)
+        self.ok('evm-speed-up', 'rent', self.port, 'fast', hex(2 * TIP), hex(2 * CAP), hex(CAP * 1000000))
+        self.assertIn(b'submitted', self.submit(self.vault_sign('fast'), plan='fast').stdout)
+        self.rpc('evm_mine')
+        self.assertIn('vault request replaced by plan fast; deposit complete', self.status())
+        self.sync()
+        self.ok(*self.vault_request('exit', 'redeem'))
+        self.assertIn(b'submitted', self.submit(self.vault_sign('exit'), plan='exit').stdout)
+        vault.configure(self.rpc, paused=True)
+        self.assertIn(b'redeem reverted', self.ok('evm-status', 'exit', self.port))
+        vault.configure(self.rpc)
+        self.sync()
+        self.ok(*self.vault_request('again', 'redeem'))
+        self.assertIn(b'submitted', self.submit(self.vault_sign('again'), plan='again').stdout)
+        self.ok('evm-cancel', 'again', self.port, 'stop', hex(TIP * 2), hex(CAP * 2), hex(CAP * 42000))
+        sent = self.submit(self.sign_item('stop', 'eth', 'mainnet'), plan='stop')
+        self.assertIn(b'submitted', sent.stdout, sent.stderr)
+        self.rpc('evm_mine')
+        self.assertIn(b'vault request replaced by plan stop', self.ok('evm-status', 'again', self.port))
+
+    def vault_network(self, chain, net):
+        self.vault_ready(chain, net)
+        payload = self.ok(*self.vault_request()).splitlines()[0]
+        if chain == 'base':
+            size = len(bytes.fromhex(payload.decode().split('0x')[1]))
+            self.assertIn(f'0xf1c7a58b{size:064x}', [data for data, _ in self.calls])
+            self.assertIn('baseFeeEstimate', json.loads(view(*self.args, 'review', 'rent').stdout)['result'])
+        sent = self.submit(self.vault_sign())
+        self.assertIn(b'submitted', sent.stdout, sent.stderr)
+        self.rpc('evm_mine')
+        self.assertIn('deposit complete', self.status())
+
+    def test_base_vault(self):
+        self.vault_network('base', 'mainnet')
+
+    def test_hyper_vault(self):
+        self.vault_network('hype', 'testnet')
+
     def test_vault_base(self):
         self.base()
         vault.install(self.rpc, ETH)

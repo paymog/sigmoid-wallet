@@ -2,6 +2,8 @@ import Base
 import ./base-saved.bend as SavedFees
 import ../amount-word.bend as AWord
 import ./plan.bend as Plan
+import ./vault-plan.bend as Vault
+import ../evm/vault.bend as V
 import ./identity.bend as I
 import ./result.bend as R
 import ./account.bend as A
@@ -181,6 +183,22 @@ def spot(accepted: Spot.Accepted, main: Bool) -> String:
   asset = "{\"kind\":\"token\",\"name\":\"HYPE\",\"id\":" ++ R.quote(Hyper.token(main)) ++ ",\"decimals\":8}"
   facts(None{}, f, asset, Bitcoin.signed("HyperCore spot transfer and network"))
 
+def vault_details(saved: Vault.Saved, +net: Eth.Network, +db: U32, +name: String) -> IO(String):
+  Vault.Saved{Vault.Pins{+owner,+v,+a,preview},+request} = saved
+  V.Request{terms,fee} = request
+  do IO<String>:
+    limit : Maybe<&2,Word(256n)> <- saved_cap(db,name,False{})
+    report : String <- estimate(V.Request,Eth.rollup(net),db,name,V.review(Vault.address(owner),net,owner,v,a,request))
+    lines : String = String.join(V.lines(net,owner,v,a,terms),"\n") ++ "\nPreparation estimate (output base units): " ++ Amount.decimal(preview)
+    return ",\"vault\":" ++ R.quote(lines) ++ report ++ details(Eth.rollup(net),limit,fee,"",Bitcoin.signed("Vault, exact input, receiver and gas terms"))
+
+def vault(db: U32, plan: I.Plan, meta: String) -> IO(String):
+  I.Plan{+chain,+network,signer,name,text} = plan
+  do IO<String>:
+    net : Eth.Network <- Bitcoin.required(Eth.Network,Eth.lookup(chain ++ ":" ++ network),"Invalid EVM profile")
+    saved : Vault.Saved <- Bitcoin.required(Vault.Saved,Vault.saved(chain ++ ":" ++ network,signer,text,meta),"Invalid saved vault request")
+    vault_details(saved,net,db,name)
+
 def swap_details(accepted: Swap.Swap, owner: D.Octets, limit: Maybe<&2,Word(256n)>) -> String:
   Swap.Swap{terms,fee} = accepted
   ",\"swap\":" ++ R.quote(String.join(Swap.lines(owner,terms),"\n")) ++ details(False{},limit,fee,"",Bitcoin.signed("Swap terms, recipient and gas price"))
@@ -220,13 +238,14 @@ def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: 
         sol(packet, db, profile, signer, network, hash, name)
 
 def render(saved: Plan.Saved, +db: U32) -> IO(String):
-  Plan.Saved{+family, +profile, +state, +plan, path, hash, identity} = saved
+  Plan.Saved{+family, +profile, +state, +plan, path, +hash, identity} = saved
   I.Plan{+chain, +network, +address, name, +payload} = plan
   valid = Maybe.is_some(&2, A.Account, A.inspect(chain, network, address)) || (String.eq(chain, "btc") && A.script_hash(network, address))
   do IO<String>:
     R.require(Bool.not(String.starts_with(payload,"nonce:")), "review", "unsupported", "Use the command line to review and send durable Solana plans")
     R.require(valid, "review", "storage", "Invalid saved account or network")
-    details : String <- Bool.pick(Unit -> IO(String),String.eq(family,"evm") && String.starts_with(payload,"swap:0x"),_ => swap(db,plan),_ => decode(String.eq(family, "hypercore"), String.eq(family, "bitcoin"), String.eq(family, "evm"), db, profile, plan, hash, path))(Unit{})
+    details : String <- Bool.pick(Unit -> IO(String),String.eq(family,"evm") && String.starts_with(payload,"vault:0x"),_ => vault(db,plan,hash),
+      _ => Bool.pick(Unit -> IO(String),String.eq(family,"evm") && String.starts_with(payload,"swap:0x"),_ => swap(db,plan),_ => decode(String.eq(family, "hypercore"), String.eq(family, "bitcoin"), String.eq(family, "evm"), db, profile, plan, hash, path))(Unit{}))(Unit{})
     repeat : Bool = String.eq(state, "missing") || (String.eq(family, "bitcoin") && String.eq(state, "attempting"))
     status : String = Bool.pick(String, repeat, Bitcoin.check("Only retry the same signed payment", "wallet", "unknown"), Bitcoin.wallet("Plan is still unsigned", String.eq(state, "prepared")))
     return "{\"identity\":" ++ R.quote(identity) ++ ",\"chain\":" ++ R.quote(chain) ++ ",\"network\":" ++ R.quote(network) ++ ",\"profile\":" ++ R.quote(profile) ++ ",\"name\":" ++ R.quote(name) ++ ",\"state\":" ++ R.quote(state) ++ details ++ status ++ "]}"

@@ -40,6 +40,9 @@ class Capabilities(unittest.TestCase):
         for path, value in [
             ('ethereum-erc20.safety.vault-review.evidence', 'evm/swap-review-proof.bend:reviewed'),
             ('base-erc20.safety.vault-signature.level', 'proved'),
+            ('base-erc20.operations.vault-prepare', 'evm-token-prepare'),
+            ('ethereum-erc20.safety.vault-settlement.level', 'proved'),
+            ('hyperevm-erc20.safety.vault-difference.evidence', 'wallet/delta-proof.bend:reconstruct'),
             ('hyperevm-erc20.safety.vault-budget.evidence', 'evm/grant-proof.bend:approval_ceiling'),
             ('ethereum-erc20.safety.mainnet-swap-review.evidence', 'evm/policy-proof.bend:decided_token'),
             ('ethereum-erc20.safety.mainnet-swap-signature.level', 'proved'),

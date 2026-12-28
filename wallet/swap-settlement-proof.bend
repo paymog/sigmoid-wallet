@@ -32,8 +32,8 @@ def iff(+v: S.Verdict, +ok: Bool) -> Type:
   ({v == S.Complete{} : S.Verdict} -> {ok == True{} : Bool}) &
   ({ok == True{} : Bool} -> {v == S.Complete{} : S.Verdict})
 
-# Missing logs are not zero. A debit of zero with equal balances is a gain of
-# zero in Delta. A wrapped balance difference must never count as a transfer.
+# For vaults y is zero: a zero mint counts, a missing mint or short burn does not.
+# A wrapped balance difference must never count as a transfer.
 law exact:
   for +x: M.Octets
   for +y: M.Octets
@@ -84,6 +84,20 @@ def number(+xs: M.Octets, +h: W.word(xs)) -> {Word.to_nat(256n,S.word(xs)) == W.
   +size = Equal.trans(Nat,W.len(ys),Nat.add(W.len(xs),0n),32n,length(xs,[]),Equal.trans(Nat,Nat.add(W.len(xs),0n),W.len(xs),32n,N.add_zero(W.len(xs)),W.width(xs,h)))
   %size : {Word.to_nat(Bytes.width(_),Bytes.from_le(_,ys)) == W.value(xs) : Nat}
   Equal.trans(Nat,Word.to_nat(Bytes.width(W.len(ys)),Bytes.from_le(W.len(ys),ys)),M.little(ys,256n),W.value(xs),Words.from_le(ys,valid),eq)
+
+# A zero output against a positive preview is a loss, not unsigned wraparound.
+law difference:
+  for +preview: M.Octets
+  for +actual: M.Octets
+  for hp: W.word(preview)
+  for ha: W.word(actual)
+  Delta.applies(256n,W.value(preview),W.value(actual),S.difference(preview,S.word(actual)))
+
+def difference(preview,actual,hp,ha):
+  +change = S.difference(preview,S.word(actual))
+  %number(preview,hp) : Delta.applies(256n,_,W.value(actual),change)
+  %number(actual,ha) : Delta.applies(256n,Word.to_nat(256n,S.word(preview)),_,change)
+  Delta.reconstruct(256n,S.word(preview),S.word(actual))
 
 def cancel(+a: Nat, +b: Nat, +c: Nat) -> {Nat.is_eq(b,c) == Nat.is_eq(Nat.add(a,b),Nat.add(a,c)) : Bool}:
   match a:

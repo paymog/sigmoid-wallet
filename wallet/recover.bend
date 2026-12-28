@@ -27,32 +27,35 @@ def address(+mode: A.Mode, data: Bytes.Bytes) -> IO(String):
 def pad(+xs: I.Octets, width: Nat) -> I.Octets:
   List.append(&2, Nat, List.replicate(Nat, Nat.sub(width, List.length(&2, Nat, xs)), 0n), xs)
 
-def body(swap: Bool, +raw: I.Octets) -> I.Parse(I.Octets):
-  match swap:
+def body(wide: Bool, +raw: I.Octets) -> I.Parse(I.Octets):
+  match wide:
     case False{}: I.body(raw)
     case True{}:
       +fields = List.drop(&2, Nat, raw, 4n)
       do Result<&2, &2, String, I.Octets>:
-        I.check(I.equal_bytes(Envelope.packet(fields), raw), "Invalid swap envelope")
+        I.check(I.equal_bytes(Envelope.packet(fields), raw), "Invalid EVM envelope")
         return fields
 
-def authorize(swap: Bool, sender: String, recovered: String, payload: I.Octets, sig: I.Octets, raw: I.Octets) -> Bool:
-  match swap:
+def authorize(wide: Bool, sender: String, recovered: String, payload: I.Octets, sig: I.Octets, raw: I.Octets) -> Bool:
+  match wide:
     case False{}: Auth.authorize(sender, recovered, payload, sig, raw)
     case True{}: String.eq(sender, recovered) && I.equal_bytes(Envelope.packet(Envelope.join(payload, sig)), raw)
 
 def check(+mode: A.Mode, sender: String, +saved: String, +signed: String) -> IO(String):
   do IO<String>:
     +swap : Bool = String.starts_with(saved,"swap:0x")
-    A.check(mode, String.starts_with(signed, "0x") && Nat.is_le(String.length(signed), Bool.pick(Nat,swap,886n,518n)), "Invalid signed envelope")
+    +vault : Bool = String.starts_with(saved,"vault:0x")
+    A.check(mode, String.starts_with(signed, "0x") && Nat.is_le(String.length(signed), Bool.pick(Nat,swap || vault,886n,518n)), "Invalid signed envelope")
     +raw : I.Octets <- A.require(I.Octets, mode, D.hex(String.drop(signed, 2n)), "Invalid hex")
     +grant : Bool = String.starts_with(saved, "approve:0x")
     +token : Bool = String.starts_with(saved, "erc20:0x")
-    A.check(mode, swap || grant || token || String.starts_with(saved,"0x"), "Invalid saved EVM plan")
-    offset : Nat = Bool.pick(Nat, swap, 7n, Bool.pick(Nat, grant, 10n, Bool.pick(Nat, token, 8n, 2n)))
+    A.check(mode, swap || vault || grant || token || String.starts_with(saved,"0x"), "Invalid saved EVM plan")
+    offset : Nat = Bool.pick(Nat, swap, 7n, Bool.pick(Nat, grant, 10n, Bool.pick(Nat, token || vault, 8n, 2n)))
     +unsigned : I.Octets <- A.require(I.Octets, mode, D.hex(String.drop(saved, offset)), "Invalid saved plan")
     +payload : I.Octets <- A.accepted(I.Octets, mode, body(swap, unsigned))
-    body : I.Octets <- A.accepted(I.Octets, mode, body(swap, raw))
+    # A two-byte length needs at least 256 payload bytes after the four-byte header.
+    +wide : Bool = swap || (vault && Nat.is_le(260n,List.length(&2,Nat,raw)))
+    body : I.Octets <- A.accepted(I.Octets, mode, body(wide, raw))
     +sig : I.Octets = List.drop(&2, Nat, body, List.length(&2, Nat, payload))
     +v : I.Field <- A.accepted(I.Field, mode, I.integer(sig, 1n))
     +r : I.Field <- A.accepted(I.Field, mode, I.integer(I.rest(v), 32n))
@@ -62,6 +65,6 @@ def check(+mode: A.Mode, sender: String, +saved: String, +signed: String) -> IO(
     hash : I.Octets <- digest(Tx.to_bytes(unsigned))
     compact : I.Octets = List.append(&2, Nat, pad(I.bytes(r), 32n), List.append(&2, Nat, pad(I.bytes(s), 32n), pad(I.bytes(v), 1n)))
     recovered : String <- address(mode, Tx.to_bytes(List.append(&2, Nat, hash, compact)))
-    A.check(mode, authorize(swap, sender, recovered, payload, sig, raw), "Wrong signer or modified EVM payment")
+    A.check(mode, authorize(wide, sender, recovered, payload, sig, raw), "Wrong signer or modified EVM payment")
     txid : I.Octets <- digest(Tx.to_bytes(raw))
     return "0x" ++ D.hex_encode(txid)

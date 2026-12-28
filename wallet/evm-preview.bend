@@ -18,6 +18,8 @@ import ./result.bend as R
 import ../evm/intent.bend as I
 import ../evm/token.bend as T
 import ../evm/swap.bend as X
+import ../evm/vault.bend as V
+import ./vault-plan.bend as Plan
 import ../evm/uniswap.bend as U
 import ../evm/wire.bend as Wire
 import ../input.bend as Input
@@ -35,6 +37,8 @@ def targets(+sender: String, +to: String, +contract: String, +scale: String) -> 
 
 def watches(p: S.Payment, db: U32, id: String) -> IO(List<&2, Watch>):
   match p:
+    case S.Vault{+sender,Plan.Pins{_,+v,+a,_},V.Terms{_,_,_,_,+r,_}}:
+      IO.pure(List<&2, Watch>, [Watch{sender,"sender","","18"}, Watch{sender,"sender",Plan.address(Bool.pick(I.Octets,r,v,a)),"null"}, Watch{sender,"recipient",Plan.address(Bool.pick(I.Octets,r,a,v)),"null"}])
     case S.Swap{+sender, _, X.Terms{_, _, _, _, a, b, _, _, _, _}}:
       IO.pure(List<&2, Watch>, [Watch{sender,"sender","","18"}, Watch{sender,"sender","0x" ++ D.hex_encode(a),"null"}, Watch{sender,"recipient","0x" ++ D.hex_encode(b),"null"}])
     case S.Native{sender, I.Transfer{_, _, _, _, _, to, _}}:
@@ -86,6 +90,7 @@ def call(sender: String, nonce: I.Octets, gas: I.Octets, to: I.Octets, value: I.
 
 def payment(p: S.Payment) -> Json.Val:
   match p:
+    case S.Vault{sender,Plan.Pins{owner,v,_,_},V.Terms{n,_,_,g,r,x}}: call(sender,n,g,v,[],Plan.calldata(r,owner,x))
     case S.Swap{sender, owner, X.Terms{n, _, _, g, a, b, f, d, x, y}}: call(sender, n, g, U.destination(), [], X.call(owner,a,b,f,d,x,y))
     case S.Native{sender, I.Transfer{_, nonce, _, _, gas, to, value}}: call(sender, nonce, gas, to, value, [])
     case S.Token{sender, T.Payment{_, nonce, _, _, gas, contract, to, units}, _}: call(sender, nonce, gas, contract, [], T.calldata(to, units))
@@ -206,6 +211,7 @@ type Expected is Data:
 
 def expected(p: S.Payment) -> Expected:
   match p:
+    case S.Vault{_,_,_}: Minimum{[]}
     case S.Swap{_, _, X.Terms{_, _, _, _, _, _, _, _, _, y}}: Minimum{y}
     case S.Token{_, _, _}: Boolean{}
     case S.Native{_, _}: EmptyData{}
@@ -345,7 +351,7 @@ def run(file: String, +id: String, port: String) -> IO(Unit):
     +raw : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
     +grant : Bool = String.starts_with(raw,"approve:")
     Input.check(I.rollup(net) || Bool.not(grant), "Balance previews are unavailable for allowance changes")
-    +p : S.Payment <- Speed.decode(net, sender, raw)
+    +p : S.Payment <- Speed.decode(db,id,net, sender, raw)
     token : Expected = expected(p)
     gas : Nat <- Speed.gas(p, nonce)
     xs : List<&2, Watch> <- Bool.pick(Unit -> IO(List<&2,Watch>),grant,_ => IO.pure(List<&2,Watch>,[]),_ => watches(p,db,id))(Unit{})

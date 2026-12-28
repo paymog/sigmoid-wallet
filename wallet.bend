@@ -29,6 +29,7 @@ import ./wallet/evm.bend as Evm
 import ./wallet/evm-sync.bend as EvmSync
 import ./wallet/swap.bend as Swap
 import ./wallet/vault.bend as Vault
+import ./wallet/vault-pay.bend as VaultPay
 import ./wallet/swap-pay.bend as SwapPay
 import ./wallet/erc20.bend as ERC
 import ./wallet/allowances.bend as Allowances
@@ -59,6 +60,7 @@ def usage() -> String:
   "\nsigmoid-wallet --db FILE sol-nonce NAME PORT ID ADDRESS\nsigmoid-wallet --db FILE sol-nonce-show NAME ID\nsigmoid-wallet --db FILE sol-nonce-release PLAN\nsigmoid-wallet --db FILE sol-token-prepare NAME PORT PLAN ASSET OWNER UNITS FEE_CAP (BLOCKHASH | nonce:ID) [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]" ++
   "\nsigmoid-wallet --db FILE sol-prepare NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP (BLOCKHASH | nonce:ID) [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]\nCSV: address,amount,reference (SOL, up to 9 decimal places, 1232-byte transaction)" ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
+  "\nsigmoid-wallet --db FILE " ++ VaultPay.usage() ++ "\nUse decimal base units and hex fees. The vault can pay less than the preview." ++
   "\nsigmoid-wallet --db FILE " ++ Vault.usage() ++ "\nRead an ERC-4626 vault at one block. Use contract addresses and decimal asset base units." ++
   "\nsigmoid-wallet --db FILE evm-swap-quote NAME PORT ID TOKEN_IN TOKEN_OUT FEE AMOUNT_IN BPS SECONDS\nEthereum mainnet only. Use contract addresses, fee per million, decimal base units, 0 to 500 basis points and 1 to 86400 seconds." ++
   "\nsigmoid-wallet --db FILE evm-swap-prepare NAME PORT PLAN QUOTE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse a fresh quote and hex fees. Approve the router separately with evm-approve." ++
@@ -232,7 +234,8 @@ def route(machine: Bool, nonce: Maybe<&2, Nonce.Command>, swap: Bool, +cmd: Stri
       Bool.pick(String -> List<String> -> IO(Unit), String.eq(cmd,"evm-swap-prepare"), SwapPay.run, Swap.run)(file,args)
     case _ None{} False{}:
       Bool.pick(String -> List<String> -> IO(Unit), String.eq(cmd, "evm-vault"), Vault.run,
-        f => xs => account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), cmd <> xs, f, cmd))(file,args)
+      Bool.pick(String -> List<String> -> IO(Unit), String.eq(cmd, "evm-vault-prepare"), VaultPay.run,
+        f => xs => account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), cmd <> xs, f, cmd)))(file,args)
 
 def node_flags(network: String, port: String, cookie: String) -> Bool:
   String.eq(network, "--network") && String.eq(port, "--port") && String.eq(cookie, "--cookie")

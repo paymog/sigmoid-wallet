@@ -1,6 +1,7 @@
 import Base
 
 import ./identity.bend as I
+import ./vault-plan.bend as Vault
 import ./result.bend as R
 import ../bitcoin/tx.bend as Tx
 import ../decoding.bend as D
@@ -59,8 +60,9 @@ def query(family: String, names: String, +tables: String, command: String, id: S
       IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",b.psbt,'' FROM plans b JOIN profiles p USING(name,network)" ++ joins ++ " WHERE b.id=? AND p.chain='btc'")
     case "evm":
       state = Bool.pick(String, has(tables, "evm_attempts"), "CASE WHEN state='prepared' AND EXISTS(SELECT 1 FROM evm_attempts WHERE plan=e.id) THEN 'attempting' ELSE state END", "state")
+      meta = Bool.pick(String,has(tables,"vault_plans"),"CASE WHEN e.raw GLOB 'vault:*' THEN " ++ Vault.metadata() ++ " ELSE '' END","''")
       base = Bool.pick(String, has(tables,"base_fees"), " OR (p.chain='base' AND EXISTS(SELECT 1 FROM base_fees f WHERE f.plan=e.id AND f.raw=e.raw AND f.block=e.block))", "")
-      IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",e.raw,'' FROM evm_plans e JOIN profiles p USING(name) WHERE e.id=? AND (p.chain IN ('eth','hype')" ++ base ++ ") AND lower(p.address)=e.sender")
+      IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",e.raw," ++ meta ++ " FROM evm_plans e JOIN profiles p USING(name) WHERE e.id=? AND (p.chain IN ('eth','hype')" ++ base ++ ") AND lower(p.address)=e.sender")
     case "solana":
       state = Bool.pick(String, has(tables, "sol_attempts"), "coalesce((SELECT coalesce(state,'attempting') FROM sol_attempts WHERE plan=s.id),'prepared')", "'prepared'")
       IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",s.message,s.hash FROM sol_plans s JOIN profiles p USING(name,network) WHERE s.id=? AND p.chain='sol' AND p.address=s.payer")
@@ -75,13 +77,13 @@ type Read is Data:
   Loaded{saved: Saved}
   Invalid{code: String, message: String}
 
-def identify(input: Maybe<&2, String>, family: String, profile: String, state: String, chain: String, network: String, address: String, id: String, path: String, hash: String, command: String) -> IO(Read):
+def identify(input: Maybe<&2, String>, family: String, profile: String, state: String, chain: String, network: String, address: String, id: String, path: String, +hash: String, command: String) -> IO(Read):
   match input:
     case None{}: IO.pure(Read, Invalid{"storage", "Invalid saved Solana message"})
-    case Some{stdin}:
+    case Some{+stdin}:
       +plan : I.Plan = I.Plan{chain, network, address, id, stdin}
       do IO<Read>:
-        identity : String <- digest(Json.utf8(I.text(plan)), command)
+        identity : String <- digest(Json.utf8(I.text(plan) ++ Bool.pick(String,String.starts_with(stdin,"vault:0x"),hash,"")), command)
         return Loaded{Saved{family, profile, state, plan, path, hash, identity}}
 
 def prepend(value: Result<&1, &1, U32 & String, String>, tail: List<&2, String>) -> List<&2, String>:
@@ -148,6 +150,8 @@ def options(family: String, +path: String, +hash: String, +payload: String) -> S
       Bool.pick(String, String.starts_with(path, "m/48'"), ",\"--account\",\"FILE\"", "")
     case "solana":
       Bool.pick(Unit -> String, String.starts_with(payload,"nonce:"), _ => nonce_options(Policy.packet(String.drop(payload,6n)),hash), _ => ",\"--blockhash\"," ++ R.quote(hash))(Unit{}) ++ ",\"--path\"," ++ R.quote(path)
+    case "evm":
+      Bool.pick(String,String.starts_with(payload,"vault:0x"),",\"--vault\"," ++ R.quote(String.take(hash,42n)) ++ ",\"--asset\"," ++ R.quote(String.take(String.drop(hash,42n),42n)),"") ++ ",\"--path\"," ++ R.quote(path)
     case _: ",\"--path\"," ++ R.quote(path)
 
 def facts(+state: String) -> String:

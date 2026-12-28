@@ -77,7 +77,7 @@ def estimate(base: Maybe<&2,Bool>, db: U32, node: Core.Node, +block: String, id:
         save(quote,db,id,unsigned,block)
 
 def size(+text: String) -> Nat:
-  offset = Bool.pick(Nat,String.starts_with(text,"approve:"),10n,Bool.pick(Nat,String.starts_with(text,"erc20:"),8n,2n))
+  offset = Bool.pick(Nat,String.starts_with(text,"approve:"),10n,Bool.pick(Nat,String.starts_with(text,"erc20:") || String.starts_with(text,"vault:"),8n,2n))
   Nat.div(Nat.sub(String.length(text),offset),2n)
 
 def planned(base: Bool, db: U32, id: String) -> IO(Unit):
