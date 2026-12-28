@@ -25,11 +25,11 @@ def admit(~hex: I.Octets -> String, +raw: I.Octets, +sig: I.Octets, +p: T.Paymen
       (Auth.exact(raw, T.raw(p), h), Token.review_matches_transfer(~hex, raw, p, sig, h))
 
 def token_body(~hex: I.Octets -> String, +raw: I.Octets, +net: I.Network, +sig: I.Octets, +payload: I.Octets) ->
-  P.OnDone(T.Payment, T.body(raw, net, payload), p => agreed(~hex, raw, sig, p)):
+  P.OnDone(T.Payment, T.body(~T.admit, raw, net, payload), p => agreed(~hex, raw, sig, p)):
   +size = List.length(&2, Nat, payload)
   +offset = Nat.sub(size, 71n)
   +tail = List.drop(&2, Nat, payload, offset)
-  P.guarded(T.Payment, p => agreed(~hex, raw, sig, p), Nat.is_le(71n, size) && Nat.is_le(size, 188n), "Invalid ERC-20 payload length", T.fields_at(raw, net, payload, offset), _ =>
+  P.guarded(T.Payment, p => agreed(~hex, raw, sig, p), Nat.is_le(71n, size) && Nat.is_le(size, 188n), "Invalid ERC-20 payload length", T.fields_at(~T.admit, raw, net, payload, offset), _ =>
     on_success(I.Transfer, T.Payment, I.decode(T.prefix(payload, offset), net), t => T.admit(raw, T.unpack(t, net, tail)), p => agreed(~hex, raw, sig, p),
       +t => admit(~hex, raw, sig, T.unpack(t, net, tail), T.canonical(raw, T.unpack(t, net, tail)), {==})))
 
@@ -43,7 +43,7 @@ law signing_payloads:
 
 def signing_payloads(hex, raw, net, sig):
   (L.review_matches_preimage(raw, net, sig, hex),
-   on_success(I.Octets, T.Payment, I.body(raw), payload => T.body(raw, net, payload), p => agreed(~hex, raw, sig, p), +payload => token_body(~hex, raw, net, sig, payload)))
+   on_success(I.Octets, T.Payment, I.body(raw), payload => T.body(~T.admit, raw, net, payload), p => agreed(~hex, raw, sig, p), +payload => token_body(~hex, raw, net, sig, payload)))
 
 law native_success:
   for +raw: I.Octets
@@ -88,9 +88,9 @@ def token_success(raw, net, b, t, framed, size, decoded, wire):
   +canonical : {T.canonical(raw, p) == True{} : Bool} =
     (%Equal.sym(I.Octets, raw, T.raw(p), wire) : {T.canonical(_, p) == True{} : Bool}; Token.canonical_transfer(p))
   %Equal.sym(I.Parse(I.Octets), I.body(raw), Done{b}, framed) :
-    {Result.bind(&2, &2, String, I.Octets, T.Payment, _, x => T.body(raw, net, x)) == Done{p} : I.Parse(T.Payment)}
+    {Result.bind(&2, &2, String, I.Octets, T.Payment, _, x => T.body(~T.admit, raw, net, x)) == Done{p} : I.Parse(T.Payment)}
   %Equal.sym(Bool, supported(b), True{}, size) :
-    {Result.bind(&2, &2, String, Unit, T.Payment, I.check(_, "Invalid ERC-20 payload length"), u => T.fields_at(raw, net, b, cut(b))) == Done{p} : I.Parse(T.Payment)}
+    {Result.bind(&2, &2, String, Unit, T.Payment, I.check(_, "Invalid ERC-20 payload length"), u => T.fields_at(~T.admit, raw, net, b, cut(b))) == Done{p} : I.Parse(T.Payment)}
   %Equal.sym(I.Parse(I.Transfer), I.decode(T.prefix(b, cut(b)), net), Done{t}, decoded) :
     {Result.bind(&2, &2, String, I.Transfer, T.Payment, _, x => T.admit(raw, payment(x, net, b))) == Done{p} : I.Parse(T.Payment)}
   %Equal.sym(Bool, T.canonical(raw, p), True{}, canonical) :

@@ -1,5 +1,6 @@
 import Base
 import ./token.bend as Token
+import ./grant.bend as Grant
 import ../approval.bend as Approval
 import ../input.bend as Input
 import ../keys.bend as Keys
@@ -46,6 +47,13 @@ def token(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, network: I
     raw : Octets <- Keys.unhex(String.drop(text, 8n))
     accepted : Spend.Accepted<Token.Payment> <- Input.accepted(Spend.Accepted<Token.Payment>, Spend.decide_token(raw, network, signer))
     approve(Token.Payment, mode, signer, key, text, own, accepted, Token.signed)
+
+def grant(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, network: Intent.Network, +text: String, own: String) -> IO(Unit):
+  do IO<Unit>:
+    Input.check(Nat.is_le(String.length(text), 392n), "Oversize ERC-20 approval")
+    raw : Octets <- Keys.unhex(String.drop(text, 10n))
+    accepted : Spend.Accepted<Token.Payment> <- Input.accepted(Spend.Accepted<Token.Payment>, Grant.decide(raw, network, signer))
+    approve(Token.Payment, mode, signer, key, text, own, accepted, Grant.signed)
 
 def deposit(accepted: Spend.Accepted<Intent.Plan>) -> Bool:
   Spend.Accepted{plan, _, _, _, _} = accepted

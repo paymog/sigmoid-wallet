@@ -76,7 +76,7 @@ def usage(+chain: Chain) -> String:
     case Solana{_}:
       "address|review|sign --network " ++ networks(chain) ++ " [--blockhash HASH] [--path PATH] [--approve CODE]\nReview and sign require a recent blockhash from the selected cluster."
     case _:
-      "address|review|sign --network " ++ networks(chain) ++ " [--path PATH] [--approve CODE]"
+      "address|review|sign --network " ++ networks(chain) ++ " [--path PATH] [--approve CODE]\nEVM input: 0x for native payments, erc20:0x for transfers, approve:0x for grants or revocations."
 
 def options(+chain: Chain, cmd: String, flag: String, net: String, args: List<String>) -> IO(Unit):
   match args:
