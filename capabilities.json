@@ -110,7 +110,7 @@
   },
   "facts": {
     "simulated": {
-      "base": "Base simulation is unavailable.",
+      "base": "The local node simulated the payment at the balance block. Data and operator fees are estimates.",
       "bitcoin": "Core accepted the finalized transaction in testmempoolaccept. It did not broadcast it.",
       "ethereum": "The node accepted a call at the saved block. Execution can change.",
       "hyperevm": "The node accepted a call at the saved block. Execution can change.",
@@ -118,7 +118,7 @@
       "hypercore": "No simulation. Balance and nonce checks do not predict execution."
     },
     "signed": {
-      "base": "An offline signature covers the transaction, not a limit on the L1 data fee.",
+      "base": "A signature caps execution only. It cannot cap data or operator fees.",
       "bitcoin": "The PSBT carries signatures. A partial PSBT may still need cosigners.",
       "ethereum": "A signed type 2 envelope is available. Submission checks its fields and recovered sender.",
       "hyperevm": "A signed type 2 envelope is available. Submission checks its fields and recovered sender.",
@@ -286,31 +286,31 @@
       "chain": "base",
       "kind": "native",
       "networks": ["mainnet", "sepolia"],
-      "operations": {"inspect": "inspect", "import": "import"},
+      "operations": {"inspect": "inspect", "import": "import", "sync": "evm-sync", "prepare": "evm-prepare", "preview": "evm-preview", "export": "evm-prepare"},
       "safety": {
         "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_native"},
         "spending-policy": {"level": "tested", "evidence": "test_base.py:test_policy_and_usage"},
         "local-signature": {"level": "tested", "evidence": "test_base.py:test_sign"},
-        "simulation": {"level": "none", "evidence": "VERIFICATION.md:Base"},
+        "simulation": {"level": "tested", "evidence": "anvil_check.py:test_base_fees"},
         "settlement": {"level": "none", "evidence": "VERIFICATION.md:Base"},
         "recovery": {"level": "none", "evidence": "VERIFICATION.md:Base"}
       },
-      "limits": ["Public profiles and offline signing only. The execution fee limit excludes the L1 data fee."]
+      "limits": ["Data and operator fees are estimates. No hard total limit, submission or settlement."]
     },
     "base-erc20": {
       "chain": "base",
       "kind": "erc20",
       "networks": ["mainnet", "sepolia"],
-      "operations": {"inspect": "inspect", "import": "import"},
+      "operations": {"inspect": "inspect", "import": "import", "sync": "evm-sync", "prepare": "evm-token-prepare", "preview": "evm-preview", "export": "evm-token-prepare", "watch": "evm-token", "allowance": "evm-allowance", "approve": "evm-approve", "saved-allowances": "evm-allowances"},
       "safety": {
         "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_token"},
         "spending-policy": {"level": "tested", "evidence": "test_base.py:test_policy_and_usage"},
         "local-signature": {"level": "tested", "evidence": "test_base.py:test_sign"},
-        "simulation": {"level": "none", "evidence": "VERIFICATION.md:Base"},
+        "simulation": {"level": "tested", "evidence": "anvil_check.py:test_base_transfer"},
         "settlement": {"level": "none", "evidence": "VERIFICATION.md:Base"},
         "recovery": {"level": "none", "evidence": "VERIFICATION.md:Base"}
       },
-      "limits": ["Public profiles and offline signing only. The execution fee limit excludes the L1 data fee."]
+      "limits": ["Data and operator fees are estimates. No hard total limit, submission or settlement."]
     },
     "ethereum-native": {
       "chain": "ethereum",

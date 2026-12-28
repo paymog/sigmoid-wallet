@@ -198,7 +198,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `plans ACCOUNT` | `plans` lists unsigned plan names for this account. |
 | `payments ACCOUNT` | `plans` lists all saved plan names for this account. `rows` gives the corresponding `outcome` results in the same order, from one database snapshot. If a plan cannot be read, its row contains only `name` and `error` (text). An unknown account fails the request. |
 | `outcome PLAN` | `identity`, `name`, `profile`, `chain`, `network`, `outcome`, `detail`, `txid` (empty if unavailable), `related` plans with their `name`, `kind` and `outcome`, and `actions`. `checked_at` is the wallet time of the last successful status check in Unix seconds as a string, or `null` if unknown. The reader does not contact the network. |
-| `review PLAN` | The plan identity, account, network and state. `outputs` gives each recipient or change address, asset and base units. An allowance change has no outputs. Its `allowance` gives the asset, spender, target in base units, nonce, gas limit (`gas`), priority fee and maximum price (`priority` and `price` in wei per gas). `fee.amount` gives the exact fee or upper bound. `fee.cap` gives the chosen total limit as a decimal string in satoshis, wei or lamports, or `null` if not saved. `checks` gives each result and its basis. |
+| `review PLAN` | The plan identity, account, network and state. `outputs` gives each recipient or change address, asset and base units. An allowance change has no outputs. Its `allowance` gives the asset, spender, target in base units, nonce, gas limit (`gas`), priority fee and maximum price (`priority` and `price` in wei per gas). `fee.amount` gives the exact fee or upper bound. On Base, `fee.kind` is `execution_maximum`, the cap covers execution only and `baseFeeEstimate` lists the estimates in wei. `fee.cap` gives the chosen total limit as a decimal string in satoshis, wei or lamports, or `null` if not saved. `checks` gives each result and its basis. |
 
 `evm-preview` and `sol-preview` print the report and save it in the public database. Each preview replaces the previous report for that plan. If the database changes during simulation or the save fails, the wallet still prints the report. It writes an error to stderr and exits nonzero.
 
@@ -514,9 +514,9 @@ Each signer command requires `--network`. Choose `mainnet` explicitly for live t
 
 Base uses Ethereum’s default path, `m/44'/60'/0'/0/0`. The same key gives the same address. Use `./sigmoid base address --network sepolia` or replace `sepolia` with `mainnet`. Review and sign an unsigned type 2 request with `base` instead of `eth` in the example below. Check the network and chain ID before approving.
 
-**The fee limit covers execution only.** Base charges a separate L1 data fee that the signature cannot limit. The offline signer cannot estimate it. A spending policy also counts only the execution fee.
+**The fee limit covers execution only.** The signature and offline policy cannot limit L1 data or operator fees. Both may rise before inclusion. Do not sign if you need a hard total limit.
 
-The wallet can inspect an address and create, import, list or select a public profile on either Base network. It cannot sync, prepare, submit or track Base payments. The desktop app hides these profiles.
+Use the EVM commands below with a local Base node to sync, prepare ETH payments (including batches), prepare token transfers or change allowances. Preparation prints the unsigned payload first, then fee estimates. Use only the payload for signing. Allowance changes return the estimate in JSON. Review and preview show the same estimate at the saved block. The wallet cannot submit, replace or track Base transactions. The desktop app hides Base profiles.
 
 ### Ethereum and HyperEVM
 
@@ -713,6 +713,7 @@ For an offline allowance, use `approve:0x02` followed by the hex RLP list with t
 Use a loopback JSON-RPC endpoint. Set `PIN` to a trusted block hash from a source independent of that endpoint. The first sync pins it to the profile. Use the same hash on each sync.
 
 - Ethereum (`eth`): use the genesis hash.
+- Base (`base`): use `0xf712aa9241cc24369b143cf6dce85f0902a9731e70d66818a3a5845b296c73dd` for mainnet or `0x0dcc9e089e30b90ddfc55be9a37dd15bc551aeee999d2e2b51414c54eaf934e4` for Sepolia.
 - HyperEVM (`hype`): choose a recent block on the correct network from an independent block explorer. The official nodes do not serve block zero. The wallet checks the chain ID, looks up the anchor by hash and checks the hash at its height. If the node drops the anchor, use a node that still serves it or create a new profile with a recent trusted anchor.
 
 ```sh
@@ -722,7 +723,7 @@ Use a loopback JSON-RPC endpoint. Set `PIN` to a trusted block hash from a sourc
 
 The last argument selects the most recent 1–10000 blocks. Each sync replaces that window. History includes successful top-level native transfers, not contract-internal movements. It is incomplete unless the window reaches block zero with the pinned hash. The base fee is in wei at the displayed block.
 
-Ethereum reads balances, code, gas estimates and simulations at the specified block hash. Preparation requires that block to remain the latest. The pending nonce is a separate mempool observation.
+Ethereum and Base read balances, code, gas estimates and simulations at the specified block hash. Preparation requires that block to remain the latest. The pending nonce is a separate mempool observation.
 
 The [official HyperEVM RPC](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm/json-rpc) supports only `latest` for state reads, gas estimates and simulations. Native and token balances are read **at or after** the displayed block. Reads can span several blocks. The saved block must still be canonical at its height. The wallet checks the latest nonce, which can miss pending payments. In the v1 reader, `genesis` holds the anchor, the observation `hash` marks this lower bound and `pending_nonce` holds the latest nonce.
 
@@ -730,7 +731,7 @@ Prepare a native payment after sync. The four numbers are canonical RPC hex quan
 
 Native payments, token transfers and HyperCore deposits share a nonce for the same sender and chain ID. A different profile or trusted block does not release it. Another network can use the same number. If an older wallet saved conflicting plans, Sigmoid names them and refuses a new payment at that nonce. You can still check or submit the saved payments. Separate wallet databases do not share reservations.
 
-For native and ERC-20 payments, the wallet asks the node to estimate gas. It uses the higher of the estimate and the minimum: 21,000 for native payments or 100,000 for ERC-20. A new account can cost more. The wallet refuses a limit above 16,777,216 or a maximum fee above your budget. It simulates the payment with the selected limit. Check the gas limit and total fee bound in wei on the offline signer.
+For native and ERC-20 payments, the wallet asks the node to estimate gas. It uses the higher of the estimate and the minimum: 21,000 for native payments or 100,000 for ERC-20. A new account can cost more. The wallet refuses a limit above 16,777,216 or a maximum fee above your budget. It simulates the payment with the selected limit. Check the gas limit and execution fee bound in wei on the offline signer.
 
 ```sh
 ./sigmoid-wallet --db public.db evm-prepare alice 8545 rent "$TO" 0xde0b6b3a7640000 0x77359400 0x6fc23ac00 0x23cfb4e356000
@@ -744,7 +745,7 @@ For several native payments, use the Bitcoin batch CSV format above (`address,am
 ./sigmoid-view --db public.db plan payroll-1
 ```
 
-The last number caps the sum of maximum fees in wei. The wallet saves all plans and reserves consecutive nonces together, or saves nothing. Each plan has its own fee limit. **This is not atomic on chain.** Earlier payments can land while later ones do not. A missing nonce blocks later payments. Review, approve and submit `payroll-1`, `payroll-2` and so on separately, in order. Ethereum requires the next pending nonce. On HyperEVM, wait for the previous transaction to be mined.
+The last number caps the sum of maximum execution fees in wei. On Base, each row also needs twice the estimated data and operator fees in available ETH. The wallet refuses a hard total fee cap (`--total-fee-cap`). Reconciliation and submission are unavailable there. The wallet saves all plans and reserves consecutive nonces together, or saves nothing. Each plan has its own fee limit. **This is not atomic on chain.** Earlier payments can land while later ones do not. A missing nonce blocks later payments. Review, approve and submit `payroll-1`, `payroll-2` and so on separately, in order. Ethereum requires the next pending nonce. On HyperEVM, wait for the previous transaction to be mined.
 
 To resume, run `evm-status PLAN PORT` for each attempted payment, then `reconcile payroll`. Retry the same signed transaction if missing, or use `evm-speed-up` or `evm-cancel` on its original plan. Do not prepare a new batch to retry. `reconcile` reads saved states, not the node. It reports requested, confirmed, pending (including unsent or uncertain) and failed (including cancelled) amounts in wei. `fee` and `cap` describe the original batch. Replacements need their own fee approval and can cost more.
 

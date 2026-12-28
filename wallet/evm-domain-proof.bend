@@ -99,20 +99,24 @@ law state_reads:
   for +tip: String
   {D.state_tag(Intent.Ethereum{}, Some{tip}) == D.Pinned{tip} : D.Tag} &
   {D.state_tag(Intent.Sepolia{}, Some{tip}) == D.Pinned{tip} : D.Tag} &
+  {D.state_tag(Intent.BaseMainnet{}, Some{tip}) == D.Pinned{tip} : D.Tag} &
+  {D.state_tag(Intent.BaseSepolia{}, Some{tip}) == D.Pinned{tip} : D.Tag} &
   {D.state_tag(Intent.HyperEVM{}, Some{tip}) == D.Latest{} : D.Tag} &
   {D.state_tag(Intent.HyperEVMMainnet{}, Some{tip}) == D.Latest{} : D.Tag}
 
 def state_reads(tip):
-  ({==}, {==}, {==}, {==})
+  ({==}, {==}, {==}, {==}, {==}, {==})
 
 law nonce_reads:
   {D.state_tag(Intent.Ethereum{}, None{}) == D.Pending{} : D.Tag} &
   {D.state_tag(Intent.Sepolia{}, None{}) == D.Pending{} : D.Tag} &
+  {D.state_tag(Intent.BaseMainnet{}, None{}) == D.Pending{} : D.Tag} &
+  {D.state_tag(Intent.BaseSepolia{}, None{}) == D.Pending{} : D.Tag} &
   {D.state_tag(Intent.HyperEVM{}, None{}) == D.Latest{} : D.Tag} &
   {D.state_tag(Intent.HyperEVMMainnet{}, None{}) == D.Latest{} : D.Tag}
 
 def nonce_reads():
-  ({==}, {==}, {==}, {==})
+  ({==}, {==}, {==}, {==}, {==}, {==})
 
 law reaches_genesis:
   for +height: Nat

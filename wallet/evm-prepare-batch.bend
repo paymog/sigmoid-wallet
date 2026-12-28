@@ -1,4 +1,6 @@
 import Base
+import ./base-oracle.bend as Oracle
+import ./base-fees.bend as Fees
 import ./evm-batch.bend as M
 import ./batch.bend as C
 import ./batch-file.bend as FileBatch
@@ -37,15 +39,15 @@ def nonce(n: Int.U64) -> I.Octets:
   Wire.trim_zero(A.octets(8n, bits, []))
 
 type Context is Data:
-  Context{db: U32, tables: String, id: String, name: String, net: I.Network, root: String, block: String, sender: String, node: Core.Node, tip: I.Octets, price: I.Octets}
+  Context{db: U32, tables: String, id: String, name: String, net: I.Network, root: String, block: String, sender: String, node: Core.Node, tip: I.Octets, price: I.Octets, oracle: Maybe<&2,Bool>}
 
-def prepare(+ctx: Context, item: M.Item) -> IO(M.Charge):
-  Context{db, tables, id, name, net, root, block, sender, node, tip, price} = ctx
+def prepare(+ctx: Context, item: M.Item) -> IO(M.Charge & Fees.Quote):
+  Context{db, tables, id, name, net, root, block, sender, node, tip, price, oracle} = ctx
   M.Item{C.Row{n, +to, _, +amount, recipient}, +seq} = item
   +plan = M.name(id, n)
   +state = Domain.state_tag(net, Some{block})
   +call : Pay.Call = Pay.Call{sender, to, "value", Pay.quantity(amount), Pay.quantity(tip), Pay.quantity(price)}
-  do IO<M.Charge>:
+  do IO<M.Charge & Fees.Quote>:
     unused(db, tables, plan)
     Input.check(Bool.not(Domain.hyper(net) && String.eq(to, Deposit.address())), "Use hyper-deposit for the HyperCore system address")
     code : Json.Val <- Rpc.get(node, "eth_getCode", [W.string(to), E.tag(state)])
@@ -55,17 +57,35 @@ def prepare(+ctx: Context, item: M.Item) -> IO(M.Charge):
     Pay.native(node, state, call, encoded)
     +payload : I.Octets = I.preimage(Encode.native(net, nonce(seq), tip, price, encoded, recipient, amount))
     _ : I.Plan <- Input.accepted(I.Plan, I.prepare(payload, net))
-    Pay.insert(db, net, plan, name, root, sender, Int.U64.show(seq), block, "0x" ++ D.hex_encode(payload), Budget.max_fee(gas, price))
-    return M.Charge{amount, gas}
+    +unsigned : String = "0x" ++ D.hex_encode(payload)
+    quote : Fees.Quote <- Oracle.estimate(oracle,db,node,block,plan,unsigned,List.length(&2,Nat,payload),gas,price)
+    Pay.insert(db, net, plan, name, root, sender, Int.U64.show(seq), block, unsigned, Budget.max_fee(gas, price))
+    return (M.Charge{amount, gas}, quote)
 
-def save(xs: M.Items, +ctx: Context) -> IO(M.Charges):
+type Prepared is Data:
+  Prepared{charges: M.Charges, quote: Fees.Quote}
+
+def charges(saved: Prepared) -> M.Charges:
+  Prepared{xs,_} = saved
+  xs
+
+def fees(saved: Prepared) -> Fees.Quote:
+  Prepared{_,quote} = saved
+  quote
+
+def combine(base: Bool, pair: M.Charge & Fees.Quote, result: Prepared) -> Prepared:
+  (charge,quote) = pair
+  Prepared{tail,total} = result
+  Prepared{charge <> tail,Bool.pick(Unit -> Fees.Quote,base,_ => Fees.add(32n,quote,total),_ => Fees.Quote{[],[],[]})(Unit{})}
+
+def save(xs: M.Items, +ctx: Context, +base: Bool) -> IO(Prepared):
   match xs:
-    case Nil{}: IO.pure(M.Charges, [])
+    case Nil{}: IO.pure(Prepared, Prepared{[],Fees.Quote{[],[],[]}})
     case item <> rest:
-      do IO<M.Charges>:
-        charge : M.Charge <- prepare(ctx, item)
-        tail : M.Charges <- save(rest, ctx)
-        return charge <> tail
+      do IO<Prepared>:
+        pair : M.Charge & Fees.Quote <- prepare(ctx, item)
+        result : Prepared <- save(rest, ctx, base)
+        return combine(base,pair,result)
 
 def run(file: String, +name: String, port: String, +id: String, parsed: M.Rows & String, priority: String, maximum: String, budget: String) -> IO(Unit):
   (+rows, csv) = parsed
@@ -91,17 +111,23 @@ def run(file: String, +name: String, port: String, +id: String, parsed: M.Rows &
     +node : Core.Node <- E.connect(db, net, port, root)
     balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.tag(Domain.state_tag(net, Some{block}))])
     raw : String <- E.text(Some{balance})
-    funds : I.Octets <- Pay.number(raw)
-    +charges : M.Charges <- save(items, Context{db, tables, id, name, net, root, block, sender, node, tip, price})
+    +funds : I.Octets <- Pay.number(raw)
+    +base : Bool = I.rollup(net)
+    oracle : Maybe<&2,Bool> <- Oracle.context(base,db,node,block)
+    +saved : Prepared <- save(items, Context{db, tables, id, name, net, root, block, sender, node, tip, price, oracle},base)
+    +charges : M.Charges = charges(saved)
+    quote : Fees.Quote = fees(saved)
     Input.check(M.affordable(charges, price, funds, cap, 32n), "Insufficient balance for the batch or aggregate gas budget exceeded")
     E.check_tip(Domain.hyper(net), db, node, block, "Stale EVM snapshot. Sync again")
     _ : I.Octets <- Pay.pending(net, node, sender, expected)
+    report : String <- Oracle.check(base,db,node,block,quote,M.columns(charges,32n),funds,cap)
     +count : String = Nat.show(List.length(&2, M.Row, rows))
     FileBatch.save(db, id, csv, "")
     Store.execute(db, "CREATE TABLE IF NOT EXISTS evm_batches(id TEXT PRIMARY KEY,name TEXT NOT NULL,sender TEXT NOT NULL,chain_id TEXT NOT NULL,genesis TEXT NOT NULL,first_nonce TEXT NOT NULL,items TEXT NOT NULL,tip TEXT NOT NULL,price TEXT NOT NULL,cap TEXT NOT NULL)", [])
     Store.execute(db, "INSERT INTO evm_batches VALUES(?,?,?,?,?,?,?,?,?,?)", [id, name, sender, Reserve.chain(net), root, expected, count, D.hex_encode(tip), D.hex_encode(price), Amount.decimal(cap)])
     Store.finish(db)
-    IO.print(warning() ++ "\nSaved " ++ count ++ " plans: " ++ id ++ "-1 through " ++ id ++ "-" ++ count ++ ". Maximum fee: " ++ Budget.max_fee(M.gas(charges), price) ++ " wei. Cap: " ++ Amount.decimal(cap) ++ " wei. Run reconcile " ++ id ++ " to see each payment.")
+    +summary : String = "Saved " ++ count ++ " plans: " ++ id ++ "-1 through " ++ id ++ "-" ++ count ++ ". "
+    IO.print(Bool.pick(String,base,Oracle.output("Not atomic. Base submission is unavailable. " ++ summary ++ "Execution budget: " ++ Amount.decimal(cap) ++ " wei.",report),warning() ++ "\n" ++ summary ++ "Maximum fee: " ++ Budget.max_fee(M.gas(charges), price) ++ " wei. Cap: " ++ Amount.decimal(cap) ++ " wei. Run reconcile " ++ id ++ " to see each payment."))
 
 def dispatch(args: List<String>, +file: String) -> IO(Unit):
   match args:
@@ -109,4 +135,4 @@ def dispatch(args: List<String>, +file: String) -> IO(Unit):
       Bool.pick(Unit -> IO(Unit), String.eq(to, "--batch"),
         _ => IO.bind(M.Rows & String, Unit, FileBatch.csv(M.Rows, value, text => M.parse(C.lines(text))), parsed => run(file, name, port, id, parsed, tip, price, cap)),
         _ => Pay.run(False{}, [name, port, id, to, value, tip, price, cap], file))(Unit{})
-    case _: IO.die(Unit, 2, "Expected NAME PORT PLAN (TO VALUE | --batch FILE) PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")
+    case other: Pay.invalid(other, "Expected NAME PORT PLAN (TO VALUE | --batch FILE) PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")

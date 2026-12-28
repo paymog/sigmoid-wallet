@@ -140,6 +140,7 @@ def run(+cancel: Bool, args: List<String>, file: String) -> IO(Unit):
         +db : U32 <- Store.plan(file, parent, "evm_plans")
         domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM evm_plans JOIN profiles USING(name) WHERE id=?", [parent])
         +net : I.Network <- E.network(domain)
+        Input.check(Bool.not(I.rollup(net)), I.unsupported())
         Reserve.migrate(db)
         used : String <- Store.scalar(db, "SELECT CAST(count(*) AS TEXT) FROM evm_plans WHERE id=?", [id])
         Input.check(String.eq(used, "0"), "Choose a new plan name")

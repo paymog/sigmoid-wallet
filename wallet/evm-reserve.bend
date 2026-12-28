@@ -15,10 +15,10 @@ def create(+db: U32) -> IO(Unit):
     Store.execute(db, "CREATE INDEX evm_slot ON evm_plans(chain_id,sender,nonce)", [])
 
 def domain() -> String:
-  "CASE p.chain||':'||p.network WHEN 'eth:mainnet' THEN ?1 WHEN 'eth:sepolia' THEN ?2 WHEN 'hype:mainnet' THEN ?3 WHEN 'hype:testnet' THEN ?4 END"
+  "CASE p.chain||':'||p.network WHEN 'eth:mainnet' THEN ?1 WHEN 'eth:sepolia' THEN ?2 WHEN 'hype:mainnet' THEN ?3 WHEN 'hype:testnet' THEN ?4 WHEN 'base:mainnet' THEN ?5 WHEN 'base:sepolia' THEN ?6 END"
 
 def networks(rest: List<&2, String>) -> List<&2, String>:
-  chain(I.Ethereum{}) <> chain(I.Sepolia{}) <> chain(I.HyperEVMMainnet{}) <> chain(I.HyperEVM{}) <> rest
+  chain(I.Ethereum{}) <> chain(I.Sepolia{}) <> chain(I.HyperEVMMainnet{}) <> chain(I.HyperEVM{}) <> chain(I.BaseMainnet{}) <> chain(I.BaseSepolia{}) <> rest
 
 def schema(version: String, +db: U32) -> IO(Unit):
   match version:
@@ -53,7 +53,7 @@ def admit(+db: U32, +network: String, +sender: String, +nonce: String, id: Strin
   do IO<Unit>:
     text : String <- Store.scalar(db, "SELECT CASE WHEN count(*)=0 THEN '' WHEN sum(e.kind='original')=1 AND min(e.original)=max(e.original) " ++
       "AND min(e.kind<>'ambiguous' AND (e.kind='original')=(e.id=e.original) AND lower(p.address) IS e.sender AND (" ++ domain() ++ ") IS e.chain_id) " ++
-      "THEN '+'||min(e.original) ELSE '!'||group_concat(e.id,', ') END FROM evm_plans e LEFT JOIN profiles p ON p.name=e.name WHERE e.chain_id=?5 AND e.sender=?6 AND e.nonce=?7", networks([network, sender, nonce]))
+      "THEN '+'||min(e.original) ELSE '!'||group_concat(e.id,', ') END FROM evm_plans e LEFT JOIN profiles p ON p.name=e.name WHERE e.chain_id=?7 AND e.sender=?8 AND e.nonce=?9", networks([network, sender, nonce]))
     +key : F.Key = F.Nonce{network, sender, nonce}
     require(F.admit(key, slot(text), F.Candidate{key, id, role}))
 

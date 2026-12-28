@@ -1,4 +1,6 @@
 import Base
+import ./base-oracle.bend as Oracle
+import ./base-fees.bend as Fees
 import ./rpc.bend as Rpc
 import ./evm-budget.bend as Budget
 import ./evm.bend as E
@@ -18,6 +20,12 @@ import ../amount.bend as Amount
 import ../amount-word.bend as A
 import bend-kit-int@0.2.0.0/int.bend as Int
 import bend-kit-json@0.7.3.3/json.bend as Json
+
+def invalid(args: List<String>, usage: String) -> IO(Unit):
+  match args:
+    case Nil{}: IO.die(Unit,2,usage)
+    case "--total-fee-cap" <> _: IO.die(Unit,2,"Use GAS_BUDGET for execution. Base cannot enforce a hard total fee cap because data and operator fees can rise before inclusion.")
+    case _ <> rest: invalid(rest,usage)
 
 def number(s: String) -> IO(I.Octets):
   do IO<I.Octets>:
@@ -137,7 +145,7 @@ def run(+depositing: Bool, args: List<String>, file: String) -> IO(Unit):
         +state : Domain.Tag = Domain.state_tag(net, Some{block})
         balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.tag(state)])
         raw : String <- E.text(Some{balance})
-        funds : I.Octets <- number(raw)
+        +funds : I.Octets <- number(raw)
         code : Json.Val <- Rpc.get(node, "eth_getCode", [W.string(to), E.tag(state)])
         code_check(depositing, code)
         +call : Call = Call{sender, to, "value", value, priority, cap}
@@ -150,8 +158,11 @@ def run(+depositing: Bool, args: List<String>, file: String) -> IO(Unit):
         +payload : I.Octets = I.preimage(Encode.native(net, nonce, tip, price, encoded, recipient, amount))
         _ : I.Plan <- Input.accepted(I.Plan, I.prepare(payload, net))
         +unsigned : String = "0x" ++ Decode.hex_encode(payload)
+        oracle : Maybe<&2,Bool> <- Oracle.context(I.rollup(net),db,node,block)
+        quote : Fees.Quote <- Oracle.estimate(oracle,db,node,block,id,unsigned,List.length(&2,Nat,payload),gas,price)
+        report : String <- Oracle.check(I.rollup(net),db,node,block,quote,Oracle.le(amount),funds,limit)
         save(db, net, id, name, root, sender, expected, block, unsigned, limit)
-        IO.print(unsigned)
+        IO.print(Oracle.output(unsigned,report))
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN TO VALUE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")
 

@@ -79,7 +79,7 @@ class Node(unittest.TestCase):
         self.sync()
 
     def rpc(self, method, *args):
-        conn = HTTPConnection('127.0.0.1', int(self.port), timeout=5)
+        conn = HTTPConnection('127.0.0.1', int(getattr(self, 'local', self.port)), timeout=5)
         try:
             conn.request('POST', '/', json.dumps(dict(jsonrpc='2.0', id=1, method=method, params=args)),
                          {'Content-Type': 'application/json'})
@@ -1299,6 +1299,143 @@ class Anvil(Node):
         self.ok('create', 'bob', 'eth', '--network', 'mainnet', ETH, '--path', PATH)
         self.refused('evm-token-show', 'bob', 'usd')
         self.refused('evm-token', 'bob', self.port, 'usd', TO, '1')
+
+    def base(self, balance=VALUE * 2, sepolia=False):
+        self.launch(['anvil', '--optimism', '--host', '127.0.0.1', '--port', '0', '--accounts', '0',
+                     '--chain-id', '84532' if sepolia else '8453', '--no-mining'], 'Listening on 127.0.0.1:')
+        self.root = ('0x0dcc9e089e30b90ddfc55be9a37dd15bc551aeee999d2e2b51414c54eaf934e4' if sepolia else
+                     '0xf712aa9241cc24369b143cf6dce85f0902a9731e70d66818a3a5845b296c73dd')
+        self.oracle = '0x420000000000000000000000000000000000000f'
+        self.rpc('anvil_setBalance', ETH, hex(balance))
+        self.ok('create', 'alice', 'base', '--network', 'sepolia' if sepolia else 'mainnet', ETH, '--path', PATH)
+        self.calls = []
+        self.fault = None
+
+        def reply(method, *args):
+            # Only block zero is synthetic. State and all fee calls run on local OP Anvil.
+            if method == 'eth_getBlockByNumber' and args[0] == '0x0':
+                return dict(result={'hash': self.root})
+            if method == 'eth_call' and args[0]['to'].lower() == self.oracle:
+                data = args[0]['data']
+                self.calls.append((data, args[1]))
+                if data.startswith('0xf1c7a58b') and self.fault is not None:
+                    return dict(result=self.fault)
+                if data.startswith('0x275aedd2') and self.move:
+                    self.rpc('evm_mine')
+            if method == 'eth_simulateV1':
+                return dict(error=dict(code=-32601, message='unsupported'))
+            return dict(result=self.rpc(method, *args))
+
+        self.move = False
+        self.local = self.port
+        self.port = self.enterContext(proxy(reply))
+        self.rpc('anvil_mine', '0x5')
+        self.sync()
+
+    def install_oracle(self, data=21_888_000_081, operator=0, version='1.6.0'):
+        # Tiny selector-dispatch contract returning ABI words from recorded fee vectors.
+        responses = {'54fd4d50': encode(['string'], [version]), '960e3a23': 1, 'b54501bc': 1,
+                     '105d0b81': 1, 'f1c7a58b': data, '275aedd2': operator}
+        code = ''
+        for selector, value in responses.items():
+            raw = value if isinstance(value, bytes) else value.to_bytes(32, 'big')
+            body = ''.join(f'7f{raw[i:i+32].hex()}60{i:02x}52' for i in range(0, len(raw), 32))
+            body += f'60{len(raw):02x}6000f3'
+            branch = f'60003560e01c63{selector}1415'
+            end = len(code + branch + body) // 2 + 4
+            code += branch + f'61{end:04x}57' + body + '5b'
+        self.rpc('anvil_setCode', self.oracle, '0x' + code + '60006000fd')
+        self.rpc('evm_mine')
+        self.sync()
+
+    def base_quote(self, plan, output, gas, operator, data=21_888_000_081):
+        tip = self.rpc('eth_getBlockByNumber', 'latest', False)['hash']
+        expected = dict(block=tip, executionMaxWei=str(gas * CAP), dataEstimateWei=str(data),
+                        operatorEstimateWei=str(operator), totalEstimateWei=str(gas * CAP + data + operator),
+                        balanceMarginWei=str(data + operator))
+        saved = self.plan(plan)
+        size = len(bytes.fromhex(saved['payload'].split('0x')[1]))
+        # Base network-fees worked examples: FastLZ upper size 200 or the 100-byte floor.
+        signed = size + 68
+        fastlz = signed + signed // 255 + 16
+        scaled = max(100_000_000, 836_500 * fastlz - 42_585_600)
+        self.assertEqual(data, scaled * (1368 * 10**10 * 16 + 810949) // 10**12)
+        tag = dict(blockHash=tip, requireCanonical=True)
+        self.assertIn((f'0xf1c7a58b{size:064x}', tag), self.calls)
+        if operator:
+            self.assertIn((f'0x275aedd2{gas:064x}', tag), self.calls)
+        self.assertEqual(output, expected)
+        review = json.loads(view(*self.args, 'review', plan).stdout)['result']
+        self.assertEqual(review['fee'], dict(kind='execution_maximum', amount=str(gas * CAP), cap=str(gas * CAP)))
+        self.assertEqual(review['baseFeeEstimate'], expected)
+        self.assertEqual(self.report(plan, self.port)['fee'], expected)
+
+    def test_base_fees(self):
+        # Base network-fees worked example, floor case, plus Jovian scalar=3, constant=7.
+        data = 21_888_000_081
+        operator = 21000 * 3 * 100 + 7
+        self.base(VALUE + CAP * 21000 + 2 * (data + operator))
+        self.assertIn(b'cannot enforce a hard total fee cap',
+                      self.refused(*self.prepare(), '--total-fee-cap', hex(CAP * 21000)))
+        self.assertIn(b'oracle', self.refused(*self.prepare()))
+        self.install_oracle(version='1.7.0')
+        self.assertIn(b'oracle', self.refused(*self.prepare()))
+        self.install_oracle(operator=operator)
+        for self.fault in ('0x', '0x' + '00' * 31, '0x' + '00' * 33, '0x' + 'GG' * 32):
+            self.assertIn(b'32-byte', self.refused(*self.prepare()))
+        self.fault = '0x' + 'ff' * 32
+        self.assertIn(b'Insufficient', self.refused(*self.prepare()))
+        self.fault = None
+        self.move = True
+        self.assertIn(b'Stale', self.refused(*self.prepare()))
+        self.move = False
+        self.assertIn(b'Stale', self.refused(*self.prepare()))
+        self.sync()
+        self.assertIn(b'Insufficient', self.refused(*self.prepare(value=VALUE + 1)))
+        self.assertIn(b'budget', self.refused(*self.prepare(budget=CAP * 21000 - 1)))
+        output = self.ok(*self.prepare()).splitlines()
+        self.base_quote('rent', json.loads(output[-1]), 21000, operator)
+        for command in ('evm-submit', 'evm-status'):
+            self.assertIn(b'Base submission', self.refused(command, 'rent', self.port))
+        self.rpc('evm_mine')
+        self.sync()
+        self.assertNotEqual(view(*self.args, 'review', 'rent').returncode, 0)
+        self.assertIsNone(json.loads(view(*self.args, 'preview', 'rent').stdout)['result']['report'])
+        self.assertIn(b'Stale', self.refused('evm-preview', 'rent', self.port))
+
+    def test_base_batch(self):
+        required = 3 * 10**18 + 42000 * CAP + 4 * 21_888_000_081
+        self.base(required - 1)
+        self.install_oracle(version='1.3.0')
+        rows = [(TO, '1', 'rent'), ('0x' + '34' * 20, '2', 'food')]
+        self.assertIn(b'Insufficient', self.refused(*self.batch(rows, 42000 * CAP)))
+        self.rpc('anvil_setBalance', ETH, hex(required))
+        self.rpc('evm_mine')
+        self.sync()
+        output = self.ok(*self.batch(rows, 42000 * CAP))
+        totals = json.loads(output.splitlines()[-1])
+        self.assertEqual(totals['totalEstimateWei'], str(42000 * CAP + 2 * 21_888_000_081))
+        self.assertEqual(totals['operatorEstimateWei'], '0')
+        self.assertFalse(any(data.startswith('0x275aedd2') for data, _ in self.calls))
+
+    def test_base_transfer(self):
+        self.base(sepolia=True)
+        self.install_oracle(data=27_297_487_973)
+        self.rpc('anvil_setCode', TO, token_code())
+        self.rpc('anvil_setStorageAt', TO, '0x' + ETH[2:].zfill(64), '0x' + f'{VALUE:064x}')
+        self.rpc('evm_mine')
+        self.sync()
+        self.ok('evm-token', 'alice', self.port, 'coin', TO, '6')
+        output = self.ok('evm-token-prepare', 'alice', self.port, 'rent', 'coin', '0x' + '34' * 20,
+                         '0x1', hex(TIP), hex(CAP), hex(100000 * CAP))
+        self.base_quote('rent', json.loads(output.splitlines()[-1]), 100000, 0, 27_297_487_973)
+
+    def test_base_allowance(self):
+        self.base(sepolia=True)
+        self.install_oracle(data=27_297_487_973, operator=17, version='1.4.0')
+        self.approval_token()
+        result = json.loads(self.ok(*self.approve('grant', 42)))['result']
+        self.base_quote('grant', result['baseFeeEstimate'], 100000, 17, 27_297_487_973)
 
     def test_ethereum(self):
         self.lifecycle('eth', 'sepolia', 11155111)
