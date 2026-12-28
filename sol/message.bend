@@ -25,12 +25,15 @@ def header_hash(xs: List<&2, Nat>) -> String:
     case _:
       ""
 
-def recent_hash(+xs: List<&2, Nat>) -> String:
+def version(-A: Data, +xs: List<&2, Nat>, next: Bool -> List<&2, Nat> -> A) -> A:
   match xs:
-    case Con{128n, tail}:
-      header_hash(tail)
-    case _:
-      header_hash(xs)
+    case Nil{}: next(False{}, [])
+    case tag <> tail:
+      +v0 = Nat.is_eq(tag, 128n)
+      next(v0, Bool.pick(List<&2, Nat>, v0, tail, xs))
+
+def recent_hash(xs: List<&2, Nat>) -> String:
+  version(String, xs, _ => header_hash)
 
 def bind_hash(-A: Type, request: Request, hash: String, reject: Unit -> A, next: List<&2, Nat> -> String -> List<&2, String> -> A) -> A:
   Request{+message, payer, lines} = request
