@@ -66,6 +66,9 @@ def operations(chain, kind):
     if prefix == 'sol':
         ops['preview'] = 'sol-preview'
     if prefix == 'evm':
+        if kind == 'erc20':
+            ops['allowance'] = 'evm-allowance'
+            ops['saved-allowances'] = 'evm-allowances'
         ops['preview'] = 'evm-preview'
         ops['replace'] = 'evm-speed-up'
         ops['cancel'] = 'evm-cancel'

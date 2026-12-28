@@ -181,10 +181,10 @@ class Results(unittest.TestCase):
                    'address.bend', 'amount.bend', 'amount-word.bend', 'amount-ratio.bend', 'bitcoin/address.bend',
                    'input.bend', 'policy.bend', 'decoding-json.bend'}
         for folder, modules in {
-            'wallet': 'account evidence fee keypath outcome payment replacement review review-btc settlement status',
+            'wallet': 'account allowance allowances evidence fee keypath outcome payment replacement review review-btc settlement status',
             'bitcoin': 'bip32 psbt sighash',
             'btc': 'address funding intent policy spend',
-            'evm': 'address deposit encode intent policy review token wire',
+            'evm': 'address asset deposit encode intent policy review token wire',
             'hype': 'address amount intent policy',
             'sol': 'asset ata policy shape token wire',
             'spend': 'allow ceiling decision facts ledger quote rules second',
@@ -216,7 +216,7 @@ class Results(unittest.TestCase):
         self.assertEqual(doc, {'version': 1, 'ok': True, 'command': 'help', 'result': doc['result']})
         self.assertIn('sigmoid-view --db FILE', doc['result']['usage'])
         self.assertCountEqual(doc['result']['commands'], ['list', 'addresses', 'plan', 'plans', 'payments', 'outcome', 'preview', 'review', 'balance', 'history', 'utxos', 'status',
-                              'evm-show', 'evm-token-show', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
+                              'evm-show', 'evm-token-show', 'evm-allowances', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
         self.assertEqual(self.db.read_bytes(), before)
 
     def test_addresses(self):
@@ -491,6 +491,35 @@ class Results(unittest.TestCase):
             db.execute('DROP TABLE tracked')
         self.assertEqual(self.result('history', 'alice')['outputs'], outputs)
 
+    def test_saved_allowances(self):
+        with sqlite3.connect(self.db) as db:
+            db.executescript(f'''
+                INSERT INTO profiles VALUES('alice','eth','sepolia','{ETH}','p');
+                CREATE TABLE evm_accounts(name,genesis,tip);
+                INSERT INTO evm_accounts VALUES('alice','root','tip');
+                CREATE TABLE erc20(name,id,domain,genesis,contract);
+                INSERT INTO erc20 VALUES('alice','usd','eth:sepolia','root','0x{'ab'*20}');
+                CREATE TABLE erc20_allowances(name,id,domain,genesis,contract,owner,spender,units,block,refreshed_at);
+                INSERT INTO erc20_allowances VALUES('alice','usd','eth:sepolia','root','0x{'ab'*20}',
+                    '{ETH.lower()}','0x{'cd'*20}','{2**256-2}','old',123);
+            ''')
+        saved = self.result('evm-allowances', 'alice')
+        row, = saved['allowances']
+        self.assertEqual(row['amount'], str(2**256-2))
+        self.assertIs(row['unlimited'], False)
+        self.assertIs(row['stale'], True)
+        self.assertEqual(row['refreshed_at'], '123')
+        before = self.db.read_bytes()
+        self.assertEqual(json.loads(wallet(*self.args, 'evm-allowances', 'alice').stdout)['result'], saved)
+        self.assertEqual(self.db.read_bytes(), before)
+        for field in ('contract', 'domain', 'owner', 'genesis'):
+            with sqlite3.connect(self.db) as db:
+                value, = db.execute(f'SELECT {field} FROM erc20_allowances').fetchone()
+                db.execute(f"UPDATE erc20_allowances SET {field}='different'")
+            self.result('evm-allowances', 'alice', error='storage')
+            with sqlite3.connect(self.db) as db:
+                db.execute(f'UPDATE erc20_allowances SET {field}=?', (value,))
+
     def test_accounts(self):
         with sqlite3.connect(self.db) as db:
             db.executescript(f'''
@@ -521,6 +550,9 @@ class Results(unittest.TestCase):
         self.assertEqual(evm['reason'], 'Genesis not reached')
         self.assertEqual(evm['history'][0]['wei'], BIG)
         self.assertIsNone(evm['history'][0]['recipient'])
+        self.assertEqual(self.result('evm-allowances', 'alice')['allowances'], [])
+        self.result('evm-allowances', 'bob', error='not_found')
+        self.result('evm-allowances', 'missing', error='not_found')
         erc = self.result('evm-token-show', 'alice', 'coin')
         self.assertEqual(erc['asset'], 'evm:11155111:erc20:'+'ab'*20)
         self.assertEqual(erc['observation'], {'hash': 'older'})

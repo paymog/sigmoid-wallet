@@ -1,5 +1,8 @@
 import Base
 import ./evm.bend as E
+import ./allowance.bend as Allowance
+import ./abi.bend as ABI
+import ./allowances.bend as Allowances
 import ./evm-domain.bend as Domain
 import ./rpc.bend as Rpc
 import ./watch.bend as W
@@ -24,10 +27,8 @@ def call(node: Core.Node, state: Domain.Tag, address: String, data: String) -> I
     result : Json.Val <- Rpc.get(node, "eth_call", [Json.Obj{[(Json.utf8("to"), W.string(address)), (Json.utf8("data"), W.string(data))]}, E.tag(state)])
     E.text(Some{result})
 
-def word(+s: String) -> IO(D.Octets):
-  do IO<D.Octets>:
-    Input.check(String.starts_with(s, "0x") && Nat.is_eq(String.length(s), 66n), "Expected one ABI word")
-    Input.require(D.Octets, D.hex(String.drop(s, 2n)), "Invalid ABI word")
+def word_error(+s: String) -> String:
+  Bool.pick(String, String.starts_with(s, "0x") && Nat.is_eq(String.length(s), 66n), "Invalid ABI word", "Expected one ABI word")
 
 def precision(skip: Bool, node: Core.Node, state: Domain.Tag, address: String, +scale: String) -> IO(Unit):
   match skip:
@@ -37,15 +38,15 @@ def precision(skip: Bool, node: Core.Node, state: Domain.Tag, address: String, +
       do IO<Unit>:
         +n : Nat <- Input.require(Nat, Nat.read(scale), "Invalid token decimals")
         Input.check(Nat.is_le(n, 255n) && String.eq(scale, Nat.show(n)), "Expected uint8 decimals")
-        raw : String <- call(node, state, address, "0x313ce567")
-        value : D.Octets <- word(raw)
-        Input.check(String.eq(Amount.decimal(value), scale), "Token decimals changed")
+        +raw : String <- call(node, state, address, "0x313ce567")
+        value : String <- Input.require(String, ABI.reply(raw), word_error(raw))
+        Input.check(String.eq(value, scale), "Token decimals changed")
 
 def balance(+node: Core.Node, +state: Domain.Tag, +address: String, +scale: String, sender: String) -> IO(D.Octets):
   do IO<D.Octets>:
     precision(String.eq(scale, "-"), node, state, address, scale)
-    raw : String <- call(node, state, address, "0x70a08231" ++ String.repeat("0", 24n) ++ String.drop(sender, 2n))
-    word(raw)
+    +raw : String <- call(node, state, address, "0x70a08231" ++ String.repeat("0", 24n) ++ String.drop(sender, 2n))
+    Input.require(D.Octets, ABI.decode(raw), word_error(raw))
 
 def show(+db: U32, name: String, id: String) -> IO(Unit):
   do IO<Unit>:
@@ -89,3 +90,29 @@ def run(file: String, +name: String, port: String, +id: String, token: String, +
     Store.refresh_column(db, "erc20")
     Store.execute(db, "UPDATE erc20 SET units=?,block=?,refreshed_at=unixepoch() WHERE name=? AND id=?", [Amount.decimal(units),block,name,id])
     show(db, name, id)
+
+def allowance(file: String, +name: String, port: String, +id: String, token: String, target: String) -> IO(Unit):
+  do IO<Unit>:
+    +address : String <- contract(token)
+    +spender : String <- contract(target)
+    Input.check(Bool.not(String.eq(spender,"0x0000000000000000000000000000000000000000")), "The spender cannot be the zero address")
+    +db : U32 <- Store.snapshot(file, name, "evm-sync")
+    Store.token(db, name, id, "erc20", "evm-token")
+    +domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
+    +net : I.Network <- E.network(domain)
+    +root : String <- Store.scalar(db, "SELECT genesis FROM evm_accounts WHERE name=?", [name])
+    +tip : String <- Store.scalar(db, "SELECT tip FROM evm_accounts WHERE name=?", [name])
+    sender : String <- Store.scalar(db, "SELECT lower(address) FROM profiles WHERE name=?", [name])
+    +owner : String <- contract(sender)
+    _ : String <- Store.scalar(db, "SELECT id FROM erc20 WHERE name=? AND id=? AND domain=? AND genesis=? AND contract=?", [name,id,domain,root,address])
+    +node : Core.Node <- E.connect(db, net, port, root)
+    E.check_tip(Domain.hyper(net), db, node, tip, "Stale EVM snapshot. Sync again")
+    data : String = Allowance.calldata(String.drop(owner,2n), String.drop(spender,2n))
+    raw : String <- call(node, Domain.state_tag(net, Some{tip}), address, data)
+    +amount : String <- Input.require(String, ABI.reply(raw), "Expected one 32-byte allowance word")
+    Store.execute(db, "CREATE TABLE IF NOT EXISTS erc20_allowances(name TEXT NOT NULL,id TEXT NOT NULL,domain TEXT NOT NULL,genesis TEXT NOT NULL,contract TEXT NOT NULL,owner TEXT NOT NULL,spender TEXT NOT NULL,units TEXT NOT NULL,block TEXT NOT NULL,refreshed_at INTEGER NOT NULL,PRIMARY KEY(name,id,spender))", [])
+    Store.execute(db, "INSERT INTO erc20_allowances VALUES(?,?,?,?,?,?,?,?,?,unixepoch()) ON CONFLICT(name,id,spender) DO UPDATE SET units=excluded.units,block=excluded.block,refreshed_at=excluded.refreshed_at WHERE domain=excluded.domain AND genesis=excluded.genesis AND contract=excluded.contract AND owner=excluded.owner", [name,id,domain,root,address,owner,spender,amount,tip])
+    changed : String <- Store.scalar(db, "SELECT CAST(changes() AS TEXT)", [])
+    Input.check(String.eq(changed,"1"), "Saved allowance identity changed")
+    Store.finish(db)
+    IO.print(domain ++ " " ++ address ++ " owner: " ++ owner ++ " spender: " ++ spender ++ " base units: " ++ amount ++ Bool.pick(String,Domain.hyper(net)," read at or after block: "," block: ") ++ tip ++ "\n" ++ Allowances.reason())
