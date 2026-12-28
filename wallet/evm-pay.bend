@@ -103,10 +103,8 @@ def insert(+db: U32, net: I.Network, +id: String, name: String, root: String, +s
     Reserve.original(db, chain, sender, expected, id)
     Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind,fee_cap) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?1,'original',?9)", [id, name, root, sender, expected, block, unsigned, chain, limit])
 
-def save(+db: U32, net: I.Network, id: String, name: String, root: String, sender: String, expected: String, block: String, unsigned: String, limit: I.Octets) -> IO(Unit):
-  do IO<Unit>:
-    insert(db, net, id, name, root, sender, expected, block, unsigned, Amount.decimal(limit))
-    Store.finish(db)
+def save(db: U32, net: I.Network, id: String, name: String, root: String, sender: String, expected: String, block: String, unsigned: String, limit: I.Octets) -> IO(Unit):
+  insert(db, net, id, name, root, sender, expected, block, unsigned, Amount.decimal(limit))
 
 def code_check(depositing: Bool, code: Json.Val) -> IO(Unit):
   match depositing:
@@ -118,7 +116,7 @@ def code_check(depositing: Bool, code: Json.Val) -> IO(Unit):
         _ : I.Octets <- Input.require(I.Octets, Decode.hex(String.drop(text, 2n)), "Invalid system contract code")
         return Unit{}
 
-def run(+depositing: Bool, args: List<String>, file: String) -> IO(Unit):
+def stage(+depositing: Bool, args: List<String>, +target: Store.Target) -> IO(Unit):
   match args:
     case [+name, port, +id, +to, +value, +priority, +cap, budget]:
       do IO<Unit>:
@@ -132,7 +130,7 @@ def run(+depositing: Bool, args: List<String>, file: String) -> IO(Unit):
         +limit : I.Octets <- number(budget)
         +floor : Nat = 21000n
         require_budget(floor, price, amount, limit)
-        +db : U32 <- Store.snapshot(file, name, "evm-sync")
+        +db : U32 <- Store.payment(target, name, "evm-sync")
         domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
         +net : I.Network <- E.network(domain)
         Input.check(Bool.not(depositing) || Domain.hyper(net), "hyper-deposit requires a hype profile")
@@ -162,9 +160,12 @@ def run(+depositing: Bool, args: List<String>, file: String) -> IO(Unit):
         quote : Fees.Quote <- Oracle.estimate(oracle,db,node,block,id,unsigned,List.length(&2,Nat,payload),gas,price)
         report : String <- Oracle.check(I.rollup(net),db,node,block,quote,Oracle.le(amount),funds,limit)
         save(db, net, id, name, root, sender, expected, block, unsigned, limit)
-        IO.print(Oracle.output(unsigned,report))
+        Store.publish(target, db, Oracle.output(unsigned,report))
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN TO VALUE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")
+
+def run(+depositing: Bool, args: List<String>, file: String) -> IO(Unit):
+  stage(depositing, args, Store.Standalone{file})
 
 def deposit(args: List<String>, file: String) -> IO(Unit):
   match args:

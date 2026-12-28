@@ -62,13 +62,13 @@ def recheck(token: Bool, +db: U32, +node: Core.Node, msg: String, raw: String) -
         fields : H.Fields <- Input.accepted(H.Fields, H.fields(message, T.key(message, 4n)))
         saved(fields, message, db, node, raw)
 
-def run(args: List<String>, file: String) -> IO(Unit):
+def stage(args: List<String>, +target: Store.Target) -> IO(Unit):
   match args:
     case +name <> port <> +id <> +asset <> recipient <> value <> +cap <> +hash <> rest:
       do IO<Unit>:
         +b : H.Budget <- Pay.options(rest)
         Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
-        +db : U32 <- Store.snapshot(file, name, "sol-sync")
+        +db : U32 <- Store.payment(target, name, "sol-sync")
         Store.token(db, name, asset, "spl", "sol-token")
         +network : String <- Store.scalar(db, "SELECT network FROM profiles WHERE name=? AND chain='sol'", [name])
         +address : String <- Store.scalar(db, "SELECT address FROM profiles WHERE name=?", [name])
@@ -92,6 +92,9 @@ def run(args: List<String>, file: String) -> IO(Unit):
         Pay.budget(db, node, address, encoded, None{}, cap, c, b)
         Pay.simulate(db, node, raw)
         Pay.live(node, hash, expiry)
-        Pay.save(db, id, name, network, address, hash, expiry, "spl:" ++ encoded, "spl:" ++ raw, cap)
+        Pay.save(target, db, id, name, network, address, hash, expiry, "spl:" ++ encoded, "spl:" ++ raw, cap)
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN ASSET OWNER UNITS FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")
+
+def run(args: List<String>, file: String) -> IO(Unit):
+  stage(args, Store.Standalone{file})

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-tar cf - mcp.bend wallet/mcp.c wallet/{mcp-args,mcp-preview,mcp-scope,saved-read,identifier,identity,outcome,payment,plan,queries,replacement,result,settlement,status}.bend \
+tar cf - mcp.bend wallet/mcp.c wallet/{mcp-args,mcp-preview,mcp-request,mcp-scope,saved-read,identifier,identity,outcome,payment,plan,queries,replacement,result,settlement,status}.bend \
   wallet/{abi,account,allowance,allowances,approval,base-fees,base-oracle,base-saved,batch,batch-file,build,change,coins,control,core,cursor,delta,descriptors,discover,erc20,evidence}.bend \
   wallet/{evm,evm-batch,evm-budget,evm-domain,evm-family,evm-pay,evm-preview,evm-reserve,evm-speed,evm-speed-up,fee,funding,gap,hyper,hyper-pay,keypath,ledger}.bend \
   wallet/{multi,multifund,multikeys,origin,prepare,preview-binding,preview-read,preview-store,profile,psbt,public,quote,receipt,reserve,review,review-btc,rpc,scale,select,snapshot}.bend \

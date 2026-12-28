@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 import os
 import sqlite3
 import subprocess
@@ -7,7 +8,7 @@ import sys
 from embit import psbt, script
 from test_btc import command
 from test_wallet import wallet
-from test_mcp import agent, compare_preview
+from test_mcp import agent, compare_preview, prepared
 
 
 def check(db, port, cookie, address):
@@ -25,16 +26,18 @@ def check(db, port, cookie, address):
     assert b'frozen' in wallet('--db', db, 'utxos', 'wpkh').stdout
     assert b'Spendable: 0 sat' in wallet('--db', db, 'balance', 'wpkh').stdout
     assert prepare('auto').returncode and prepare('manual', '--only', point).returncode
-    agent(db, 'wpkh', port, cookie=cookie, refused=True, kind='bitcoin', to=address,
-          amount='10000', rate='2', fee_cap='1000')
+    payment = dict(kind='bitcoin', to=address, amount='10000', rate='2', fee_cap='1000')
+    agent(db, 'wpkh', port, cookie=cookie, refused=True, **payment)
+    agent(db, 'wpkh', port, cookie=cookie, refused=True, request='frozen', **payment)
     assert not wallet('--db', db, 'unfreeze', 'wpkh', point).returncode
-    preview = agent(db, 'wpkh', port, cookie=cookie, kind='bitcoin', to=address, amount='10000',
-                    rate='2', fee_cap='1000')
+    preview = agent(db, 'wpkh', port, cookie=cookie, **payment)
+    payload = prepared(db, 'wpkh', port, payment, preview, cookie)
     assert preview['inputs'] == [dict(zip(('txid', 'vout'), point.split(':')))]
     for bad in ('', point + ',' + point, point + ',' + '00'*32 + ':0'):
         assert prepare('bad', '--only', bad).returncode
     manual = prepare('manual', '--only', point)
     assert not manual.returncode, manual
+    assert manual.stdout.strip() == payload.encode()
     compare_preview(preview, ('--db', db), 'manual')
     assert [o['role'] for o in preview['review']['outputs']] == ['recipient', 'change']
     assert preview['review']['fee']['kind'] == 'exact'
@@ -80,5 +83,23 @@ def check(db, port, cookie, address):
     assert subprocess.check_output(cli) == before
 
 
+def race(source, port, cookie, address):
+    db = Path(source).with_name('race.db')
+    db.write_bytes(Path(source).read_bytes())
+    sync = wallet('--db', str(db), 'sync', 'wpkh', '--network', 'regtest', '--port', port,
+                  '--cookie', cookie, 'sigmoid-scan', '0', '3')
+    assert not sync.returncode, sync.stderr
+    args = dict(kind='bitcoin', to=address, amount='10000', rate='2', fee_cap='1000')
+    a, b = agent(db, 'wpkh', port, cookie=cookie, request='first', race=dict(args, request='second'), **args)
+    assert b and a['plan'] != b['plan']
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute('SELECT plan,txid,vout FROM reservations JOIN agent_requests USING(plan)').fetchall()
+        assert {plan for plan, _, _ in rows} == {a['plan'], b['plan']}
+        assert len({(txid, vout) for _, txid, vout in rows}) == len(rows)
+
+
 if __name__ == '__main__':
-    check(*sys.argv[1:])
+    if sys.argv[1] == 'race':
+        race(*sys.argv[2:])
+    else:
+        check(*sys.argv[1:])

@@ -230,7 +230,7 @@ def reply(grant: Bool, id: String, unsigned: String, +report: String) -> String:
       extra = Bool.pick(String,String.is_empty(report),"",",\"baseFeeEstimate\":" ++ report)
       R.encode(R.Success{"evm-approve","{\"plan\":" ++ R.quote(id) ++ ",\"payload\":" ++ R.quote(unsigned) ++ extra ++ "}"})
 
-def run(+token: Maybe<&2,String>, args: List<String>, file: String) -> IO(Unit):
+def stage(+token: Maybe<&2,String>, args: List<String>, +target: Store.Target) -> IO(Unit):
   match args:
     case [+name, port, +id, +asset, dest, value, priority, cap, budget]:
       do IO<Unit>:
@@ -244,7 +244,7 @@ def run(+token: Maybe<&2,String>, args: List<String>, file: String) -> IO(Unit):
         +limit : I.Octets <- Pay.number(budget)
         +floor : Nat = 100000n
         Pay.require_budget(floor, price, amount, limit)
-        +db : U32 <- Store.snapshot(file, name, "evm-sync")
+        +db : U32 <- Store.payment(target, name, "evm-sync")
         Store.token(db, name, asset, "erc20", "evm-token")
         +domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM profiles WHERE name=?", [name])
         +net : I.Network <- E.network(domain)
@@ -275,6 +275,9 @@ def run(+token: Maybe<&2,String>, args: List<String>, file: String) -> IO(Unit):
         quote : Fees.Quote <- Oracle.estimate(oracle,db,node,block,id,unsigned,size,gas,price)
         report : String <- Oracle.check(I.rollup(net),db,node,block,quote,[],funds,limit)
         Pay.save(db, net, id, name, root, sender, expected, block, unsigned, limit)
-        IO.print(reply(grant,id,unsigned,report))
+        Store.publish(target, db, reply(grant,id,unsigned,report))
     case other:
       Pay.invalid(other, "Expected NAME PORT PLAN ASSET TO UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")
+
+def run(+token: Maybe<&2,String>, args: List<String>, file: String) -> IO(Unit):
+  stage(token, args, Store.Standalone{file})

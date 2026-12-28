@@ -25,7 +25,7 @@ You can also use the signer alone with a supported request from another tool. Th
 
 ## Backend capabilities
 
-Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Use `cli-view` for [read-only JSON results](#read-wallet-results-as-json). Only `cli-signer` signs. The [agent interface](#read-saved-data-with-a-local-agent) is read-only. Show simulation, signing, submission and confirmation separately.
+Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Use `cli-view` for [read-only JSON results](#read-wallet-results-as-json). Only `cli-signer` signs. The [agent interface](#read-saved-data-with-a-local-agent) is read-only by default. Show simulation, signing, submission and confirmation separately.
 
 Operations name `sigmoid-wallet` commands. For account chains, preparation also exports the request. Submission reads the signed return and can send it. Recovery needs a public profile before sync. Read `limits` and the [verification matrix](VERIFICATION.md) before displaying a safety claim. A proof covers only the cited decision and its premises.
 
@@ -237,6 +237,12 @@ To allow previews, add `--node NAME PORT` for a shared profile, or `--bitcoin-no
 | `hypercore` | hundred-millionths of HYPE | None |
 
 Use the saved token ID for `asset`. Solana uses the synced blockhash. Read `review` for outputs and fees. Base caps only execution; data, operator and total fees are estimates. Check `simulation.status`, `changes`, `missing` and `not_covered` before relying on a result. Bitcoin shows inputs, change and exact fee. Neither Bitcoin nor HyperCore has a simulation. A refusal sets `isError` and returns an error code and message. A preview does not check your offline signer's spending policy.
+
+To let an agent reserve payments, add `--prepare NAME` **as well as** `--profile NAME` and a node grant for the same profile. Only `prepare_payment` can open the wallet for writing. All other tools open it read-only. Previews and simulations still run on a private copy.
+
+`prepare_payment` takes the same fields as `preview_payment` plus `request`, a public ID of 1 to 64 ASCII letters, digits, underscores or hyphens. Do not start it with `xprv` or `tprv`. It saves an unsigned plan and returns the profile, plan name, saved state and public review, not signing data. Export the plan with `sigmoid-view --db DB plan PLAN` and check it on the offline signer.
+
+Reuse the same request ID and fields after a timeout. Even after a restart or abandonment, the same profile and ID return the original plan and its current saved state without contacting the node. Changing the payment returns `intent_conflict`. Use a fresh ID only for a new payment. **An agent can tie up funds with new IDs.** You may need to abandon plans yourself where the chain allows it. The agent cannot approve, sign, submit, abandon or replace a payment.
 
 ### Open a wallet in the desktop app
 

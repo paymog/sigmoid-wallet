@@ -14,10 +14,10 @@ def shortfall(+escrow: Int.U64) -> String:
   held = " HyperCore holds " ++ Int.U64.show(escrow) ++ " (10^-8 HYPE) in escrow until this account is activated."
   "Invalid amount or insufficient available HYPE." ++ Bool.pick(String, Int.U64.is_zero(escrow), "", held)
 
-def run(file: String, +name: String, port: String, +id: String, +dest: String, +amount: String) -> IO(Unit):
+def stage(+target: Store.Target, +name: String, port: String, +id: String, +dest: String, +amount: String) -> IO(Unit):
   do IO<Unit>:
     Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
-    +db : U32 <- Store.open(file)
+    +db : U32 <- Store.begin(target)
     +network : String <- Store.scalar(db, "SELECT network FROM profiles WHERE name=? AND chain='hype' AND network IN ('mainnet','testnet')", [name])
     +main : Bool = String.eq(network, "mainnet")
     +sender : String <- Store.scalar(db, "SELECT lower(address) FROM profiles WHERE name=?", [name])
@@ -34,5 +34,7 @@ def run(file: String, +name: String, port: String, +id: String, +dest: String, +
     a : I.Action <- IO.pass(I.Action, Address.prepare(main, dest, amount, time))
     +action : String = I.unsigned(a)
     Store.execute(db, "INSERT INTO hyper_plans(id,network,sender,nonce,action) VALUES(?,?,?,?,?)", [id, network, sender, time, action])
-    Store.finish(db)
-    IO.print(action)
+    Store.publish(target, db, action)
+
+def run(file: String, +name: String, port: String, +id: String, +dest: String, +amount: String) -> IO(Unit):
+  stage(Store.Standalone{file}, name, port, id, dest, amount)

@@ -17,7 +17,7 @@ from test_hype import ACTION, MAINNET_ACTION
 from test_profiles import ETH, PATH
 from test_results import check_payment_time, check_refresh, view
 from test_wallet import wallet
-from test_mcp import agent, compare_preview
+from test_mcp import agent, compare_preview, prepared
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -82,8 +82,11 @@ class Hyper(unittest.TestCase):
 
     def test_mcp_spot(self):
         self.create('preview')
-        result = agent(self.args[1], 'alice', self.port, kind='hypercore', to=ACTION['destination'], amount='123000000')
-        self.assertEqual(self.prepare('1.23').returncode, 0)
+        payment = dict(kind='hypercore', to=ACTION['destination'], amount='123000000')
+        result = agent(self.args[1], 'alice', self.port, **payment)
+        action = json.loads(prepared(self.args[1], 'alice', self.port, payment, result))
+        cli = json.loads(self.prepare('1.23000000').stdout)
+        self.assertEqual(action, dict(cli, time=action['time']))
         compare_preview(result, self.args, 'rent')
         self.assertFalse(self.posts)
 

@@ -110,11 +110,11 @@ def save(csv: String, +db: U32, id: String, tx: Tx.Tx, payment: Payment.Payment,
         Input.check(Nat.is_le(String.length(encoded), 1048576n), "Batch PSBT exceeds 1 MiB")
         Csv.save(db, id, text, Decode.hex_encode(Tx.outs(change)))
 
-def fund(+allowed: Maybe<&2, Control.Points>, list: String, file: String, +name: String, +network: String, +node: Core.Node, +id: String, rate: Nat, cap: String, intent: Payment.Payment & String) -> IO(Unit):
+def fund(+allowed: Maybe<&2, Control.Points>, list: String, +target: Store.Target, +name: String, +network: String, +node: Core.Node, +id: String, rate: Nat, cap: String, intent: Payment.Payment & String) -> IO(Unit):
   (+payment, csv) = intent
   do IO<Unit>:
     +net : Addr.Network <- Build.network(network)
-    +db : U32 <- Store.snapshot(file, name, "sync")
+    +db : U32 <- Store.payment(target, name, "sync")
     Tracking.schema(db)
     +desc : String <- Store.scalar(db, "SELECT change FROM descriptors JOIN profiles USING(name) WHERE name=? AND network=?", [name, network])
     +source : Build.Source <- Build.source(desc, net)
@@ -132,14 +132,13 @@ def fund(+allowed: Maybe<&2, Control.Points>, list: String, file: String, +name:
     reserve(Tx.inputs(tx), db, node, tip, network, id)
     recipients : String = Decode.hex_encode(Tx.outs(Build.txouts(payment)))
     Store.execute(db, "INSERT INTO plans(id,name,network,tip,recipients,rate,cap,psbt) VALUES(?,?,?,?,?,?,?,?)", [id, name, network, tip, recipients, Nat.show(rate), cap, encoded])
-    Store.finish(db)
-    IO.print(encoded)
+    Store.publish(target, db, encoded)
 
-def prepare(allowed: Maybe<&2, Control.Points>, list: String, file: String, name: String, +network: String, node: Core.Node, +id: String, +rate: Nat, +cap: String, outputs: List<String>) -> IO(Unit):
+def prepare(allowed: Maybe<&2, Control.Points>, list: String, +target: Store.Target, name: String, +network: String, node: Core.Node, +id: String, +rate: Nat, +cap: String, outputs: List<String>) -> IO(Unit):
   do IO<Unit>:
     Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
     intent : Payment.Payment & String <- request(outputs, network, rate, cap)
-    fund(allowed, list, file, name, network, node, id, rate, cap, intent)
+    fund(allowed, list, target, name, network, node, id, rate, cap, intent)
 
 def finish(cancel: Bool, +db: U32, +id: String, saved: String) -> IO(Unit):
   match cancel:
@@ -162,14 +161,14 @@ def local(file: String, cancel: Bool, +id: String) -> IO(Unit):
     saved : String <- Store.scalar(db, "SELECT psbt FROM plans WHERE id=? AND state='prepared'", [id])
     finish(cancel, db, id, saved)
 
-def constrained(only: Bool, first: String, +second: String, rest: List<String>, file: String, name: String, network: String, node: Core.Node, id: String, rate: Nat, cap: String) -> IO(Unit):
+def constrained(only: Bool, first: String, +second: String, rest: List<String>, +target: Store.Target, name: String, network: String, node: Core.Node, id: String, rate: Nat, cap: String) -> IO(Unit):
   match only:
     case True{}:
-      prepare(Some{String.split(second, ',')}, second, file, name, network, node, id, rate, cap, rest)
+      prepare(Some{String.split(second, ',')}, second, target, name, network, node, id, rate, cap, rest)
     case False{}:
-      prepare(None{}, "", file, name, network, node, id, rate, cap, first <> second <> rest)
+      prepare(None{}, "", target, name, network, node, id, rate, cap, first <> second <> rest)
 
-def run(args: List<String>, file: String, name: String, +network: String, port: String, cookie: String) -> IO(Unit):
+def stage(args: List<String>, +target: Store.Target, name: String, +network: String, port: String, cookie: String) -> IO(Unit):
   match args:
     case id <> mode <> text <> cap <> +first <> second <> rest:
       do IO<Unit>:
@@ -179,6 +178,9 @@ def run(args: List<String>, file: String, name: String, +network: String, port: 
         result : Json.Val <- Core.require(reply)
         policy : Quote.Policy <- Quote.policy(result)
         Quote.check(policy, rate)
-        constrained(String.eq(first, "--only"), first, second, rest, file, name, network, node, id, rate, cap)
+        constrained(String.eq(first, "--only"), first, second, rest, target, name, network, node, id, rate, cap)
     case _:
       IO.die(Unit, 2, "Expected PLAN (--rate SAT_VB | --blocks TARGET) MAX_FEE_SAT [--only POINTS] (ADDRESS BTC ... | --batch FILE)")
+
+def run(args: List<String>, file: String, name: String, +network: String, port: String, cookie: String) -> IO(Unit):
+  stage(args, Store.Standalone{file}, name, network, port, cookie)
