@@ -70,6 +70,7 @@ def operations(chain, kind):
     if prefix == 'sol':
         ops['preview'] = 'sol-preview'
         ops['nonce'] = 'sol-nonce'
+        ops['release-nonce'] = 'sol-nonce-release'
         ops['saved-nonce'] = 'sol-nonce-show'
     if prefix == 'evm':
         if kind == 'erc20':

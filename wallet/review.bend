@@ -208,9 +208,10 @@ def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: 
 
 def render(saved: Plan.Saved, db: U32) -> IO(String):
   Plan.Saved{+family, +profile, +state, +plan, path, hash, identity} = saved
-  I.Plan{+chain, +network, +address, name, _} = plan
+  I.Plan{+chain, +network, +address, name, payload} = plan
   valid = Maybe.is_some(&2, A.Account, A.inspect(chain, network, address)) || (String.eq(chain, "btc") && A.script_hash(network, address))
   do IO<String>:
+    R.require(Bool.not(String.starts_with(payload,"nonce:")), "review", "unsupported", "Use the command line to review and send durable Solana plans")
     R.require(valid, "review", "storage", "Invalid saved account or network")
     details : String <- decode(String.eq(family, "hypercore"), String.eq(family, "bitcoin"), String.eq(family, "evm"), db, profile, plan, hash, path)
     repeat : Bool = String.eq(state, "missing") || (String.eq(family, "bitcoin") && String.eq(state, "attempting"))

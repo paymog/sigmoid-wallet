@@ -55,7 +55,7 @@ Operations name `sigmoid-wallet` commands. For account chains, preparation also 
 | One wallet or a Bitcoin specialist? | You want the same offline `review` and `sign` steps for Bitcoin, Ethereum, Solana and Hyperliquid. | You mainly use Bitcoin and want to select coins visually or manage hardware keys in **Sparrow**. |
 | How will you check a payment? | You want to inspect the [machine-checked rules](#what-the-proofs-cover) that bind a payment to the bytes you sign. | You don't trust the computer displaying the payment. Use **Ledger** or **Trezor** to check supported transactions on a separate device. |
 | How much can the signer do? | You want the EVM signer to refuse arbitrary contract calls, even if the online machine requests one. | You need to call a contract or deploy one with **Foundry Cast**, or connect to a dapp with **MetaMask**. |
-| How long can signing take? | The offline signer can use a durable nonce for one SOL or classic SPL payment. Plans made by the wallet still expire. | You need to create a nonce account or prepare a durable transfer. The **Solana CLI** supports those steps. |
+| How long can signing take? | One SOL or classic SPL payment can wait for offline approval while its durable nonce stays unused. | You need to create or manage the nonce account. Use the **Solana CLI**. |
 | Who runs the infrastructure? | You already run a node or local proxy and want to keep public profiles and payment plans in your own SQLite database. | You want a ready-to-use portfolio view and in-app swaps without managing a node or moving files. Consider **Exodus**. |
 
 ### Workflows and sources
@@ -68,7 +68,7 @@ These examples compare specific workflows. They do not rank wallet security. Sig
 | Bitcoin node and wallet RPCs | [Bitcoin Core](https://github.com/bitcoin/bitcoin/blob/master/doc/psbt.md) can fund, process and finalize PSBTs. | Sigmoid uses Core for chain data, finalization and mempool checks. It selects inputs, builds the PSBT and checks the returned payment against its own plan. |
 | Browser and mobile wallet workflows | [MetaMask](https://support.metamask.io/more-web3/wallets/how-to-connect-a-trezor-or-ledger-hardware-wallet) and [Phantom](https://help.phantom.com/articles/use-a-ledger-wallet-with-the-phantom-browser-extension-4406388670483) can connect to hardware wallets. [Rabby](https://support.rabby.io/en/articles/14134009-why-do-i-see-the-simulation-failed-error) simulates transactions before signing. [Exodus](https://www.exodus.com/support/en/articles/8598630-how-do-i-swap-crypto-in-exodus-swap) offers in-app swaps through third parties. | Sigmoid simulates supported EVM and Solana payments online. Offline review checks the request itself. It cannot predict contract behavior or execute swaps. |
 | A dedicated signing device | [Ledger](https://www.ledger.com/blog/clear-sign-your-worries-away) and [Trezor](https://trezor.io/learn/a/send-crypto-in-trezor-suite) let you check transactions on a device screen. [COLDCARD](https://coldcard.com/docs/ready-to-sign) signs Bitcoin PSBTs from an external wallet. | Sigmoid relies on the offline computer for both display and signing. Its proofs do not protect against a compromised computer. |
-| General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) manages nonce accounts and prepares durable transfers. | Sigmoid limits EVM calldata to ERC-20 transfers and exact approvals. It can watch nonce accounts and sign a fixed transaction format offline. The wallet cannot prepare or submit durable transfers. |
+| General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) manages nonce accounts and prepares durable transfers. | Sigmoid limits EVM calldata to ERC-20 transfers and exact approvals. The command line can prepare, simulate and submit one durable SOL or classic SPL transfer from a registered nonce account. |
 
 ## What the proofs cover
 
@@ -600,7 +600,7 @@ With or without an enrolled policy, SOL and SPL messages may start with `SetComp
 
 #### Sign a durable Solana payment
 
-For a delay of hours or days, use a durable nonce instead of a recent blockhash. **The wallet can [watch a nonce account](#track-a-solana-nonce-account) but cannot prepare, simulate or submit these payments.** Use an external builder that follows the layout below. Check the cluster, nonce account, current base58 value and payer authority independently. Do not take the trusted value from the unsigned message.
+For a delay of hours or days, use a durable nonce instead of a recent blockhash. [Register a nonce account and prepare the payment](#track-a-solana-nonce-account) on the command line. Check the cluster, nonce account, current base58 value and payer authority independently. Do not take the trusted value from the unsigned message.
 
 ```sh
 ./sigmoid sol review --network devnet --nonce "$ACCOUNT" --nonce-value "$VALUE" < durable.txt
@@ -930,7 +930,7 @@ After `sol-sync` and `sol-token`, run `sol-token-prepare NAME PORT PLAN ASSET RE
 
 ### Track a Solana nonce account
 
-The wallet can watch an existing nonce account. It does not create the account or use it for payments. The payer must be the nonce authority. The rent-exempt minimum stays locked while the account is open. The authority can withdraw the funds by closing it.
+The command line can use an existing nonce account. Create it separately. The payer must be the nonce authority. The rent-exempt minimum stays locked while the account is open. The authority can withdraw the funds by closing it.
 
 To try account creation on a disposable local validator, use a funded test keypair in `funder.json`, a fresh account keypair in `nonce.json` and the payer's public address in `PAYER`:
 
@@ -948,6 +948,23 @@ A test validator has its own genesis. The wallet rejects it. To register an acco
 ```
 
 Repeat `sol-nonce NAME PORT ID ADDRESS` to refresh. The ID pins the address. Only a newer finalized slot replaces the saved observation. Each account can belong to one profile per cluster in a database, even if two profiles share the same payer. Both reads show saved data, which may have changed on chain. After restoring a profile from its public export, register the account again.
+
+After `sol-sync`, use `nonce:ID` instead of the blockhash for one SOL or classic SPL payment. For SPL, track the token first. The wallet checks the finalized nonce, payer authority and recipient, simulates the payment without replacing the nonce and reserves that value for this plan. Batches, `sol-preview`, the desktop and the agent server do not support this mode.
+
+```sh
+./sigmoid-wallet --db public.db sol-prepare payer 8899 delayed "$TO" 1000000 5000 nonce:work > durable.txt
+```
+
+Independently verify the printed network, `--nonce` account and `--nonce-value` before signing offline. Keep the `nonce:` or `nonce:spl:` prefix on the unsigned transaction. Submit the signed base64 without a prefix:
+
+```sh
+./sigmoid-wallet --db public.db sol-submit delayed 8899 < signed.base64
+./sigmoid-wallet --db public.db sol-status delayed 8899
+```
+
+After a lost reply, run `sol-status`. If it reports `missing`, retry `sol-submit` with the same file. The wallet checks the finalized nonce before searching signature history. It never substitutes a new value. A finalized failure also consumes the nonce and charges the fee. `nonce-stale` means the node is behind the last saved slot. Check again with a current node. `nonce-blocked` means the account is missing, invalid or no longer controlled by the payer. The wallet keeps the reservation. Check the account before retrying. `nonce-unavailable` means the transaction can no longer execute with the observed account, but the node may lack its history. **Check balances or another node before paying again.**
+
+To abandon a plan before the wallet records a signed transaction, run `./sigmoid-wallet --db public.db sol-nonce-release delayed`. This removes the plan and frees its reservation. It does not cancel an offline signature. Two transactions using the same nonce account and value cannot both execute, but either could win. Do not reuse a value if someone could submit the old payment and you need to prevent it.
 
 ## HyperCore spot payments
 

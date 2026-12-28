@@ -89,6 +89,7 @@
         "reconcile",
         "restore",
         "sol-nonce",
+        "sol-nonce-release",
         "sol-nonce-show",
         "sol-prepare",
         "sol-preview",
@@ -463,6 +464,7 @@
         "sync": "sol-sync",
         "prepare": "sol-prepare",
         "nonce": "sol-nonce",
+        "release-nonce": "sol-nonce-release",
         "saved-nonce": "sol-nonce-show",
         "preview": "sol-preview",
         "export": "sol-prepare",
@@ -482,7 +484,7 @@
       "limits": [
         "A signed batch must fit in 1232 bytes: 166 plus 32 per distinct recipient, 17 per payment and 52 for optional compute settings.",
         "Check the cluster and recent blockhash independently. Sign again after expiry.",
-        "The offline signer also accepts nonce: for one legacy SOL transfer with --nonce and --nonce-value. The wallet cannot prepare or submit durable payments.",
+        "Use nonce:ID for one durable SOL payment on the command line. No batch or preview. Verify --nonce and --nonce-value independently.",
         "History needs a short, unpruned page.",
         "Review warns if the SOL balance slot is missing or older than the simulation. Refresh the balance.",
         "Spending rules require signer enrollment. Import the public profile before sync. Sync cannot recover local plans or attempts."
@@ -497,6 +499,7 @@
         "sync": "sol-sync",
         "prepare": "sol-token-prepare",
         "nonce": "sol-nonce",
+        "release-nonce": "sol-nonce-release",
         "saved-nonce": "sol-nonce-show",
         "preview": "sol-preview",
         "export": "sol-token-prepare",
@@ -514,7 +517,7 @@
       },
       "limits": [
         "Check the cluster and recent blockhash independently. Sign again after expiry.",
-        "The offline signer also accepts nonce:spl: for one legacy checked transfer with --nonce and --nonce-value. The wallet cannot prepare or submit durable payments.",
+        "Use nonce:ID for one durable checked transfer on the command line. No preview. Verify --nonce and --nonce-value independently.",
         "Classic SPL only. Token-2022 is unsupported. Recheck associated accounts.",
         "Review checks the SOL and source token balance slots. Refresh both balances if either slot is missing or older than the simulation.",
         "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."

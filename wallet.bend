@@ -53,8 +53,8 @@ def usage() -> String:
   "Base mainnet and sepolia use the EVM commands for ETH, tokens and allowance changes.\n" ++
   "sigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage() ++
   "\nsigmoid-wallet --db FILE prepare NAME --network NETWORK --port PORT --cookie FILE PLAN (--rate SAT_VB | --blocks TARGET) MAX_FEE_SAT [--only POINTS] (ADDRESS BTC ... | --batch FILE)\nCSV: address,amount,reference (BTC, 128 payments, 24 KiB)\nsigmoid-wallet --db FILE reconcile PLAN" ++
-  "\nsigmoid-wallet --db FILE sol-nonce NAME PORT ID ADDRESS\nsigmoid-wallet --db FILE sol-nonce-show NAME ID" ++
-  "\nsigmoid-wallet --db FILE sol-prepare NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]\nCSV: address,amount,reference (SOL, up to 9 decimal places, 1232-byte transaction)" ++
+  "\nsigmoid-wallet --db FILE sol-nonce NAME PORT ID ADDRESS\nsigmoid-wallet --db FILE sol-nonce-show NAME ID\nsigmoid-wallet --db FILE sol-nonce-release PLAN\nsigmoid-wallet --db FILE sol-token-prepare NAME PORT PLAN ASSET OWNER UNITS FEE_CAP (BLOCKHASH | nonce:ID) [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]" ++
+  "\nsigmoid-wallet --db FILE sol-prepare NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP (BLOCKHASH | nonce:ID) [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]\nCSV: address,amount,reference (SOL, up to 9 decimal places, 1232-byte transaction)" ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
   "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities." ++
   "\nBase: GAS_BUDGET caps execution only. Keep twice the estimated data and operator fees available. The wallet checks again before sending. Confirmation means inclusion in a canonical block, not finality." ++
@@ -213,11 +213,16 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
     case False{}:
       local(String.eq(cmd, "reconcile") || String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "import-signed") || String.eq(cmd, "combine") || String.eq(cmd, "status"), args, file)
 
-def route(machine: Bool, nonce: Bool, +cmd: String, args: List<String>, file: String) -> IO(Unit):
+def nonce_command(+cmd: String) -> Maybe<&2, Nonce.Command>:
+  +show = Bool.pick(Maybe<&2, Nonce.Command>, String.eq(cmd, "sol-nonce-show"), Some{Nonce.Show{}}, None{})
+  other = Bool.pick(Maybe<&2, Nonce.Command>, String.eq(cmd, "sol-nonce-release"), Some{Nonce.Release{}}, show)
+  Bool.pick(Maybe<&2, Nonce.Command>, String.eq(cmd, "sol-nonce"), Some{Nonce.Register{}}, other)
+
+def route(machine: Bool, nonce: Maybe<&2, Nonce.Command>, +cmd: String, args: List<String>, file: String) -> IO(Unit):
   match machine nonce:
     case True{} _: Handoff.run(cmd, file, args)
-    case _ True{}: Nonce.run(cmd, file, args)
-    case _ _:
+    case _ Some{op}: Nonce.run(op, file, args)
+    case _ None{}:
       account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), cmd <> args, file, cmd)
 
 def node_flags(network: String, port: String, cookie: String) -> Bool:
@@ -229,7 +234,7 @@ def node_usage() -> IO(Unit):
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
-      route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan") || String.eq(cmd, "cosigners"), String.eq(cmd, "sol-nonce") || String.eq(cmd, "sol-nonce-show"), cmd, args, file)
+      route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan") || String.eq(cmd, "cosigners"), nonce_command(cmd), cmd, args, file)
     case True{}:
       match args:
         case name <> n <> network <> p <> port <> c <> cookie <> rest:

@@ -14,6 +14,8 @@ import ../evm/token.bend as Token
 import ../evm/grant.bend as Grant
 import ../hype/policy.bend as Spot
 import ../sol/policy.bend as Sol
+import ../sol/durable.bend as Durable
+import ../sol/shape.bend as Shape
 import ../sol/address.bend as Address
 import ../sol/token.bend as Spl
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
@@ -44,6 +46,9 @@ type Tag is Data:
   Rejected{}
   Pending{}
   NonceConflict{}
+  Unavailable{}
+  Blocked{}
+  Stale{}
   Abandoned{}
   Other{}
 
@@ -63,7 +68,7 @@ def tag(+s: String) -> Tag:
   m = Bool.pick(Tag, String.eq(s, "pending"), Pending{}, l)
   n = Bool.pick(Tag, String.eq(s, "nonce conflict"), NonceConflict{}, m)
   o = Bool.pick(Tag, String.eq(s, "abandoned"), Abandoned{}, n)
-  o
+  Bool.pick(Tag,String.eq(s,"nonce-unavailable"),Unavailable{},Bool.pick(Tag,String.eq(s,"nonce-blocked"),Blocked{},Bool.pick(Tag,String.eq(s,"nonce-stale"),Stale{},o)))
 
 def sol(state: Tag, empty: Bool, id: String) -> Decision:
   match state empty:
@@ -75,6 +80,9 @@ def sol(state: Tag, empty: Bool, id: String) -> Decision:
     case Finalized{} False{}: row(True{}, S.Solana{S.Final{}}, "The network finalized the payment.", id, "")
     case Failed{} False{}: row(True{}, S.Solana{S.Error{}}, "The transaction ran and failed.", id, "")
     case Missing{} False{}: row(True{}, S.Solana{S.LiveMissing{}}, "The node cannot find the payment.", id, "")
+    case Stale{} False{}: row(True{}, S.Solana{S.Checking{}}, "The node is behind the saved nonce slot. Check again with a current node.", id, "")
+    case Blocked{} False{}: row(True{}, S.Solana{S.Checking{}}, "The nonce account is missing, invalid or no longer controlled by the payer. The reservation remains. Check the account and signature history.", id, "")
+    case Unavailable{} False{}: row(True{}, S.Solana{S.Checking{}}, "The nonce is unavailable. This transaction can no longer execute. History may be missing. Check balances or another node before paying again.", id, "")
     case Expired{} False{}: row(True{}, S.Solana{S.TooLate{}}, "The blockhash has expired.", id, "\"new_plan\"")
     case _ _: invalid()
 
@@ -284,6 +292,13 @@ def transaction(raw: Maybe<&2, D.Octets>, grant: Bool, token: Bool, network: May
     case Some{bytes} False{} False{} Some{net}: parsed(Eth.Plan, Eth.prepare(bytes, net))
     case _ _ _ _: False{}
 
+def nonce(packet: Result<&2,&2,String,Sol.Input>, payer: Maybe<&2,D.Octets>) -> Bool:
+  match packet payer:
+    case Done{Sol.Packet{token,+msg}} Some{key}:
+      accounts = Bool.pick(Sol.Accounts,token,Sol.Spl{Spl.key(msg,68n),Spl.key(msg,100n)},Sol.Sol{})
+      parsed(Durable.Approved,Durable.decide(accounts,"",key,Spl.key(msg,36n),Shape.block(msg),msg))
+    case _ _: False{}
+
 def solana(packet: Result<&2, &2, String, Sol.Input>, payer: Maybe<&2, D.Octets>) -> Bool:
   match packet payer:
     case Done{Sol.Packet{token, +msg}} Some{key}:
@@ -298,8 +313,8 @@ def readable(family: String, plan: I.Plan) -> Bool:
       I.Plan{_, _, _, _, text} = plan
       Maybe.is_some(&2, Psbt.Psbt, Psbt.parse.base64(text))
     case "solana":
-      I.Plan{_, _, payer, _, text} = plan
-      solana(Sol.packet(text), Address.decode(payer))
+      I.Plan{_, _, +payer, _, +text} = plan
+      Bool.pick(Unit -> Bool, String.starts_with(text,"nonce:"), _ => nonce(Sol.packet(String.drop(text,6n)),Address.decode(payer)), _ => solana(Sol.packet(text), Address.decode(payer)))(Unit{})
     case "hypercore":
       I.Plan{_, network, signer, _, text} = plan
       parsed(Spot.Accepted, Spot.decide(String.eq(network, "mainnet"), signer, text))

@@ -156,10 +156,15 @@ def contact(node: Maybe<&2,M.Endpoint>, +db: U32, id: String, profile: String, r
         body : String <- Preview.run(path,profile,endpoint,request)
         reply(id,body)
 
-def intent(found: String, i: Maybe<&2,M.Intent>, p: String, node: Maybe<&2,M.Endpoint>, db: U32, id: String) -> IO(Unit):
+def invalid_payment(hash: M.Value) -> String:
+  match hash:
+    case M.Str{s}: Bool.pick(String,String.starts_with(s,"nonce:"),"Durable nonce payments require the command line","Invalid payment arguments")
+    case _: "Invalid payment arguments"
+
+def intent(found: String, hash: M.Value, i: Maybe<&2,M.Intent>, p: String, node: Maybe<&2,M.Endpoint>, db: U32, id: String) -> IO(Unit):
   match found i:
     case "1" Some{payment}: contact(node,db,id,p,Inl{payment})
-    case "1" None{}: refused(id,"usage","Invalid payment arguments",1)
+    case "1" None{}: refused(id,"usage",invalid_payment(hash),1)
     case _ _: refused(id,"not_found","Saved data unavailable",1)
 
 def plan(found: String, p: String, node: Maybe<&2,M.Endpoint>, db: U32, id: String, name: String) -> IO(Unit):
@@ -169,10 +174,10 @@ def plan(found: String, p: String, node: Maybe<&2,M.Endpoint>, db: U32, id: Stri
 
 def process(call: M.Call, +db: U32, node: Maybe<&2,M.Endpoint>, id: String) -> IO(Unit):
   match call:
-    case M.Evaluate{+p,args}:
+    case M.Evaluate{+p,+args}:
       do IO<Unit>:
         found : String <- R.scalar(db,"preview","SELECT CAST(count(*) AS TEXT) FROM profiles WHERE name=?",[p])
-        intent(found,Args.parse(args),p,node,db,id)
+        intent(found,M.field(args,"blockhash"),Args.parse(args),p,node,db,id)
     case M.Payment{+p,name,True{}}:
       do IO<Unit>:
         found : String <- R.scalar(db,"preview","SELECT CAST(count(*) AS TEXT) FROM profiles WHERE name=?",[p])
@@ -237,16 +242,15 @@ def execute(decision: M.Decision, id: String, config: Config, name: M.Value) -> 
     case M.Missing{}: unavailable(name,id)
     case M.Allow{+call}: start(preview(call),id,config,Read{call})
 
-def prepare(payment: Maybe<&2,+Sigma<String,_ => M.Intent>>, p: String, e: M.Endpoint, id: String, config: Config) -> IO(Unit):
+def prepare(hash: M.Value, payment: Maybe<&2,+Sigma<String,_ => M.Intent>>, p: String, e: M.Endpoint, id: String, config: Config) -> IO(Unit):
   match payment:
-    case None{}: failure("prepare_payment",id,"usage","Invalid payment arguments",0)
+    case None{}: failure("prepare_payment",id,"usage",invalid_payment(hash),0)
     case Some{(key,i)}: start(2,id,config,Save{p,e,key,i})
-
 def dispatch(route: Req.Route, +name: M.Value, +args: M.Value, grant: M.Names, id: String, config: Config) -> IO(Unit):
   match route:
     case Req.Read{}: execute(M.call(name,args,grant),id,config,name)
     case Req.Missing{}: failure("prepare_payment",id,"not_found","Saved data unavailable",0)
-    case Req.Write{p,e}: prepare(Args.payment(M.field(args,"request"),args),p,e,id,config)
+    case Req.Write{p,e}: prepare(M.field(args,"blockhash"),Args.payment(M.field(args,"request"),args),p,e,id,config)
 def tool_call(+name: M.Value, +args: M.Value, +grant: M.Names, id: String, +config: Config) -> IO(Unit):
   Config{_,nodes,writes} = config
   dispatch(Req.route(name,args,grant,writes,nodes),name,args,grant,id,config)

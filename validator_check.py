@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -76,6 +77,7 @@ class Validator(unittest.TestCase):
         self.assertNotEqual(self.rpc('getGenesisHash'), DEV)
         self.until(lambda: self.rpc('getSlot', {'commitment': 'finalized'}) > 0)
         self.sends = []
+        self.requests = []
         self.fault = None
         self.nonce_reply = None
         owner = self
@@ -87,7 +89,10 @@ class Validator(unittest.TestCase):
             def do_POST(self):
                 req = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 method = req['method']
+                owner.requests.append((method, req['params']))
                 # The isolated validator generates a fresh genesis. Only the fixture supplies the devnet identity.
+                if method == 'sendTransaction' and owner.fault == 'dropped':
+                    return
                 if method == 'getGenesisHash':
                     reply = dict(result=DEV)
                 else:
@@ -109,6 +114,10 @@ class Validator(unittest.TestCase):
                     reply['result']['value'] = False
                 if method == 'simulateTransaction' and owner.fault == 'simulation':
                     reply['result']['value']['err'] = 'AccountNotFound'
+                if method == 'getSignatureStatuses' and owner.fault == 'pruned':
+                    reply['result']['value'] = [None]
+                if method == 'getSignatureStatuses' and owner.fault == 'pending':
+                    reply['result']['value'] = [dict(err='InstructionError', confirmationStatus='confirmed')]
                 if method == 'sendTransaction':
                     owner.sends.append(reply)
                     if len(owner.sends) == 1 and 'result' in reply:
@@ -256,17 +265,128 @@ class Validator(unittest.TestCase):
         observation(2**64 - 2)
         refused(*cmd)
 
-        # Use the validator directly, not the bridge's synthetic account observations.
+        # Keep the synthetic maximum-slot snapshot isolated from real preparations.
+        self.nonce_reply = None
+        self.db = str(self.root / 'payments')
+        args = ('--db', self.db)
+        for profile in ('payer', 'duplicate'):
+            self.ok('import', profile, SOL)
+            self.ok('sol-sync', profile, self.port, '10')
+        self.ok(*cmd)
+        self.ok('sol-token', 'payer', self.port, 'coin', str(MINT), str(ata(PAYER)))
+        native = ('sol-prepare', 'payer', self.port)
+        token_cmd = ('sol-token-prepare', 'payer', self.port)
+        settings = ('5002', 'nonce:work', '--compute-unit-limit', '200000', '--compute-unit-price', '6')
+        pay = (str(OWNER), '2000000', *settings)
+        for command in [(*native, 'batch', '--batch', 'unused', *settings),
+                        ('sol-prepare', 'duplicate', self.port, 'foreign', *pay),
+                        ('sol-prepare', 'payer', str(self.node_port), 'wrong', *pay),
+                        (*native, 'program', str(PROGRAM), *pay[1:]),
+                        (*token_cmd, 'program', 'coin', str(PROGRAM), '1', *settings)]:
+            result = wallet(*args, *command)
+            self.assertNotEqual(result.returncode, 0, command)
+            if 'program' in command:
+                self.assertIn(b'non-executable', result.stderr)
+        registered = json.loads(view(*args, *show).stdout)['result']
+        observation(int(registered['slot']) - 1)
+        stale_prepare = wallet(*args, *native, 'behind', *pay)
+        self.assertIn(b'Stale or inconsistent finalized nonce', stale_prepare.stderr)
+        self.assertEqual(json.loads(view(*args, *show).stdout)['result'], registered)
+        self.nonce_reply = None
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(lambda plan: wallet(*args, *native, plan, *pay), ['one', 'two']))
+        self.assertEqual(sum(p.returncode == 0 for p in results), 1, results)
+        self.assertIn(b'already reserved', next(p.stderr for p in results if p.returncode))
+        with sqlite3.connect(self.db) as db:
+            [(winner,)] = db.execute('SELECT id FROM sol_plans').fetchall()
+            self.assertEqual(db.execute('SELECT plan FROM sol_nonce_reservations').fetchall(), [(winner,)])
+        self.ok('sol-nonce-release', winner)
+        self.assertNotEqual(self.submit(winner, b'').returncode, 0)
+
+        def finalized(sig):
+            self.until(lambda: (self.rpc('getSignatureStatuses', [sig])['value'][0] or {}).get('confirmationStatus') == 'finalized')
+
+        def saved_result(command, name):
+            return json.loads(view(*args, command, name).stdout)['result']
+
+        stale, expiry = self.prepare('stale')
         for token, amount in [(False, 2_000_000), (True, 42)]:
             block = Hash.from_string(value)
-            unsigned = durable(nonce.pubkey(), block, token=token, budget=2, amount=amount)
+            plan = 'token' if token else 'native'
+            command = (*token_cmd, plan, 'coin', str(OWNER), str(amount), *settings) if token else (*native, plan, *pay)
+            self.requests.clear()
+            prepared = wallet(*args, *command)
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            self.assertIn(f'devnet with --nonce {account} --nonce-value {value}'.encode(), prepared.stderr)
+            unsigned = prepared.stdout.strip()
+            self.assertEqual(unsigned, durable(nonce.pubkey(), block, token=token, budget=2, amount=amount))
+            [sim] = [params for method, params in self.requests if method == 'simulateTransaction']
+            self.assertFalse(sim[1]['replaceRecentBlockhash'])
+            self.assertEqual(sim[0], unsigned.decode().split(':')[-1])
+            export = saved_result('plan', plan)
+            self.assertEqual(export['payload'], unsigned.decode())
+            self.assertEqual(export['signer']['sign'][5:9], ['--nonce', account, '--nonce-value', value])
+            self.assertIn(b'command line', view(*args, 'review', plan).stdout)
             signed = invoke(nonce_args(account, block), unsigned)
             self.assertEqual(signed.returncode, 0, signed.stderr)
             tx = Transaction.from_bytes(base64.b64decode(signed.stdout))
             tx.verify()
-            sig = self.rpc('sendTransaction', signed.stdout.decode().strip(), {'encoding': 'base64'})
-            self.assertEqual(sig, str(tx.signatures[0]))
-            self.until(lambda: (self.rpc('getSignatureStatuses', [sig])['value'][0] or {}).get('confirmationStatus') == 'finalized')
+            sig = str(tx.signatures[0])
+            changed = bytearray(bytes(tx))
+            changed[-1] ^= 1
+            self.assertNotEqual(self.submit(plan, base64.b64encode(changed)).returncode, 0)
+            if not token:
+                # One expiration wait tests both modes with the same finalized bank.
+                self.until(lambda: self.rpc('getBlockHeight', {'commitment': 'finalized'}) > expiry, 180)
+                expired = json.loads(self.ok('sol-preview', 'stale', self.port))
+                self.assertEqual(expired['status'], 'unavailable')
+                self.assertIn('blockhash', expired['reason'])
+                self.assertEqual(expired['changes'], [])
+                self.assertTrue(self.submit('stale', stale).stdout.endswith(b' expired\n'))
+                self.assertTrue(self.ok('sol-status', 'stale', self.port).endswith(' expired'))
+                self.assertTrue(self.submit('stale', stale).stdout.endswith(b' expired\n'))
+                self.assertEqual(len(self.sends), 0)
+            if token:
+                # The preceding value and the current one can both be reported by lagging nodes.
+                pinned = int(json.loads(view(*args, *show).stdout)['result']['slot'])
+                self.until(lambda: self.rpc('getSlot', {'commitment':'finalized'}) > pinned)
+                self.ok(*cmd)
+                for old_slot, old_account in [(pinned - 1, original), (pinned, current)]:
+                    self.nonce_reply = dict(context=dict(slot=old_slot), value=old_account)
+                    behind = self.submit(plan, signed.stdout)
+                    self.assertIn(b'node is behind', behind.stdout, behind.stderr)
+                    self.assertIn('node is behind', saved_result('outcome', plan)['detail'])
+                    with sqlite3.connect(self.db) as db:
+                        self.assertEqual(db.execute('SELECT plan,nonce FROM sol_nonce_reservations').fetchall(), [(plan,value)])
+                self.assertFalse(any(method == 'sendTransaction' for method, _ in self.requests))
+                self.nonce_reply = None
+                self.fault = 'dropped'
+                self.assertNotEqual(self.submit(plan, signed.stdout).returncode, 0)
+                self.assertEqual(self.ok('sol-status', plan, self.port), sig + ' missing')
+                self.assertEqual(saved_result('outcome', plan)['actions'], ['retry'])
+                sent = [params[0] for method, params in self.requests if method == 'sendTransaction']
+                self.assertEqual(sent, [signed.stdout.decode().strip()])
+                self.fault = None
+            self.requests.clear()
+            result = self.submit(plan, signed.stdout)
+            self.assertEqual(result.returncode == 0, token, result.stderr)  # first send loses its reply
+            self.assertEqual(self.sends[-1]['result'], sig)
+            sent = [params[0] for method, params in self.requests if method == 'sendTransaction']
+            self.assertEqual(sent, [signed.stdout.decode().strip()])
+            self.assertEqual([method for method, _ in self.requests][:3], ['getGenesisHash', 'getAccountInfo', 'getSignatureStatuses'])
+            self.assertTrue(self.requests[2][1][1]['searchTransactionHistory'])
+            self.assertFalse({'getBlockHeight','isBlockhashValid'} & {method for method, _ in self.requests})
+            self.assertNotEqual(wallet(*args, 'sol-nonce-release', plan).returncode, 0)
+            self.fault = 'pending'
+            self.assertEqual(self.ok('sol-status', plan, self.port), sig + ' failed')
+            with sqlite3.connect(self.db) as db:
+                self.assertEqual(db.execute('SELECT nonce FROM sol_nonce_reservations WHERE plan=?', (plan,)).fetchone(), (value,))
+            self.fault = None
+            finalized(sig)
+            retry = self.submit(plan, signed.stdout)
+            self.assertEqual(retry.stdout.decode().strip(), sig + ' finalized', retry.stderr)
+            self.assertEqual(len(self.sends), 2 if token else 1)
+            self.assertEqual(saved_result('outcome', plan)['outcome'], 'finalized')
             receipt = self.rpc('getTransaction', sig, {'commitment': 'finalized', 'encoding': 'json'})['meta']
             self.assertIsNone(receipt['err'])
             self.assertEqual(receipt['fee'], 5002)
@@ -280,6 +400,64 @@ class Validator(unittest.TestCase):
             current = self.rpc('getAccountInfo', account, options)['value']
             value = str(Hash.from_bytes(base64.b64decode(current['data'][0])[40:72]))
             self.assertNotEqual(str(block), value)
+            self.assertIn('Observed nonce: ' + value, self.ok(*show))
+
+        # Absent, closed, reassigned and reauthorized accounts block sending but do not prove consumption.
+        raw = base64.b64decode(current['data'][0])
+        # Another signed transfer wins. A node with no history must not invite a second payment.
+        first = self.ok(*native, 'loser', *pay).encode()
+        loser = invoke(nonce_args(account, value), first)
+        self.assertEqual(loser.returncode, 0, loser.stderr)
+        observed_slot = self.rpc('getSlot', {'commitment':'finalized'})
+        for problem in ('gone', 'closed', 'owner', 'authority'):
+            if problem == 'gone':
+                self.nonce_reply = dict(context=dict(slot=observed_slot), value=None)
+            elif problem == 'closed':
+                observation(observed_slot, bytes(80))
+            elif problem == 'owner':
+                observation(observed_slot, raw, owner=str(PROGRAM))
+            else:
+                observation(observed_slot, raw[:8] + bytes(funder.pubkey()) + raw[40:])
+            denied = self.submit('loser', loser.stdout)
+            self.assertIn(b'nonce-blocked', denied.stdout, denied.stderr)
+            self.assertIn('reservation remains', saved_result('outcome', 'loser')['detail'])
+            with sqlite3.connect(self.db) as db:
+                self.assertEqual(db.execute('SELECT plan FROM sol_nonce_reservations').fetchall(), [('loser',)])
+        self.nonce_reply = None
+        self.assertTrue(self.ok('sol-status', 'loser', self.port).endswith(' missing'))
+        self.assertEqual(len(self.sends), 2)
+        other = invoke(nonce_args(account, value), durable(nonce.pubkey(), Hash.from_string(value), amount=2000001))
+        finalized(self.rpc('sendTransaction', other.stdout.decode().strip(), {'encoding':'base64'}))
+        self.fault = 'pruned'
+        result = self.submit('loser', loser.stdout)
+        self.assertIn(b'nonce-unavailable', result.stdout, result.stderr)
+        self.assertIn(b'another node', result.stdout)
+        outcome = saved_result('outcome', 'loser')
+        self.assertEqual((outcome['outcome'], outcome['actions']), ('uncertain', []))
+        self.assertIn('another node', outcome['detail'])
+        self.nonce_reply = dict(context=dict(slot=self.rpc('getSlot', {'commitment':'finalized'})), value=current)
+        self.assertIn(b'nonce-unavailable', self.submit('loser', loser.stdout).stdout)
+        self.assertEqual(len(self.sends), 2)
+        self.nonce_reply = self.fault = None
+
+        # Drain one token after simulation, then let the validator execute the now-unfunded payment.
+        value = json.loads(view(*args, *show).stdout)['result']['observation']['nonce']
+        full = self.ok(*token_cmd, 'fails', 'coin', str(OWNER), '999958', *settings)
+        fail = invoke(nonce_args(account, value), full.encode())
+        recent = self.rpc('getLatestBlockhash', {'commitment':'finalized'})['value']['blockhash']
+        drain = invoke(['sol','sign','--network','devnet','--blockhash',recent], packet(amount=1, block=Hash.from_string(recent)))
+        finalized(self.rpc('sendTransaction', drain.stdout.decode().strip(), {'encoding':'base64'}))
+        sig = self.rpc('sendTransaction', fail.stdout.decode().strip(), {'encoding':'base64', 'skipPreflight':True})
+        finalized(sig)
+        receipt = self.rpc('getTransaction', sig, {'commitment':'finalized','encoding':'json'})['meta']
+        self.assertTrue(receipt['err'])
+        self.assertEqual(receipt['fee'],5002)
+        self.fault = 'pruned'
+        self.assertIn(b'nonce-unavailable', self.submit('fails',fail.stdout).stdout)
+        self.fault = None
+        self.assertEqual(self.ok('sol-status','fails',self.port),sig + ' failed')
+        self.assertNotIn('Observed nonce: ' + value, self.ok(*show))
+        self.assertEqual(len(self.sends), 2)
 
     def test_spl(self):
         track = ('sol-token', 'payer', self.port, 'coin', str(MINT), str(ata(PAYER)))
@@ -362,6 +540,8 @@ class Validator(unittest.TestCase):
 
     def test_lifecycle(self):
         signed, _ = self.prepare('rent')
+        with sqlite3.connect(self.db) as db:
+            db.execute('ALTER TABLE sol_plans DROP COLUMN nonce_account')
         preview = self.preview('rent')
         raw = base64.b64decode(signed)
         tx = Transaction.from_bytes(raw)
@@ -392,13 +572,3 @@ class Validator(unittest.TestCase):
         self.db = str(self.root / 'restored')
         self.ok('import', 'payer', SOL)
         self.assertIn(sig + ' ok', self.ok('sol-sync', 'payer', self.port, '10'))
-        stale, expiry = self.prepare('stale')
-        self.until(lambda: self.rpc('getBlockHeight', {'commitment': 'finalized'}) > expiry, 180)
-        expired = json.loads(self.ok('sol-preview', 'stale', self.port))
-        self.assertEqual(expired['status'], 'unavailable')
-        self.assertIn('blockhash', expired['reason'])
-        self.assertEqual(expired['changes'], [])
-        self.assertTrue(self.submit('stale', stale).stdout.endswith(b' expired\n'))
-        self.assertTrue(self.ok('sol-status', 'stale', self.port).endswith(' expired'))
-        self.assertTrue(self.submit('stale', stale).stdout.endswith(b' expired\n'))
-        self.assertEqual(len(self.sends), 1)

@@ -94,6 +94,21 @@ exit 1
             _ => assert_eq!(result, Err(Error::Write("Test refusal".into()))),
         }
     }
+    let durable = Prepare {
+        kind: Kind::Sol,
+        port: "8000".into(),
+        plan: "delayed".into(),
+        recipients: vec![(SOL.into(), "1".into())],
+        cap: "0.000005".into(),
+        details: Details::Solana {
+            blockhash: "nonce:work".into(),
+            token: None,
+        },
+    };
+    assert!(matches!(
+        backend.prepare(&db, &profiles[4], Family::Solana, durable),
+        Err(Error::Write(message)) if message.contains("command line")
+    ));
     let log = fs::read_to_string(wallet.dir.join("commands")).unwrap();
     assert_eq!(
         log.lines().filter(|c| *c != "units").collect::<Vec<_>>(),
