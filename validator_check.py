@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import tempfile
 from threading import Thread
@@ -14,7 +15,7 @@ from solders.transaction import Transaction
 from check import BINARY, invoke
 from sol_check import DEV, SOL
 from test_wallet import wallet
-from test_results import without_previews
+from test_results import view, without_previews
 from test_spl import MINT, OWNER, PAYER, PROGRAM, ata, packet
 from solders.hash import Hash
 from solders.keypair import Keypair
@@ -76,6 +77,7 @@ class Validator(unittest.TestCase):
         self.until(lambda: self.rpc('getSlot', {'commitment': 'finalized'}) > 0)
         self.sends = []
         self.fault = None
+        self.nonce_reply = None
         owner = self
 
         class Bridge(BaseHTTPRequestHandler):
@@ -95,6 +97,10 @@ class Validator(unittest.TestCase):
                         reply = json.load(conn.getresponse())
                     finally:
                         conn.close()
+                if method == 'getAccountInfo':
+                    owner.nonce_request = req['params']
+                    if owner.nonce_reply is not None:
+                        reply['result'] = owner.nonce_reply
                 if method == 'getMultipleAccounts' and owner.fault == 'scale':
                     reply['result']['value'][0]['data']['parsed']['info']['decimals'] = 8
                 if method == 'getMultipleAccounts' and owner.fault == 'owner':
@@ -173,6 +179,82 @@ class Validator(unittest.TestCase):
             self.assertEqual((change['before'], change['after'], change['delta']), (str(a), str(b), str(b-a)))
         self.assertFalse(expected)
 
+    def test_nonce(self):
+        payer = SOL.split(':')[3]
+        funder, nonce = Keypair(), Keypair()
+        account = str(nonce.pubkey())
+        for name, key in [('funder', funder), ('nonce', nonce)]:
+            (self.root / f'{name}.json').write_text(json.dumps(list(bytes(key))))
+        self.rpc('requestAirdrop', str(funder.pubkey()), 1_000_000_000)
+        self.until(lambda: self.rpc('getBalance', str(funder.pubkey()), {'commitment': 'finalized'})['value'] > 0)
+        subprocess.run(['solana', '--url', f'http://127.0.0.1:{self.node_port}', '--keypair', 'funder.json',
+                        'create-nonce-account', 'nonce.json', '0.01', '--nonce-authority', payer],
+                       cwd=self.root, check=True, timeout=60, capture_output=True)
+        options = dict(commitment='finalized', encoding='base64')
+        self.until(lambda: self.rpc('getAccountInfo', account, options)['value'])
+        original = self.rpc('getAccountInfo', account, options)['value']
+        data = base64.b64decode(original['data'][0])
+        value = str(Hash.from_bytes(data[40:72]))
+        fee = str(int.from_bytes(data[72:], 'little'))
+        rent = self.rpc('getMinimumBalanceForRentExemption', 80, {'commitment': 'finalized'})
+        args = ('--db', self.db)
+        cmd = ('sol-nonce', 'payer', self.port, 'work', account)
+        show = ('sol-nonce-show', 'payer', 'work')
+        result = self.ok(*cmd)
+        self.assertIn('Authority (payer): ' + payer, result)
+        self.assertIn('Observed nonce: ' + value, result)
+        self.assertEqual(self.ok(*show), result)
+        saved = json.loads(view(*args, *show).stdout)['result']
+        self.assertEqual((saved['account'], saved['authority'], saved['payer']), (account, payer, payer))
+        self.assertEqual(saved['observation'], dict(nonce=value, lamports_per_signature=fee))
+        self.assertGreater(int(saved['refreshed_at']), 0)
+        slot = int(saved['slot'])
+        self.assertGreater(slot, 0)
+        self.assertEqual(self.nonce_request, [account, options])
+        self.ok('import', 'duplicate', SOL)
+
+        def refused(*command):
+            p = wallet(*args, *command)
+            self.assertNotEqual(p.returncode, 0, p)
+            self.assertEqual(json.loads(view(*args, *show).stdout)['result'], saved)
+
+        refused('sol-nonce', 'payer', str(self.node_port), 'work', account)  # real, different genesis
+        refused('sol-nonce', 'payer', str(port()), 'work', account)
+        refused('sol-nonce', 'payer', self.port, 'other', account)
+        refused('sol-nonce', 'duplicate', self.port, 'work', account)
+
+        def observation(at, raw=data, **fields):
+            row = dict(original, data=[base64.b64encode(raw).decode(), 'base64'], **fields)
+            self.nonce_reply = dict(context=dict(slot=at), value=row)
+
+        for bad in (bytes(4) + data[4:], data[:4] + bytes(4) + data[8:], data[:-1], data + b'x',
+                    data[:8] + bytes(funder.pubkey()) + data[40:], data[:8] + data[40:72] + data[8:40] + data[72:]):
+            observation(slot + 1, bad)
+            refused(*cmd)
+        for fields in (dict(owner=str(PROGRAM)), dict(executable=True), dict(lamports=rent - 1)):
+            observation(slot + 1, **fields)
+            refused(*cmd)
+        changed = data[:40] + bytes(32) + bytes([255]) * 8
+        for at in (slot, slot - 1):
+            observation(at, changed)
+            refused(*cmd)
+        insert = 'INSERT INTO sol_nonce_reservations VALUES(?,?,?,?)'
+        with sqlite3.connect(self.db) as db:
+            db.execute(insert, ('devnet', account, value, 'first'))
+        with sqlite3.connect(self.db) as db, self.assertRaises(sqlite3.IntegrityError):
+            db.execute(insert, ('devnet', account, value, 'second'))
+        observation(2**64 - 1, changed, lamports=rent)
+        refused(*cmd)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT plan FROM sol_nonce_reservations').fetchall(), [('first',)])
+            self.assertEqual(db.execute('SELECT count(*) FROM sol_nonces').fetchone(), (1,))
+            db.execute('DELETE FROM sol_nonce_reservations')
+        self.ok(*cmd)
+        saved = json.loads(view(*args, *show).stdout)['result']
+        self.assertEqual(saved['slot'], str(2**64 - 1))
+        self.assertEqual(saved['observation'], dict(nonce='1' * 32, lamports_per_signature=str(2**64 - 1)))
+        observation(2**64 - 2)
+        refused(*cmd)
     def test_spl(self):
         track = ('sol-token', 'payer', self.port, 'coin', str(MINT), str(ata(PAYER)))
         self.assertIn('base units: 1000000', self.ok(*track))
