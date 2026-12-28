@@ -113,6 +113,13 @@ def safety(mode, chain, kind, claims):
         levels['recovery'] = 'none'
     if kind == 'spot':
         levels['simulation'] = 'none'
+    proofs = {'offline-review': review}
+    if mode == 'ethereum-erc20':
+        proofs.update({'mainnet-swap-admission': 'evm/swap-proof.bend:exact',
+                       'mainnet-swap-review': 'evm/swap-review-proof.bend:reviewed',
+                       'mainnet-swap-budget': 'evm/swap-budget-proof.bend:swap_ceiling'})
+        levels.update(dict.fromkeys(proofs, 'proved'))
+        levels['mainnet-swap-signature'] = 'tested'
     keys(claims, levels, mode + '.safety')
     for prop, expected in levels.items():
         where = mode + '.' + prop
@@ -123,7 +130,7 @@ def safety(mode, chain, kind, claims):
         require(isinstance(ref, str), where, 'expected evidence reference')
         path, _, name = ref.partition(':')
         if level == 'proved':
-            require(ref == review and (ROOT / path).is_file() and
+            require(ref == proofs[prop] and (ROOT / path).is_file() and
                     re.search(rf'^law {re.escape(name)}:', source(path), re.M), where, f'expected proof law: {ref}')
         elif level == 'tested':
             require(re.fullmatch(r'(?:test_\w+|\w+_check)\.py', path) and (ROOT / path).is_file() and

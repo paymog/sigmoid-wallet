@@ -1,4 +1,6 @@
 import Base
+import ./review-field.bend as F
+import ./review-field-proof.bend as H
 import ./vote.bend as V
 import ./typed.bend as T
 import ./typed-schema.bend as S
@@ -20,14 +22,7 @@ law exact:
   ({V.valid(governor, signer, vote) == True{} : Bool} ->
     {V.decide(V.ballot(net, governor, signer, vote), net, governor, signer) == Some{vote} : V.Decision})
 
-def yes(b: Bool) -> Data:
-  {b == True{} : Bool}
-
-def both(+a: Bool, +b: Bool, x: yes(a), y: yes(b)) -> yes(a && b):
-  %Equal.sym(Bool, a, True{}, x) : yes(Bool.and(_, b))
-  y
-
-def fields(+a: S.Fields, +b: S.Fields, +ok: yes(V.fields(a, b))) -> {a == b : S.Fields}:
+def fields(+a: S.Fields, +b: S.Fields, +ok: H.yes(V.fields(a, b))) -> {a == b : S.Fields}:
   match a b:
     case Nil{} Nil{}: {==}
     case Con{S.Field{n, t}, xs} Con{S.Field{m, u}, ys}:
@@ -42,7 +37,7 @@ def fields(+a: S.Fields, +b: S.Fields, +ok: yes(V.fields(a, b))) -> {a == b : S.
     case Nil{} Con{_, _}: Empty.absurd({a == b : S.Fields}, B.false_ne_true()(ok))
     case Con{S.Field{_, _}, _} Nil{}: Empty.absurd({a == b : S.Fields}, B.false_ne_true()(ok))
 
-def schema(+a: S.Schema, +b: S.Schema, +ok: yes(V.schema(a, b))) -> {a == b : S.Schema}:
+def schema(+a: S.Schema, +b: S.Schema, +ok: H.yes(V.schema(a, b))) -> {a == b : S.Schema}:
   match a b:
     case Con{S.Decl{n, xs}, Nil{}} Con{S.Decl{m, ys}, Nil{}}:
       +p = String.eq(n, m)
@@ -55,7 +50,7 @@ def schema(+a: S.Schema, +b: S.Schema, +ok: yes(V.schema(a, b))) -> {a == b : S.
     case Con{S.Decl{_, _}, Nil{}} Nil{}: Empty.absurd({a == b : S.Schema}, B.false_ne_true()(ok))
     case Con{S.Decl{_, _}, Nil{}} Con{S.Decl{_, _}, Con{_, _}}: Empty.absurd({a == b : S.Schema}, B.false_ne_true()(ok))
 
-def values(+a: T.Values, +b: T.Values, +ok: yes(V.values(a, b))) -> {a == b : T.Values}:
+def values(+a: T.Values, +b: T.Values, +ok: H.yes(V.values(a, b))) -> {a == b : T.Values}:
   match a b:
     case T.Stop{} T.Stop{}: {==}
     case T.Content{S.Utf8{}, x, xs} T.Content{S.Utf8{}, y, ys}:
@@ -132,7 +127,7 @@ def values(+a: T.Values, +b: T.Values, +ok: yes(V.values(a, b))) -> {a == b : T.
     case T.Content{S.Items{_, _}, _, _} _: Empty.absurd({a == b : T.Values}, B.false_ne_true()(ok))
     case T.Group{_, _, _, _} _: Empty.absurd({a == b : T.Values}, B.false_ne_true()(ok))
 
-def record(+a: T.Record, +b: T.Record, +ok: yes(V.record(a, b))) -> {a == b : T.Record}:
+def record(+a: T.Record, +b: T.Record, +ok: H.yes(V.record(a, b))) -> {a == b : T.Record}:
   T.Record{ds, xs} = a
   T.Record{ms, ys} = b
   +p = V.schema(ds, ms)
@@ -141,7 +136,7 @@ def record(+a: T.Record, +b: T.Record, +ok: yes(V.record(a, b))) -> {a == b : T.
   %values(xs, ys, B.eq_true_of_and_right(p, q, ok)) : {a == T.Record{ds, _} : T.Record}
   {==}
 
-def matches(+a: T.Document, +b: T.Document, +ok: yes(V.matches(a, b))) -> {a == b : T.Document}:
+def matches(+a: T.Document, +b: T.Document, +ok: H.yes(V.matches(a, b))) -> {a == b : T.Document}:
   T.Document{d, m} = a
   T.Document{e, n} = b
   +p = V.record(d, e)
@@ -155,25 +150,25 @@ def on_some(-v: V.Vote, m: V.Decision) -> Type:
     case None{}: Empty
     case Some{x}: {x == v : V.Vote}
 
-def accepted(+v: V.Vote, +x: V.Vote, +ok: Bool, h: {V.accept(ok, x) == Some{v} : V.Decision}) -> {x == v : V.Vote} & yes(ok):
+def accepted(+v: V.Vote, +x: V.Vote, +ok: Bool, h: {V.accept(ok, x) == Some{v} : V.Decision}) -> {x == v : V.Vote} & H.yes(ok):
   match ok:
-    case False{}: Empty.absurd({x == v : V.Vote} & yes(False{}), (%Equal.sym(V.Decision, None{}, Some{v}, h) : on_some(v, _); {==}))
+    case False{}: Empty.absurd({x == v : V.Vote} & H.yes(False{}), (%Equal.sym(V.Decision, None{}, Some{v}, h) : on_some(v, _); {==}))
     case True{}: ((%Equal.sym(V.Decision, Some{x}, Some{v}, h) : on_some(v, _); {==}), {==})
 
 def checked(+d: T.Document, +i: I.Network, +g: T.Bytes, +s: T.Bytes, +v: V.Vote, +x: V.Vote,
-    proof: {x == v : V.Vote} & yes(V.matches(d, V.ballot(i, g, s, x)) && V.valid(g, s, x))) ->
-    {d == V.ballot(i, g, s, v) : T.Document} & yes(V.valid(g, s, v)):
+    proof: {x == v : V.Vote} & H.yes(V.matches(d, V.ballot(i, g, s, x)) && V.valid(g, s, x))) ->
+    {d == V.ballot(i, g, s, v) : T.Document} & H.yes(V.valid(g, s, v)):
   (eq, +ok) = proof
   +doc = V.ballot(i, g, s, x)
   +p = V.matches(d, doc)
   +q = V.valid(g, s, x)
-  %eq : {d == V.ballot(i, g, s, _) : T.Document} & yes(V.valid(g, s, _))
+  %eq : {d == V.ballot(i, g, s, _) : T.Document} & H.yes(V.valid(g, s, _))
   (matches(d, doc, B.eq_true_of_and_left(p, q, ok)), B.eq_true_of_and_right(p, q, ok))
 
 def sound(+m: V.Decision, +d: T.Document, +i: I.Network, +g: T.Bytes, +s: T.Bytes, +v: V.Vote,
-    h: {V.check(m, d, i, g, s) == Some{v} : V.Decision}) -> {d == V.ballot(i, g, s, v) : T.Document} & yes(V.valid(g, s, v)):
+    h: {V.check(m, d, i, g, s) == Some{v} : V.Decision}) -> {d == V.ballot(i, g, s, v) : T.Document} & H.yes(V.valid(g, s, v)):
   match m:
-    case None{}: Empty.absurd({d == V.ballot(i, g, s, v) : T.Document} & yes(V.valid(g, s, v)), (%Equal.sym(V.Decision, None{}, Some{v}, h) : on_some(v, _); {==}))
+    case None{}: Empty.absurd({d == V.ballot(i, g, s, v) : T.Document} & H.yes(V.valid(g, s, v)), (%Equal.sym(V.Decision, None{}, Some{v}, h) : on_some(v, _); {==}))
     case Some{x}:
       +doc = V.ballot(i, g, s, x)
       +p = V.matches(d, doc)
@@ -192,38 +187,38 @@ def extract(+i: I.Network, +g: T.Bytes, +s: T.Bytes, +v: V.Vote) -> {V.candidate
 def same(+x: T.Bytes) -> Bool:
   I.equal_bytes(x, x)
 
-def replay(+s: T.Bytes, +n: Maybe<&2, T.Bytes>) -> yes(V.values(V.replay(s, n), V.replay(s, n))):
+def replay(+s: T.Bytes, +n: Maybe<&2, T.Bytes>) -> H.yes(V.values(V.replay(s, n), V.replay(s, n))):
   match n:
     case None{}: {==}
-    case Some{x}: both(same(V.pad(s)), same(x) && True{}, A.refl(V.pad(s)), both(same(x), True{}, A.refl(x), {==}))
+    case Some{x}: H.both(same(F.pad(s)), same(x) && True{}, A.refl(F.pad(s)), H.both(same(x), True{}, A.refl(x), {==}))
 
-def extra(+n: Maybe<&2, T.Bytes>) -> yes(V.fields(V.extra(n), V.extra(n))):
+def extra(+n: Maybe<&2, T.Bytes>) -> H.yes(V.fields(V.extra(n), V.extra(n))):
   match n:
     case None{}: {==}
     case Some{_}: {==}
 
-def canonical(+i: I.Network, +g: T.Bytes, +s: T.Bytes, +v: V.Vote) -> yes(V.matches(V.ballot(i, g, s, v), V.ballot(i, g, s, v))):
+def canonical(+i: I.Network, +g: T.Bytes, +s: T.Bytes, +v: V.Vote) -> H.yes(V.matches(V.ballot(i, g, s, v), V.ballot(i, g, s, v))):
   V.Vote{a, b, id, c, n} = v
-  +chain = V.pad(I.chain(i))
-  +gov = V.pad(g)
+  +chain = F.pad(I.chain(i))
+  +gov = F.pad(g)
   +last = same(gov) && True{}
   +domain = same(a) && (same(b) && (same(chain) && last))
   +choice = V.support(c)
   +r = V.values(V.replay(s, n), V.replay(s, n))
   +suffix = V.fields(V.extra(n), V.extra(n))
-  both(domain, suffix && (same(id) && (same(choice) && r)),
-    both(same(a), same(b) && (same(chain) && last), A.refl(a),
-      both(same(b), same(chain) && last, A.refl(b), both(same(chain), last, A.refl(chain), both(same(gov), True{}, A.refl(gov), {==})))),
-    both(suffix, same(id) && (same(choice) && r), extra(n),
-      both(same(id), same(choice) && r, A.refl(id), both(same(choice), r, A.refl(choice), replay(s, n)))))
+  H.both(domain, suffix && (same(id) && (same(choice) && r)),
+    H.both(same(a), same(b) && (same(chain) && last), A.refl(a),
+      H.both(same(b), same(chain) && last, A.refl(b), H.both(same(chain), last, A.refl(chain), H.both(same(gov), True{}, A.refl(gov), {==})))),
+    H.both(suffix, same(id) && (same(choice) && r), extra(n),
+      H.both(same(id), same(choice) && r, A.refl(id), H.both(same(choice), r, A.refl(choice), replay(s, n)))))
 
-def complete(+i: I.Network, +g: T.Bytes, +s: T.Bytes, +v: V.Vote, ok: yes(V.valid(g, s, v))) ->
+def complete(+i: I.Network, +g: T.Bytes, +s: T.Bytes, +v: V.Vote, ok: H.yes(V.valid(g, s, v))) ->
     {V.decide(V.ballot(i, g, s, v), i, g, s) == Some{v} : V.Decision}:
   +d = V.ballot(i, g, s, v)
   %Equal.sym(V.Decision, V.candidate(d), Some{v}, extract(i, g, s, v)) : {V.check(_, d, i, g, s) == Some{v} : V.Decision}
   +p = V.matches(d, d)
   +q = V.valid(g, s, v)
-  %Equal.sym(Bool, p && q, True{}, both(p, q, canonical(i, g, s, v), ok)) : {V.accept(_, v) == Some{v} : V.Decision}
+  %Equal.sym(Bool, p && q, True{}, H.both(p, q, canonical(i, g, s, v), ok)) : {V.accept(_, v) == Some{v} : V.Decision}
   {==}
 
 def exact(doc, net, governor, signer, vote):

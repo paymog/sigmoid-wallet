@@ -274,6 +274,43 @@ class Anvil(Node):
             db.row_factory = sqlite3.Row
             return {row['id']: dict(row) for row in db.execute('SELECT * FROM swap_quotes')}
 
+    def test_signed_swaps(self):
+        self.start('eth', 'mainnet', 1)
+        pool = uni.Pool(self.rpc, ETH)
+        self.rpc('anvil_stopImpersonatingAccount', ETH)
+
+        def sign(prefix, to, data):
+            nonce = int(self.rpc('eth_getTransactionCount', ETH, 'latest'), 16)
+            fields = [1, nonce, TIP, CAP, 400000, bytes.fromhex(to[2:]), 0, bytes.fromhex(data[2:]), []]
+            request = f'{prefix}:0x02'.encode() + rlp.encode(fields).hex().encode()
+            result = invoke(['eth', 'sign', '--network', 'mainnet'], request)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            signed = result.stdout.decode().strip()
+            self.assertEqual(Account.recover_transaction(signed), ETH)
+            self.assertEqual(rlp.decode(bytes.fromhex(signed[4:]))[7], fields[7])
+            return signed
+
+        def execute(signed):
+            txid = self.rpc('eth_sendRawTransaction', signed)
+            self.rpc('evm_mine')
+            return self.rpc('eth_getTransactionReceipt', txid)['status']
+
+        for a, b, amount in [(uni.A, uni.B, 1234567), (uni.B, uni.A, 10**18)]:
+            approval = uni.call('approve(address,uint256)', ['address', 'uint256'], uni.ROUTER, amount)
+            self.assertEqual(execute(sign('approve', a, approval)), '0x1')
+            before = pool.balance(a), pool.balance(b)
+            expected = int(pool.read(uni.QUOTER, pool.quote(a, b, amount))[:66], 16)
+            deadline = int(self.rpc('eth_getBlockByNumber', 'latest', False)['timestamp'], 16) + 900
+            signed = sign('swap', uni.ROUTER, pool.swap(a, b, amount, expected, deadline))
+            snapshot = self.rpc('evm_snapshot')
+            self.rpc('evm_setNextBlockTimestamp', deadline + 1)
+            self.assertEqual(execute(signed), '0x0')
+            self.assertEqual((pool.balance(a), pool.balance(b)), before)
+            self.assertTrue(self.rpc('evm_revert', snapshot))
+            self.assertEqual(execute(signed), '0x1')
+            self.assertEqual(pool.balance(a), before[0] - amount)
+            self.assertEqual(pool.balance(b), before[1] + expected)
+
     def test_swap_quote(self):
         self.start('eth', 'mainnet', 1)
         pool = uni.Pool(self.rpc, ETH)

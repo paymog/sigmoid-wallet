@@ -68,7 +68,7 @@ These examples compare specific workflows. They do not rank wallet security. Sig
 | Bitcoin node and wallet RPCs | [Bitcoin Core](https://github.com/bitcoin/bitcoin/blob/master/doc/psbt.md) can fund, process and finalize PSBTs. | Sigmoid uses Core for chain data, finalization and mempool checks. It selects inputs, builds the PSBT and checks the returned payment against its own plan. |
 | Browser and mobile wallet workflows | [MetaMask](https://support.metamask.io/more-web3/wallets/how-to-connect-a-trezor-or-ledger-hardware-wallet) and [Phantom](https://help.phantom.com/articles/use-a-ledger-wallet-with-the-phantom-browser-extension-4406388670483) can connect to hardware wallets. [Rabby](https://support.rabby.io/en/articles/14134009-why-do-i-see-the-simulation-failed-error) simulates transactions before signing. [Exodus](https://www.exodus.com/support/en/articles/8598630-how-do-i-swap-crypto-in-exodus-swap) offers in-app swaps through third parties. | Sigmoid simulates supported EVM and Solana payments online. Offline review checks the request itself. It cannot predict contract behavior or execute swaps. |
 | A dedicated signing device | [Ledger](https://www.ledger.com/blog/clear-sign-your-worries-away) and [Trezor](https://trezor.io/learn/a/send-crypto-in-trezor-suite) let you check transactions on a device screen. [COLDCARD](https://coldcard.com/docs/ready-to-sign) signs Bitcoin PSBTs from an external wallet. | Sigmoid relies on the offline computer for both display and signing. Its proofs do not protect against a compromised computer. |
-| General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) manages nonce accounts and prepares durable transfers. | Sigmoid limits EVM calldata to ERC-20 transfers and exact approvals. The command line can prepare, simulate and submit one durable SOL or classic SPL transfer from a registered nonce account. |
+| General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) manages nonce accounts and prepares durable transfers. | Sigmoid limits EVM calldata to ERC-20 transfers, exact approvals and single-pool Uniswap v3 swaps. The command line can prepare, simulate and submit one durable SOL or classic SPL transfer from a registered nonce account. |
 
 ## What the proofs cover
 
@@ -543,7 +543,7 @@ Each chain command requires `--network`. Choose `mainnet` explicitly for live tr
 | --- | --- | --- |
 | `btc` | `mainnet`, `signet`, `regtest` | PSBT v0, BIP84, BIP86 or multisig with `--account` |
 | `base` | `mainnet` (8453), `sepolia` (84532) | Offline EIP-1559 ETH transfers, `erc20:` transfers and `approve:` allowances |
-| `eth` | `mainnet` (1), `sepolia` (11155111) | EIP-1559 native ETH, `erc20:` transfers or `approve:` allowances |
+| `eth` | `mainnet` (1), `sepolia` (11155111) | EIP-1559 native ETH, `erc20:` transfers, `approve:` allowances and mainnet-only `swap:` requests |
 | `hype` | `mainnet` (HyperEVM 999), `testnet` (998) | HyperEVM native HYPE, `erc20:` transfers, `approve:` allowances or HyperCore HYPE `spotSend` |
 | `sol` | `mainnet`, `devnet` | Native SOL (legacy or v0), `spl:` classic checked transfer, or one legacy `nonce:` SOL or `nonce:spl:` token payment |
 
@@ -612,7 +612,7 @@ Sync before preparing a speed-up or cancellation so its estimate matches the sav
 ./sigmoid eth sign --network sepolia --approve CODE < eth.hex > eth.signed.hex
 ```
 
-Use `0x`-prefixed hex for an unsigned EIP-1559 type 2 transaction: `02` followed by the RLP list of chain ID, nonce, priority fee, max fee, gas limit, destination, value, empty data and empty access list. Sigmoid requires the chain ID for the selected network. For plain `0x` requests it rejects contract creation, nonempty calldata and access lists. [ERC-20 transfers and approvals](#ethereum-and-hyperevm-payments) use `erc20:0x` and `approve:0x` respectively. Even empty calldata can invoke code at the destination.
+Use `0x`-prefixed hex for an unsigned EIP-1559 type 2 transaction: `02` followed by the RLP list of chain ID, nonce, priority fee, max fee, gas limit, destination, value, empty data and empty access list. Sigmoid requires the chain ID for the selected network. For plain `0x` requests it rejects contract creation, nonempty calldata and access lists. [ERC-20 transfers and approvals](#ethereum-and-hyperevm-payments) use `erc20:0x` and `approve:0x` respectively. Ethereum mainnet swaps use `swap:0x`. Even empty calldata can invoke code at the destination.
 
 ### HyperCore
 
@@ -813,6 +813,12 @@ The last two numbers are the next unissued receive and change indices. Use saved
 For offline ERC-20 review and signing, prefix the unsigned type 2 hex with `erc20:`. Plain `0x` requests still require empty calldata. This format accepts only `transfer(address,uint256)` with zero native value and an empty access list. Check the chain ID, contract, recipient and integer base units. The signer cannot verify what the contract does.
 
 For an offline allowance, use `approve:0x02` followed by the hex RLP list with the token contract as destination, zero native value and an empty access list. Data must be exactly `095ea7b3`, 12 zero bytes, a nonzero 20-byte spender and a 32-byte unsigned big-endian amount. Use the same `eth` or `hype` review and sign commands. Zero revokes access. The signer refuses 2²⁵⁶ − 1. A grant lets the spender move tokens later. Before changing a nonzero allowance, revoke it, wait for confirmation and check the remaining allowance and balance. The spender may use the old allowance before the change confirms.
+
+For an offline swap, give `sigmoid eth review --network mainnet` a line starting with `swap:0x02` followed by the unsigned type 2 transaction’s hex RLP list. Use the same line with `sigmoid eth sign --network mainnet --approve CODE`. The wallet can quote a swap but does not build or submit this request.
+
+Only the [original Uniswap v3 SwapRouter](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments) at `0xe592427a0aece92de3edee1f18e0157c05861564` is accepted. Use zero ETH and an empty access list. The data must be `414bf389` followed by eight standard ABI words: two different nonzero token addresses in trade order, the pool fee (100, 500, 3000 or 10000 per million), your signing address, the deadline in Unix seconds (0 through 4294967295), the exact input, the minimum output and a zero price limit. Both amounts must be positive.
+
+Check both contracts and the amounts in base units. The signer cannot identify tokens, check the price or tell if the deadline has passed. Compare the UTC time against a trusted clock. An expired swap can still cost gas. Approve only the exact input for the router separately. An enrolled policy must allow the router as a recipient of the input token. The allowance and the swap each count against the token budget, with a separate maximum fee for each transaction.
 
 Use a loopback JSON-RPC endpoint. Set `PIN` to a trusted block hash from a source independent of that endpoint. The first sync pins it to the profile. Use the same hash on each sync.
 
