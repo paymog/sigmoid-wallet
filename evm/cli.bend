@@ -9,6 +9,10 @@ import ../derivation-key.bend as Key
 import ../keys.bend as Keys
 import ../spend/attest.bend as Attest
 
+type Pins is Data:
+  NoPins{}
+  Vault{vault: Intent.Octets, asset: Intent.Octets}
+
 def transfer(swap: Bool, grant: Bool, token: Bool, json: Bool, +net: Intent.Network, mode: Policy.Mode, signer: String, key: Maybe<&2, List<&2, Nat>>, text: String, own: String) -> IO(Unit):
   match swap grant token json net:
     case True{} _ _ _ _:
@@ -28,21 +32,32 @@ def print.signer(bound: Key.EvmSigner) -> IO(Unit):
   Key.EvmSigner{_, address} = bound
   IO.print(address)
 
-def transfer.signer(net: Intent.Network, +mode: Policy.Mode, bound: Key.EvmSigner, +text: String, own: String) -> IO(Unit):
-  Key.EvmSigner{secret, address} = bound
-  transfer(String.starts_with(text, "swap:0x"), String.starts_with(text, "approve:0x"), String.starts_with(text, "erc20:0x"), String.starts_with(text, "{"), net, mode, address, Keys.for_sign(List<&2, Nat>, mode, secret), text, own)
+def dispatch(pins: Pins, net: Intent.Network, mode: Policy.Mode, address: String, key: Maybe<&2, Intent.Octets>, +text: String, own: String) -> IO(Unit):
+  match pins:
+    case Vault{v, a}: Transaction.vault(mode, address, key, net, text, own, v, a)
+    case NoPins{}: transfer(String.starts_with(text, "swap:0x"), String.starts_with(text, "approve:0x"), String.starts_with(text, "erc20:0x"), String.starts_with(text, "{"), net, mode, address, key, text, own)
 
-def prepare(net: Intent.Network, mode: Policy.Mode, key: List<&2, Nat>, seed: List<&2, Nat>, text: String) -> IO(Unit):
+def transfer.signer(pins: Pins, net: Intent.Network, +mode: Policy.Mode, bound: Key.EvmSigner, +text: String, own: String) -> IO(Unit):
+  Key.EvmSigner{secret, address} = bound
+  dispatch(pins, net, mode, address, Keys.for_sign(List<&2, Nat>, mode, secret), text, own)
+
+def prepare(pins: Pins, net: Intent.Network, mode: Policy.Mode, key: List<&2, Nat>, seed: List<&2, Nat>, text: String) -> IO(Unit):
   do IO<Unit>:
     bound : Key.EvmSigner <- Account.signer(key)
     own : String <- Attest.own(seed)
-    transfer.signer(net, mode, bound, text, own)
+    transfer.signer(pins, net, mode, bound, text, own)
 
-def run(action: Maybe<&2, Policy.Mode>, net: Intent.Network, path: String) -> IO(Unit):
+def check(pins: Pins, text: String) -> IO(Unit):
+  match pins:
+    case NoPins{}: Input.check(Bool.not(String.starts_with(text, "vault:")), "Vault requests require --vault ADDRESS --asset ADDRESS")
+    case Vault{_, _}: Input.check(String.starts_with(text, "vault:0x"), "--vault and --asset require a vault:0x request")
+
+def run(+pins: Pins, action: Maybe<&2, Policy.Mode>, net: Intent.Network, path: String) -> IO(Unit):
   match action:
     case None{}:
       Account.key(path, key => _ => IO.bind(Key.EvmSigner, Unit, Account.signer(key), print.signer))
     case Some{mode}:
       do IO<Unit>:
         +text : String <- Input.stdin()
-        Account.key(path, key => seed => prepare(net, mode, key, seed, text))
+        check(pins, text)
+        Account.key(path, key => seed => prepare(pins, net, mode, key, seed, text))

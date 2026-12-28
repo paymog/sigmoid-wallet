@@ -1,4 +1,5 @@
 import Base
+import ./vault.bend as V
 import ./swap.bend as Swap
 import ./token.bend as Token
 import ./grant.bend as Grant
@@ -55,6 +56,14 @@ def grant(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, +network: 
     raw : Octets <- Keys.unhex(String.drop(text, 10n))
     accepted : Spend.Accepted<Token.Payment> <- Input.accepted(Spend.Accepted<Token.Payment>, Grant.decide(raw, network, signer))
     approve(Token.Payment, mode, signer, key, text, own, network, accepted, Grant.signed)
+
+def vault(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, +network: Intent.Network, +text: String, own: String, +v: Octets, +a: Octets) -> IO(Unit):
+  do IO<Unit>:
+    Input.check(Nat.is_le(String.length(text), 440n), "Oversize vault request")
+    raw : Octets <- Keys.unhex(String.drop(text, 8n))
+    +s : Octets <- Keys.unhex(String.drop(signer, 2n))
+    request : V.Request <- Input.require(V.Request, V.decide(raw, network, s, v, a), "Expected a vault deposit or redemption for your account with distinct vault, asset and signer addresses")
+    approve(V.Request, mode, signer, key, text, own, network, V.review(signer, network, s, v, a, request), V.signed(network, s, v))
 
 def swap(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, +network: Intent.Network, +text: String, own: String) -> IO(Unit):
   do IO<Unit>:

@@ -184,7 +184,7 @@ class Results(unittest.TestCase):
             'wallet': 'abi account allowance allowances base-fees base-saved batch evidence evm-batch evm-budget evm-domain evm-reconcile fee keypath ledger outcome payment reconcile replacement review review-btc scale settlement status',
             'bitcoin': 'bip32 psbt sighash',
             'btc': 'address funding intent policy spend',
-            'evm': 'address asset deposit encode grant intent policy review review-field swap token uniswap wire',
+            'evm': 'address asset deposit encode envelope grant intent policy review review-field swap token uniswap wire',
             'hype': 'address amount intent policy',
             'sol': 'asset ata durable policy shape token wire',
             'spend': 'allow ceiling decision facts ledger quote rules second',

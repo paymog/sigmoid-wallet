@@ -116,6 +116,12 @@ def safety(mode, chain, kind, claims):
     if kind == 'spot':
         levels['simulation'] = 'none'
     proofs = {'offline-review': review}
+    if kind == 'erc20':
+        proofs.update({'vault-admission': 'evm/vault-proof.bend:exact',
+                       'vault-review': 'evm/vault-review-proof.bend:reviewed',
+                       'vault-budget': 'evm/vault-budget-proof.bend:vault_ceiling'})
+        levels.update(dict.fromkeys(proofs, 'proved'))
+        levels['vault-signature'] = 'tested'
     if mode == 'ethereum-erc20':
         proofs.update({'mainnet-swap-admission': 'evm/swap-proof.bend:exact',
                        'mainnet-swap-review': 'evm/swap-review-proof.bend:reviewed',

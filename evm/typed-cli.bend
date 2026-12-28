@@ -1,5 +1,6 @@
 import Base
 import ./typed-json.bend as J
+import ./typed-schema.bend as S
 import ./typed.bend as T
 import ../preimage.bend as P
 import ../keys.bend as Keys
@@ -19,6 +20,17 @@ def checks(xs: List<&2, String>) -> IO(Unit):
         hash : T.Bytes <- Keys.keccak(Tx.octets(lower))
         Input.check(String.eq(Key.checksum(lower, Keys.hex(hash)), s), "Invalid EIP-55 checksum")
         checks(rest)
+
+def address(value: J.Atomic) -> IO(T.Bytes):
+  J.Atomic{word, xs} = value
+  do IO<T.Bytes>:
+    checks(xs)
+    return List.drop(&2, Nat, word, 12n)
+
+def pin(contract: String, error: String) -> IO(T.Bytes):
+  do IO<T.Bytes>:
+    value : J.Atomic <- Input.require(J.Atomic, J.scalar(S.Address{}, J.Str{contract}), error)
+    address(value)
 
 def checked(candidate: J.Candidate) -> IO(T.Document):
   J.Candidate{doc, xs} = candidate
