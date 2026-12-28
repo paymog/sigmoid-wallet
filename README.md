@@ -537,7 +537,7 @@ Run `review` first. It prints the details to stderr and a SHA-256 code to stdout
 
 On success, `sign` writes only the signed transaction or exchange request to stdout. The offline signer never broadcasts it or fetches balances, nonces, blockhashes or fee estimates.
 
-Each signer command requires `--network`. Choose `mainnet` explicitly for live transactions. Keep test and mainnet seeds separate. Solana messages and Bitcoin PSBTs do not carry a network ID.
+Each chain command requires `--network`. Choose `mainnet` explicitly for live transactions. Keep test and mainnet seeds separate. Solana messages and Bitcoin PSBTs do not carry a network ID.
 
 | Command | Networks | Accepted signing requests |
 | --- | --- | --- |
@@ -546,6 +546,14 @@ Each signer command requires `--network`. Choose `mainnet` explicitly for live t
 | `eth` | `mainnet` (1), `sepolia` (11155111) | EIP-1559 native ETH, `erc20:` transfers or `approve:` allowances |
 | `hype` | `mainnet` (HyperEVM 999), `testnet` (998) | HyperEVM native HYPE, `erc20:` transfers, `approve:` allowances or HyperCore HYPE `spotSend` |
 | `sol` | `mainnet`, `devnet` | Native SOL (legacy or v0), `spl:` classic checked transfer, or one legacy `nonce:` SOL or `nonce:spl:` token payment |
+
+### Compare an EIP-712 digest
+
+Run `./sigmoid typed < message.json` to compare the `0x` digest with another tool or a hardware wallet. It needs no seed. It does not approve, review or sign the message. Matching digests do not mean the request is safe.
+
+Supply one UTF-8 JSON object with `types`, `primaryType`, `domain` and `message`. Include `EIP712Domain` with at least one of `name`, `version`, `chainId`, `verifyingContract`, `salt` in that order. Use explicit integer widths, decimal strings without leading zeros, or JSON integers from −9007199254740991 to 9007199254740991. Hex integers, `-0`, fractions and exponents are refused. Prefix bytes and addresses with `0x`. Use complete byte pairs and lowercase or EIP-55 addresses.
+
+The limit is 64 KiB, including whitespace. Sigmoid accepts up to 32 structs including the domain, 64 fields per struct, 64 characters per identifier, 256 items per array and eight nested structs or arrays including the root message. It rejects recursive or unused types, duplicate names, extra or missing fields and the aliases `uint`, `int` and `byte`.
 
 ### Base
 

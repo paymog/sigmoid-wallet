@@ -107,6 +107,7 @@ jobs:
           "$RUNNER_TEMP/entropy-check"
           timeout 300 bend usage-check.bend -o "$RUNNER_TEMP/usage-check"
           timeout 300 bend gate-check.bend -o "$RUNNER_TEMP/gate-check"
+          timeout 300 bend typed-check.bend -o "$RUNNER_TEMP/typed-check"
       - uses: actions/upload-artifact@v7
         if: matrix.binary == 'sigmoid'
         with:
@@ -114,6 +115,7 @@ jobs:
           path: |
             ${{ runner.temp }}/usage-check
             ${{ runner.temp }}/gate-check
+            ${{ runner.temp }}/typed-check
           if-no-files-found: error
           retention-days: 1
       - name: Check native secret cleanup
@@ -205,7 +207,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [cli, routes, solana, evm, bitcoin]
+        suite: [cli, typed, routes, solana, evm, bitcoin]
     steps:
       - *checkout
       - uses: actions/download-artifact@v8
@@ -217,7 +219,7 @@ jobs:
         name: Install verified builds and offline dependencies
         run: |
           cd "$RUNNER_TEMP/tests"
-          install sigmoid sigmoid-wallet sigmoid-view sigmoid-mcp usage-check gate-check "$GITHUB_WORKSPACE/"
+          install sigmoid sigmoid-wallet sigmoid-view sigmoid-mcp usage-check gate-check typed-check "$GITHUB_WORKSPACE/"
           python3 -m venv "$RUNNER_TEMP/references"
           "$RUNNER_TEMP/references/bin/pip" install --no-index --find-links=wheels -r "$GITHUB_WORKSPACE/requirements-test.txt"
           echo "$RUNNER_TEMP/references/bin" >> "$GITHUB_PATH"
@@ -227,13 +229,15 @@ jobs:
             echo "BEND_LIBSODIUM=$PWD/libsodium.so"
           } >> "$GITHUB_ENV"
       - name: Run native CLI and independent wallet checks
-        if: matrix.suite == 'cli' || matrix.suite == 'routes'
+        if: contains(fromJSON('["cli", "typed", "routes"]'), matrix.suite)
         run: |
           tests=(check)
           for path in test_*.py; do
-            [[ "$path" == test_routes.py ]] || tests+=("${path%.py}")
+            [[ "$path" == test_routes.py || "$path" == test_typed.py ]] || tests+=("${path%.py}")
           done
-          if [[ '${{ matrix.suite }}' == routes ]]; then
+          if [[ '${{ matrix.suite }}' == typed ]]; then
+            tests=(test_typed)
+          elif [[ '${{ matrix.suite }}' == routes ]]; then
             tests=(test_routes)
             python -m unittest rpc_check evm_check sol_check hyper_check tools.test_forward
           fi
@@ -275,7 +279,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/core.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/bitcoin-30.2/bin" >> "$GITHUB_PATH"
       - name: Run node tests with loopback only
-        if: matrix.suite != 'cli' && matrix.suite != 'routes'
+        if: contains(fromJSON('["solana", "evm", "bitcoin"]'), matrix.suite)
         run: |
           case '${{ matrix.suite }}' in
             solana) cmd=(python -m unittest validator_check) ;;

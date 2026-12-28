@@ -4,6 +4,7 @@
 /sigmoid-mcp
 /usage-check
 /gate-check
+/typed-check
 /check
 /desktop/target/
 .env*

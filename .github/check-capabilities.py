@@ -171,7 +171,7 @@ def check(data):
         elif entry == 'view':
             require(listed == available, interface, f'missing commands: {available - listed}')
         else:
-            require(listed == {'create', 'address', 'policy', 'review', 'sign'}, interface, 'wrong signer commands')
+            require(listed == {'create', 'typed', 'address', 'policy', 'review', 'sign'}, interface, 'wrong signer commands')
 
     networks = set(re.findall(r'case "(\w+)" "(\w+)":', source('wallet/account.bend')))
     networks.update(re.findall(r'case \w+\{\}: Domain\{"(\w+):(\w+)"', source('evm/intent.bend')))

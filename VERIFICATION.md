@@ -76,6 +76,16 @@ The app is Rust, so no Bend law covers it.
 
 **?** No hard total fee bound or L1 finality check. A sequencer block can change. Sync cannot recover local attempts or token history.
 
+## EIP-712 digest comparison
+
+`sigmoid typed` computes a digest, not a signature or approval.
+
+**P** [Schema binding](evm/typed-schema-proof.bend) recovers ordered declarations from the concatenated type bytes when names and type spellings exclude punctuation used as separators. [Admission](evm/typed-admission-proof.bend) proves that every document the byte parser returns meets the [binding](evm/typed-proof.bend) premises: delimiter exclusion, schema-directed value types, nesting bounds and 32-byte static words. Equal signing trees then imply equal typed documents, even after removing raw byte boundaries. A separate proof shows that the field reader returns distinct field names.
+
+**T** [Differential tests](test_typed.py) compare the separator, message hash and final digest with `eth-account`. JSON framing, duplicate object keys, type resolution, domain restrictions, numeric ranges, checksum validation and rejection at the limits are tested, not proved. No general rendering round trip is proved.
+
+**A** Keccak-256 and the byte interpreter. The proof compares a hash by its input, not its output. It distinguishes hashes from raw words; the schema determines which positions are hashes.
+
 ## Signing routes
 
 Run `sigmoid CHAIN review --network NETWORK` before `sigmoid CHAIN sign --network NETWORK --approve CODE`. Keep the same options and input. [Approval.authorize](approval.bend) selects rules by the derived signer and the network in verified facts. Only absence of both the signer directory and the legacy file means no enrollment. Otherwise review and signing refuse missing facts, a missing network, malformed or mismatched rules and unmigrated files. The shared log tracks payments and native fees by network-qualified asset ID.

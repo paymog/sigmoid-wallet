@@ -1,4 +1,5 @@
 import Base
+import ../preimage.bend as Tree
 import ./intent.bend as Intent
 import bend-kit-int@0.2.0.0/int.bend as Int
 
@@ -17,7 +18,7 @@ def action_spec(parsed: Maybe<&2, Int.U64>, mainnet: Bool, dest: String, amount:
       Bool.pick(Maybe<&2, Intent.Action>, Int.U64.is_zero(time), None{}, Some{Intent.SpotSend{mainnet, dest, amount, time}})
 
 type Transcript is Data:
-  Exchange{scope: String, display: String, digest_input: Intent.Preimage, json: String}
+  Exchange{scope: String, display: String, digest_input: Tree.Preimage, json: String}
 
 def observe(result: Maybe<&2, Intent.Action>, r: String, s: String, v: Nat) -> Maybe<&2, Transcript>:
   match result:
@@ -42,15 +43,15 @@ def codepoints(s: String) -> List<&2, Nat>:
     case SCon{Chr{c}, rest}:
       U32.to_nat(c) <> codepoints(rest)
 
-def hashed(s: String, tail: Intent.Preimage) -> Intent.Preimage:
-  Intent.Hashed{Intent.Raw{codepoints(s), Intent.End{}}, tail}
+def hashed(s: String, tail: Tree.Preimage) -> Tree.Preimage:
+  Tree.Hashed{Tree.Raw{codepoints(s), Tree.End{}}, tail}
 
 # The domain uses Arbitrum Sepolia (0x066eee) and the zero verifying contract.
-def domain_spec() -> Intent.Preimage:
+def domain_spec() -> Tree.Preimage:
   hashed("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",
     hashed("HyperliquidSignTransaction", hashed("1",
-      Intent.Raw{List.append(&2, Nat, List.replicate(Nat, 29n, 0n), [6n, 110n, 238n]),
-        Intent.Raw{List.replicate(Nat, 32n, 0n), Intent.End{}}})))
+      Tree.Raw{List.append(&2, Nat, List.replicate(Nat, 29n, 0n), [6n, 110n, 238n]),
+        Tree.Raw{List.replicate(Nat, 32n, 0n), Tree.End{}}})))
 
 def chain_spec(mainnet: Bool) -> String:
   match mainnet:
@@ -73,15 +74,15 @@ def scope_spec(mainnet: Bool) -> String:
     case False{}:
       "hypercore:testnet:spotSend"
 
-def message_words(+mainnet: Bool, dest: List<&2, Nat>, amount: List<&2, Nat>, time: Int.U64) -> Intent.Preimage:
+def message_words(+mainnet: Bool, dest: List<&2, Nat>, amount: List<&2, Nat>, time: Int.U64) -> Tree.Preimage:
   hashed("HyperliquidTransaction:SpotSend(string hyperliquidChain,string destination,string token,string amount,uint64 time)",
     hashed(chain_spec(mainnet),
-      Intent.Hashed{Intent.Raw{dest, Intent.End{}},
+      Tree.Hashed{Tree.Raw{dest, Tree.End{}},
         hashed(token_spec(mainnet),
-          Intent.Hashed{Intent.Raw{amount, Intent.End{}}, Intent.Raw{timestamp_word(time), Intent.End{}}})}))
+          Tree.Hashed{Tree.Raw{amount, Tree.End{}}, Tree.Raw{timestamp_word(time), Tree.End{}}})}))
 
-def signed_spec(message: Intent.Preimage) -> Intent.Preimage:
-  Intent.Raw{[25n, 1n], Intent.Hashed{domain_spec(), Intent.Hashed{message, Intent.End{}}}}
+def signed_spec(message: Tree.Preimage) -> Tree.Preimage:
+  Tree.Raw{[25n, 1n], Tree.Hashed{domain_spec(), Tree.Hashed{message, Tree.End{}}}}
 
 def display_spec(+mainnet: Bool, dest: String, amount: String, time: Int.U64) -> String:
   "HyperCore " ++ chain_spec(mainnet) ++ ": send " ++ amount ++ " HYPE to " ++ dest ++ "  nonce: " ++ Int.U64.show_radix(10, time) ++

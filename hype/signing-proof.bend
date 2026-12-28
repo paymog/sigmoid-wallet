@@ -1,4 +1,5 @@
 import Base
+import ../preimage.bend as Tree
 import ./intent.bend as I
 import ./address.bend as Address
 import ./LAWS.bend as L
@@ -30,7 +31,7 @@ law parsed_action:
 def parsed_action(net, dest, amount, time):
   parse(Address.destination(dest), net, amount, time)
 
-def words(-A: Type, +net: Bool, +dest: String, +amount: String, +time: Int.U64, -provider: I.Preimage -> (String -> String -> Nat -> A) -> A, -emit: String -> A) ->
+def words(-A: Type, +net: Bool, +dest: String, +amount: String, +time: Int.U64, -provider: Tree.Preimage -> (String -> String -> Nat -> A) -> A, -emit: String -> A) ->
   {I.exchange(A, I.SpotSend{net, dest, amount, time}, I.signing(I.SpotSend{net, dest, amount, time}), provider, emit) ==
     provider(L.signed_spec(L.message_words(net, I.ascii(dest), I.ascii(amount), time)),
       r => s => v => emit(L.exchange_spec(net, dest, amount, time, r, s, v))) : A}:
@@ -46,7 +47,7 @@ law signed_action:
   for +dest: String
   for +amount: String
   for +time: Int.U64
-  for -provider: I.Preimage -> (String -> String -> Nat -> A) -> A
+  for -provider: Tree.Preimage -> (String -> String -> Nat -> A) -> A
   for -emit: String -> A
   {I.review(I.SpotSend{net, dest, amount, time}) == L.display_spec(net, dest, amount, time) : String} &
   {I.exchange(A, I.SpotSend{net, dest, amount, time}, I.signing(I.SpotSend{net, dest, amount, time}), provider, emit) ==

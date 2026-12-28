@@ -1,5 +1,5 @@
 import Base
-import ./preimage.bend as Typed
+import ../preimage.bend as Tree
 import ./intent.bend as Intent
 import ../input.bend as Input
 import ../keys.bend as Keys
@@ -27,9 +27,9 @@ def encode_request(+sig: List<&2, Nat>, next: String -> String -> Nat -> IO(Unit
     s : String = trim_hex(Keys.hex(List.take(&2, Nat, List.drop(&2, Nat, sig, 32n), 32n)))
     next(r, s, Nat.add(j, 27n))
 
-def sign_parts(key: Maybe<&2, List<&2, Nat>>, parts: Intent.Preimage, next: String -> String -> Nat -> IO(Unit)) -> IO(Unit):
+def sign_parts(key: Maybe<&2, List<&2, Nat>>, parts: Tree.Preimage, next: String -> String -> Nat -> IO(Unit)) -> IO(Unit):
   do IO<Unit>:
-    h : List<&2, Nat> <- Typed.digest_parts(~Keys.keccak, parts)
+    h : List<&2, Nat> <- Tree.digest_parts(~Keys.keccak, parts)
     secret : List<&2, Nat> <- Keys.unlock(List<&2, Nat>, key)
     sig : List<&2, Nat> <- Keys.recoverable(secret, h)
     encode_request(sig, next)
