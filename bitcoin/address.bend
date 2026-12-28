@@ -194,17 +194,24 @@ def wrap(+which: Nat, m: Maybe<&2, List<&2, Nat>>) -> Maybe<&2, Script>:
     case Some{+h}:
       Bool.pick(Maybe<&2, Script>, Nat.is_eq(which, 0n), Some{P2WPKH{h}}, Some{P2TR{h}})
 
+def script.payload(legacy: Bool, witness: Bool, taproot: Bool, rest: List<&2, Nat>) -> Maybe<&2, Script>:
+  match legacy witness taproot:
+    case True{} _ _:
+      match rest:
+        case size <> t:
+          Bool.pick(Unit -> Maybe<&2, Script>, Nat.is_eq(size, 20n), _ => p2pkh.of(Tx.rbytes(20n, t)), _ => None{})(Unit{})
+        case _: None{}
+    case _ True{} _: wrap(0n, exact.of(Tx.rbytes(20n, rest)))
+    case _ _ True{}: wrap(1n, exact.of(Tx.rbytes(32n, rest)))
+    case _ _ _: None{}
+
 # The type of a scriptPubKey, or None for any other script.
 def script.of(bs: List<&2, Nat>) -> Maybe<&2, Script>:
   match bs:
-    case Con{118n, Con{169n, Con{20n, +t}}}:
-      p2pkh.of(Tx.rbytes(20n, t))
-    case Con{0n, Con{20n, +t}}:
-      wrap(0n, exact.of(Tx.rbytes(20n, t)))
-    case Con{81n, Con{32n, +t}}:
-      wrap(1n, exact.of(Tx.rbytes(32n, t)))
-    case _:
-      None{}
+    case +op <> +arg <> rest:
+      script.payload(Nat.is_eq(op, 118n) && Nat.is_eq(arg, 169n),
+        Nat.is_eq(op, 0n) && Nat.is_eq(arg, 20n), Nat.is_eq(op, 81n) && Nat.is_eq(arg, 32n), rest)
+    case _: None{}
 
 # A witness version and program (BIP141).
 type Witness is Data:

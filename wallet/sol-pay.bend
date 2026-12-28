@@ -72,6 +72,7 @@ def budget(+db: U32, +node: Core.Node, payer: String, message: String, value: Ma
   +bill = H.fees(c, b)
   do IO<Unit>:
     fees : H.Fees <- Input.require(H.Fees, bill, "Solana fee overflow")
+    check_quote : (Int.U64 -> IO(Unit)) = review(fees)
     reply : Json.Val <- Rpc.get(node, "getFeeForMessage", [W.string(message), S.finalized()])
     text : String <- Store.scalar(db, "SELECT ?1->'value'", [Rpc.json(reply)])
     quote : Int.U64 <- S.amount(text)
@@ -80,7 +81,7 @@ def budget(+db: U32, +node: Core.Node, payer: String, message: String, value: Ma
     balance : String <- Store.scalar(db, "SELECT ?1->'value'", [Rpc.json(funds)])
     total : Int.U64 <- S.amount(balance)
     Input.check(Budget.budget(value, total, bill, limit), "Solana fee exceeds cap or insufficient lamports")
-    review(fees, quote)
+    check_quote(quote)
 
 def simulation(extra: List<&1, Bytes.Bytes & Json.Val>) -> Json.Val:
   Json.Obj{(Json.utf8("encoding"), W.string("base64")) <> (Json.utf8("sigVerify"), Json.Flag{False{}}) <> (Json.utf8("replaceRecentBlockhash"), Json.Flag{False{}}) <> (Json.utf8("commitment"), W.string("finalized")) <> extra}

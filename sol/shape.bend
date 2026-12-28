@@ -50,18 +50,20 @@ def instructions(b: Budget, +i: Nat, tail: B.Bytes) -> B.Bytes:
     case Priced{units, price}:
       limit_ix(i, units, i <> 0n <> 9n <> 3n <> List.append(&2, Nat, B.little(Int.U64{price}), tail))
 
-def priced(limit: Word(32n), xs: B.Bytes) -> Budget:
+def priced(+limit: Word(32n), xs: B.Bytes) -> Budget:
   match xs:
-    case _ <> 0n <> 9n <> 3n <> rest:
-      Priced{limit, Amount.from_le(8n, rest)}
+    case _ <> 0n <> size <> tag <> rest:
+      Bool.pick(Unit -> Budget, Nat.is_eq(size, 9n) && Nat.is_eq(tag, 3n),
+        _ => Priced{limit, Amount.from_le(8n, rest)}, _ => Limit{limit})(Unit{})
     case _:
       Limit{limit}
 
 # Candidate fields are trusted only after reconstruction of the entire signed message.
 def budget(xs: B.Bytes) -> Budget:
   match xs:
-    case _ <> 0n <> 5n <> 2n <> a <> b <> c <> d <> rest:
-      priced(Amount.from_le(4n, [a,b,c,d]), rest)
+    case _ <> 0n <> size <> tag <> a <> b <> c <> d <> rest:
+      Bool.pick(Unit -> Budget, Nat.is_eq(size, 5n) && Nat.is_eq(tag, 2n),
+        _ => priced(Amount.from_le(4n, [a,b,c,d]), rest), _ => Default{})(Unit{})
     case _:
       Default{}
 
@@ -108,10 +110,8 @@ def layout.header(v0: Bool, xs: B.Bytes) -> Maybe<&2, Native>:
     case _:
       None{}
 
-def layout(+raw: B.Bytes) -> Maybe<&2, Native>:
-  match raw:
-    case 128n <> tail: layout.header(True{}, tail)
-    case _: layout.header(False{}, raw)
+def layout(raw: B.Bytes) -> Maybe<&2, Native>:
+  M.version(Maybe<&2, Native>, raw, layout.header)
 
 type Creation is Data:
   Existing{}
@@ -232,13 +232,13 @@ def native(+v0: Bool, +b: Budget, payer: B.Bytes, +rows: B.Rows, hash: B.Bytes) 
   tail = B.transfers(rows, keys, system, Bool.pick(B.Bytes, v0, [0n], []))
   extended(Layout{v0, ro, Nat.add(system, ro), data, 1n+system, b, List.length(&2, M.Transfer, rows), tail})
 
-def block(msg: B.Bytes) -> B.Bytes:
-  match msg:
-    case 128n <> _ <> _ <> _ <> n <> data: T.key(data, Nat.mul(n, 32n))
+def header_block(body: B.Bytes) -> B.Bytes:
+  match body:
     case _ <> _ <> _ <> n <> data: T.key(data, Nat.mul(n, 32n))
     case _: []
 
-def canonical(+msg: B.Bytes, payer: B.Bytes, rows: B.Rows, b: Budget) -> B.Bytes:
-  match msg:
-    case 128n <> _: native(True{}, b, payer, rows, block(msg))
-    case _: native(False{}, b, payer, rows, block(msg))
+def block(msg: B.Bytes) -> B.Bytes:
+  M.version(B.Bytes, msg, _ => header_block)
+
+def canonical(msg: B.Bytes, payer: B.Bytes, rows: B.Rows, b: Budget) -> B.Bytes:
+  M.version(B.Bytes, msg, v0 => body => native(v0, b, payer, rows, header_block(body)))
