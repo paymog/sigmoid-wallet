@@ -25,7 +25,9 @@ All five calls to `Approval.authorize` pass scope, signer, input text and a defe
 
 Use `base` with `mainnet` (8453) or `sepolia` (84532). The default path and address match Ethereum. The chain ID in the unsigned transaction must match the selected network. Review and sign support ETH, ERC-20 transfers and limited approvals or revocations. Each network has separate approval codes, profiles, policy assets and daily spending totals.
 
-The maximum execution fee is the gas limit times the maximum price per gas. The L1 data fee is extra. Neither a signature nor an offline policy can cap the total. The wallet accepts public profiles but refuses payment operations, including sync and submission. It does not contact a Base node.
+Sync with a local node and the registered genesis hash. Use `evm-prepare` (including `--batch`), `evm-token-prepare` or `evm-approve`. The wallet reads the balance and fee oracle at the same block. If the block changes, sync again. Review and preview use the saved block, not a live price. Allowance previews show fees only.
+
+`GAS_BUDGET` limits the gas limit times the maximum price per gas. The estimated total in wei adds the L1 data estimate and the operator fee at the gas limit. The wallet requires enough ETH for the payment and this total, plus another 100% of both estimates. The margin is not a fee. Neither the signature nor an offline policy limits those two charges at inclusion. The wallet refuses `--total-fee-cap` because it cannot guarantee that limit. Submission, replacement and settlement are unavailable.
 
 ## Ethereum and HyperEVM
 

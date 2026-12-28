@@ -55,6 +55,7 @@ def usage() -> String:
   "\nsigmoid-wallet --db FILE sol-prepare NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]\nCSV: address,amount,reference (SOL, up to 9 decimal places, 1232-byte transaction)" ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
   "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities." ++
+  "\nBase: GAS_BUDGET caps execution only. L1 data and operator fees can rise. A hard total cap is not possible. Reserve twice both estimates. Submission and settlement are unavailable." ++
   "\nsigmoid-wallet --db FILE evm-prepare NAME PORT BATCH --batch FILE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nCSV: address,amount,reference (ETH or HYPE, up to 18 places, 128 payments, 24 KiB). Hex fees in wei. The budget covers all rows.\n" ++ EvmBatch.warning() ++
   "\nsigmoid-wallet --db FILE evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET" ++
   "\nsigmoid-wallet --db FILE evm-cancel ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nBoth commands support pending allowance changes. Balance previews do not."
@@ -139,6 +140,7 @@ def local(report: Bool, args: List<String>, file: String) -> IO(Unit):
         case _:
           IO.die(Unit, 2, "Expected profile name")
 
+
 def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match online:
     case True{}:
@@ -181,10 +183,13 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
           ERC.local(file, name, id)
         case ["evm-sync", name, port, genesis, count]:
           EvmSync.run(file, name, port, genesis, count)
+
         case Con{"evm-token-prepare", rest}:
           TokenPay.run(None{}, rest, file)
         case ["evm-approve", name, port, plan, id, contract, spender, units, tip, cap, budget]:
           TokenPay.run(Some{contract}, [name,port,plan,id,spender,units,tip,cap,budget], file)
+        case Con{"evm-approve", rest}:
+          EvmPay.invalid(rest,"Invalid wallet account command or arguments")
         case Con{"hyper-deposit", rest}:
           EvmPay.deposit(rest, file)
         case Con{"evm-prepare", rest}:

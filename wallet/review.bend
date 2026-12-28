@@ -1,4 +1,6 @@
 import Base
+import ./base-saved.bend as SavedFees
+import ../amount-word.bend as AWord
 import ./plan.bend as Plan
 import ./identity.bend as I
 import ./result.bend as R
@@ -66,17 +68,27 @@ def saved_cap(db: U32, name: String, +sol: Bool) -> IO(Maybe<&2, Word(256n)>):
     text : String <- R.scalar(db, "review", "SELECT CASE WHEN fee_cap IS NULL THEN '' WHEN typeof(fee_cap)='text' AND length(CAST(fee_cap AS BLOB)) BETWEEN 1 AND 78 AND instr(fee_cap,char(0))=0 THEN fee_cap ELSE '!' END FROM (SELECT *,NULL AS fee_cap FROM " ++ table ++ ") WHERE id=?", [name])
     cap(text, sol)
 
-def details(limit: Maybe<&2, Word(256n)>, +fee: Word(256n), rows: String, checks: String) -> String:
+def details(+base: Bool, limit: Maybe<&2, Word(256n)>, +fee: Word(256n), rows: String, checks: String) -> String:
   match limit:
-    case None{}: Bitcoin.details(rows, "maximum", F.decimal(fee), "null", checks)
+    case None{}: Bitcoin.details(rows, Bool.pick(String,base,"execution_maximum","maximum"), F.decimal(fee), "null", checks)
     case Some{+n}:
       errors = Ceiling.limit(Some{n}, fee, Ceiling.Fee{}, Ceiling.Above{Ceiling.Fee{}}, [])
       ok = List.is_empty(&2, Ceiling.Reason, errors)
-      Bitcoin.details(rows, "maximum", F.decimal(fee), R.quote(F.decimal(n)), checks ++ Bitcoin.wallet("Fee is within the saved cap", ok))
+      label = Bool.pick(String,base,"Execution fee is within the saved gas budget","Fee is within the saved cap")
+      Bitcoin.details(rows, Bool.pick(String,base,"execution_maximum","maximum"), F.decimal(fee), R.quote(F.decimal(n)), checks ++ Bitcoin.wallet(label, ok))
 
 def facts(limit: Maybe<&2, Word(256n)>, f: F.Facts, asset: String, checks: String) -> String:
-  F.Facts{_, _, _, _, payments, fee} = f
-  details(limit, fee, outputs(payments, asset, ""), checks)
+  F.Facts{net, _, _, _, payments, fee} = f
+  details(String.starts_with(net,"base:"),limit, fee, outputs(payments, asset, ""), checks)
+
+def estimate(-P: Data, base: Bool, db: U32, name: String, accepted: E.Accepted<P>) -> IO(String):
+  match base:
+    case False{}: IO.pure(String,"")
+    case True{}:
+      E.Accepted{_,_,_,_,F.Facts{_,_,_,_,_,fee}} = accepted
+      do IO<String>:
+        report : String <- SavedFees.saved(db,name,"review",List.reverse(&2,Nat,AWord.octets(32n,fee,[])))
+        return ",\"baseFeeEstimate\":" ++ report
 
 def tracked(+db: U32, +profile: String, +id: String, +sol: Bool, reference: String) -> IO(String):
   +table = Bool.pick(String, sol, "spl", "erc20")
@@ -102,31 +114,36 @@ def native(accepted: E.Accepted<Eth.Plan>, limit: Maybe<&2, Word(256n)>) -> Stri
   facts(limit, f, Bitcoin.native("18"), Bitcoin.signed(label))
 
 def allowance(accepted: E.Accepted<T.Payment>, +db: U32, profile: String, +name: String) -> IO(String):
-  E.Accepted{T.Payment{_,nonce,tip,price,gas,contract,spender,units},_,_,_,F.Facts{_,_,_,_,_,fee}} = accepted
+  E.Accepted{T.Payment{_,nonce,tip,price,gas,contract,spender,units},_,_,_,F.Facts{net,_,_,_,_,fee}} = accepted
   do IO<String>:
     asset : String <- tracked(db,profile,"0x" ++ D.hex_encode(contract),False{},name)
     limit : Maybe<&2,Word(256n)> <- saved_cap(db,name,False{})
     grant : String = ",\"allowance\":{\"asset\":" ++ asset ++ ",\"spender\":" ++ R.quote("0x" ++ D.hex_encode(spender)) ++
       ",\"target\":" ++ R.quote(Amount.decimal(units)) ++ ",\"nonce\":" ++ R.quote(Amount.decimal(nonce)) ++
       ",\"gas\":" ++ R.quote(Amount.decimal(gas)) ++ ",\"priority\":" ++ R.quote(Amount.decimal(tip)) ++ ",\"price\":" ++ R.quote(Amount.decimal(price)) ++ "}"
-    return grant ++ details(limit,fee,"",Bitcoin.signed("Allowance, spender, contract and gas price"))
+    return grant ++ details(String.starts_with(net,"base:"),limit,fee,"",Bitcoin.signed("Allowance, spender, contract and gas price"))
 
-def evm(grant: Bool, token: Bool, +db: U32, profile: String, +name: String, net: Eth.Network, signer: String, raw: D.Octets) -> IO(String):
+def evm(grant: Bool, token: Bool, +db: U32, profile: String, +name: String, +net: Eth.Network, signer: String, raw: D.Octets) -> IO(String):
   match grant token:
     case True{} _:
       do IO<String>:
-        accepted : E.Accepted<T.Payment> <- accept(E.Accepted<T.Payment>,Grant.decide(raw,net,signer))
-        allowance(accepted,db,profile,name)
+        +accepted : E.Accepted<T.Payment> <- accept(E.Accepted<T.Payment>,Grant.decide(raw,net,signer))
+        extra : String <- estimate(T.Payment,Eth.rollup(net),db,name,accepted)
+        body : String <- allowance(accepted,db,profile,name)
+        return extra ++ body
     case False{} True{}:
       do IO<String>:
-        accepted : E.Accepted<T.Payment> <- accept(E.Accepted<T.Payment>, E.decide_token(raw, net, signer))
+        +accepted : E.Accepted<T.Payment> <- accept(E.Accepted<T.Payment>, E.decide_token(raw, net, signer))
+        extra : String <- estimate(T.Payment,Eth.rollup(net),db,name,accepted)
         limit : Maybe<&2, Word(256n)> <- saved_cap(db, name, False{})
-        erc20(accepted, db, profile, name, limit)
+        body : String <- erc20(accepted, db, profile, name, limit)
+        return extra ++ body
     case False{} False{}:
       do IO<String>:
-        accepted : E.Accepted<Eth.Plan> <- accept(E.Accepted<Eth.Plan>, E.decide(raw, net, signer, Deposit.scale()))
+        +accepted : E.Accepted<Eth.Plan> <- accept(E.Accepted<Eth.Plan>, E.decide(raw, net, signer, Deposit.scale()))
+        extra : String <- estimate(Eth.Plan,Eth.rollup(net),db,name,accepted)
         limit : Maybe<&2, Word(256n)> <- saved_cap(db, name, False{})
-        return native(accepted, limit)
+        return extra ++ native(accepted, limit)
 
 def accounts(token: Bool, +msg: D.Octets, payer: D.Octets) -> IO(S.Accounts):
   match token:
@@ -178,7 +195,6 @@ def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: 
       +grant = String.starts_with(text, "approve:0x")
       do IO<String>:
         +net : Eth.Network <- Bitcoin.required(Eth.Network, Eth.lookup(chain ++ ":" ++ network), "Invalid EVM profile")
-        R.require(Bool.not(Eth.rollup(net)), "review", "unsupported", Eth.unsupported())
         R.require(grant || token || String.starts_with(text, "0x"), "review", "storage", "Invalid saved EVM payment")
         R.require(Nat.is_le(String.length(text), Bool.pick(Nat, grant, 392n, Bool.pick(Nat, token, 390n, 354n))), "review", "storage", "Oversize EVM request")
         offset : Nat = Bool.pick(Nat,grant,10n,Bool.pick(Nat,token,8n,2n))

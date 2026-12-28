@@ -38,7 +38,7 @@ def approve(-P: Data, mode: Policy.Mode, signer: String, key: Maybe<&2, Octets>,
   F.Facts{_, _, _, _, _, fee} = facts
   do IO<Unit>:
     display(lines)
-    IO.print_err(Bool.pick(String, Intent.rollup(network), "Execution fee bound: " ++ F.decimal(fee) ++ " wei\nThe extra L1 data fee is not included and the signer cannot limit it.", "Total fee bound: " ++ F.decimal(fee) ++ " wei"))
+    IO.print_err(Bool.pick(String, Intent.rollup(network), "Execution fee bound: " ++ F.decimal(fee) ++ " wei\nThe signature cannot limit the extra L1 data fee or operator fee. Both can rise before inclusion.", "Total fee bound: " ++ F.decimal(fee) ++ " wei"))
     Approval.authorize(mode, scope, signer, text, Some{G.Evidence{facts, own, []}}, _ => sign_approved(key, preimage, signed(plan)))
 
 def token(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, +network: Intent.Network, +text: String, own: String) -> IO(Unit):

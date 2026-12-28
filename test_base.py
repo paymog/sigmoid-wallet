@@ -128,28 +128,14 @@ class Base(unittest.TestCase):
             conn.execute('CREATE TABLE evm_plans(id TEXT PRIMARY KEY,name TEXT,sender TEXT,kind TEXT,fee_cap TEXT,state TEXT,raw TEXT)')
             conn.execute('INSERT INTO evm_plans VALUES (?,?,?,?,?,?,?)',
                          ('old', 'p8453', ETH.lower(), 'original', '0', 'prepared', packet(1)[0].decode()))
-        csv = self.home / 'payments.csv'
-        csv.write_text(f'address,amount,reference\n{RECIPIENT},0.001,first\n')
         before = file.read_bytes()
-        for run, args in [(wallet, ['evm-allowances', 'p8453']), (view, ['review', 'old']),
-                          (view, ['plan', 'old']), (view, ['evm-show', 'p8453'])]:
-            result = run(*db, *args)
+        for args in [('review', 'old'), ('plan', 'old'), ('evm-show', 'p8453')]:
+            result = view(*db, *args)
             self.assertEqual(result.returncode, 1, result)
-            self.assertEqual(json.loads(result.stdout)['error']['code'], 'unsupported', result)
+            self.assertIn(json.loads(result.stdout)['error']['code'], ('not_found', 'no_snapshot'))
+        self.denied(wallet(*db, 'evm-prepare', 'p8453', '1', 'new', RECIPIENT, '0x1',
+                           '0x1', '0x2', '0x100000'), b'No synced snapshot')
+        for command in ('evm-submit', 'evm-status', 'evm-cancel', 'evm-speed-up'):
+            extra = ('new', '0x1', '0x2', '0x100000') if command in ('evm-cancel', 'evm-speed-up') else ()
+            self.denied(wallet(*db, command, 'old', '1', *extra), b'Base submission')
             self.assertEqual(file.read_bytes(), before)
-        fees = ['0x1', '0x2', '0x100000']
-        for args in [
-            ['evm-sync', 'p8453', '1', '0x' + '00' * 32, '1'],
-            ['evm-show', 'p84532'], ['evm-token-show', 'p8453', 'coin'],
-            ['evm-token', 'p8453', '1', 'coin', CONTRACT, '18'],
-            ['evm-allowance', 'p8453', '1', 'coin', CONTRACT, RECIPIENT],
-            ['evm-prepare', 'p8453', '1', 'new', RECIPIENT, '0x1', *fees],
-            ['evm-prepare', 'p84532', '1', 'new', '--batch', str(csv), *fees],
-            ['evm-approve', 'p84532', '1', 'new', 'coin', CONTRACT, RECIPIENT, '42', *fees],
-            ['evm-token-prepare', 'p8453', '1', 'new', 'coin', RECIPIENT, '0x1', *fees],
-            ['evm-preview', 'old', '1'], ['evm-submit', 'old', '1'], ['evm-status', 'old', '1'],
-            ['evm-cancel', 'old', '1', 'new', *fees], ['evm-speed-up', 'old', '1', 'new', *fees],
-        ]:
-            with self.subTest(command=args[0]):
-                self.denied(wallet(*db, *args), b'Base supports public profiles and offline signing only')
-                self.assertEqual(file.read_bytes(), before)

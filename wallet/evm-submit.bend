@@ -117,6 +117,7 @@ def process(+mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +
   do IO<Unit>:
     domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM evm_plans e JOIN profiles p ON p.name=e.name WHERE e.id=? AND lower(p.address)=e.sender", [id])
     +net : I.Network <- E.network(domain)
+    A.check(mode, Bool.not(I.rollup(net)), I.unsupported())
     Store.execute(db, "CREATE TABLE IF NOT EXISTS evm_attempts(plan TEXT PRIMARY KEY,txid TEXT UNIQUE,signed TEXT)", [])
     root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [id])
     +sender : String <- Store.scalar(db, "SELECT sender FROM evm_plans WHERE id=?", [id])

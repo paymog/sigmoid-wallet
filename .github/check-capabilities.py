@@ -49,7 +49,13 @@ def commands(entry):
 
 def operations(chain, kind):
     if chain == 'base':
-        return {'inspect': 'inspect', 'import': 'import'}
+        prepare = 'evm-token-prepare' if kind == 'erc20' else 'evm-prepare'
+        ops = {'inspect': 'inspect', 'import': 'import', 'sync': 'evm-sync', 'prepare': prepare,
+               'export': prepare, 'preview': 'evm-preview'}
+        if kind == 'erc20':
+            ops.update(watch='evm-token', allowance='evm-allowance', approve='evm-approve',
+                       **{'saved-allowances': 'evm-allowances'})
+        return ops
     if chain == 'bitcoin':
         watch = {'hardware': 'import-hardware', 'multisig': 'import-multisig'}.get(kind, 'import-btc')
         ops = {'watch': watch, 'receive': 'receive', 'sync': 'sync', 'prepare': 'prepare',
@@ -103,7 +109,7 @@ def safety(mode, chain, kind, claims):
     levels = {'offline-review': 'proved', 'spending-policy': 'tested', 'local-signature': 'tested',
               'simulation': 'tested', 'settlement': 'tested', 'recovery': 'tested'}
     if chain == 'base':
-        levels.update(simulation='none', settlement='none', recovery='none')
+        levels.update(settlement='none', recovery='none')
     if kind == 'hardware':
         levels.update({'offline-review': 'assumed', 'spending-policy': 'none'})
     if kind in ('erc20', 'spl'):

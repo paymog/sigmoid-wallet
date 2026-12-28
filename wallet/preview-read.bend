@@ -37,14 +37,20 @@ def rows(+key: String, checks: String) -> String:
   "(value->'$.asset.decimals'='null' OR (json_type(value,'$.asset.decimals')='integer' AND value->>'$.asset.decimals' BETWEEN 0 AND 255)) AND " ++ checks ++ ") IS NOT TRUE ELSE 1 END)"
 
 # Version 1 emits only printable ASCII without escapes. Reject duplicate keys and extra fields.
-def valid(evm: Bool) -> String:
+def valid(evm: Bool, base: Bool) -> String:
+  fee = Bool.pick(String,base,
+    "(SELECT count(*) FROM json_each(r,'$.fee'))=6 AND r->>'$.fee.block'=?2 AND " ++ hash("(r->>'$.fee.block')") ++
+    " AND " ++ decimal("(r->>'$.fee.executionMaxWei')") ++ " AND " ++ decimal("(r->>'$.fee.dataEstimateWei')") ++
+    " AND " ++ decimal("(r->>'$.fee.operatorEstimateWei')") ++ " AND " ++ decimal("(r->>'$.fee.totalEstimateWei')") ++
+    " AND " ++ decimal("(r->>'$.fee.balanceMarginWei')"),
+    "(SELECT count(*) FROM json_each(r,'$.fee'))=1 AND " ++ decimal("(r->>'$.fee.max')"))
   point = Bool.pick(String, evm, "r->>'$.point.kind'='block' AND " ++ hash("(r->>'$.point.id')"), "r->>'$.point.kind'='slot' AND r->'$.point.id'=r->'$.point.height'")
   String.join([
     "WITH data(r) AS (SELECT CASE WHEN typeof(report)='text' AND typeof(at)='integer' AND at>=0 AND typeof(identity)='text'",
     "AND length(CAST(identity AS BLOB))=64 AND identity NOT GLOB '*[^0-9a-f]*' AND length(CAST(report AS BLOB))<=8192 THEN report END FROM previews WHERE plan=?)",
     "SELECT CASE WHEN json_valid(r) AND length(r)=length(CAST(r AS BLOB)) AND r NOT GLOB '*[^ -~]*' AND instr(r,char(92))=0 THEN CASE WHEN",
     "NOT EXISTS(SELECT 1 FROM json_tree(r) GROUP BY parent,key HAVING count(*)>1) AND (SELECT count(*) FROM json_each(r))=8",
-    "AND r->'version'='1' AND json_type(r,'$.plan')='text' AND (SELECT count(*) FROM json_each(r,'$.fee'))=1 AND", decimal("(r->>'$.fee.max')"),
+    "AND r->'version'='1' AND json_type(r,'$.plan')='text' AND", fee,
     "AND (r->'point'='null' OR ((SELECT count(*) FROM json_each(r,'$.point'))=3 AND", decimal("(r->>'$.point.height')"), "AND", point, "))",
     "AND ((r->>'status' IN ('failed','unavailable') AND json_type(r,'$.reason')='text' AND length(r->>'reason')>0",
     "AND json_array_length(r,'$.changes')=0 AND json_array_length(r,'$.missing')=0) OR",
@@ -66,12 +72,12 @@ def checked(report: String, +db: U32, +id: String, identity: String, +tip: Strin
         o : P.Observation = Bool.pick(Unit -> P.Observation, evm, _ => P.observe(point, tip), _ => P.slots(P.slot(tip), P.slot(point)))(Unit{})
         return P.bind(stored, identity, name, id, text, at, o)
 
-def lookup(found: Bool, +db: U32, +id: String, identity: String, tip: String, +evm: Bool) -> IO(P.Binding):
+def lookup(found: Bool, +db: U32, +id: String, identity: String, +tip: String, +evm: Bool, +base: Bool) -> IO(P.Binding):
   match found:
     case False{}: IO.pure(P.Binding, P.Absent{})
     case True{}:
       do IO<P.Binding>:
-        text : String <- R.scalar(db, "preview", valid(evm), [id])
+        text : String <- R.scalar(db, "preview", valid(evm,base), Bool.pick(List<&2,String>,base,[id,tip],[id]))
         checked(text, db, id, identity, tip, evm)
 
 def sol_tip(packet: Result<&2, &2, String, S.Input>, tokens: Bool, db: U32, profile: String, network: String, native: String) -> IO(String):
@@ -97,14 +103,15 @@ def synced_tip(family: String, +tables: String, +db: U32, +profile: String, plan
 
 def read(saved: Plan.Saved, +db: U32, +id: String) -> IO(String):
   Plan.Saved{+family, profile, _, +plan, _, _, +identity} = saved
-  I.Plan{_,_,_,_,text} = plan
+  I.Plan{chain,_,_,_,text} = plan
+  +base = String.eq(chain,"base")
   +evm = String.eq(family, "evm")
   do IO<String>:
-    R.require(Bool.not(evm && String.starts_with(text,"approve:")), "preview", "unsupported", "Balance previews are unavailable for allowance changes")
+    R.require(base || Bool.not(evm && String.starts_with(text,"approve:")), "preview", "unsupported", "Balance previews are unavailable for allowance changes")
     +tables : String <- R.scalar(db, "preview", "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
     +tip : String <- synced_tip(family, tables, db, profile, plan)
     found : Bool <- Bool.pick(Unit -> IO(Bool), evm || String.eq(family,"solana"), _ => R.present(~(h => c => s => a => R.scalar(h,c,s,a)), db, "preview", "previews", "plan=?", [id]), _ => IO.pure(Bool,False{}))(Unit{})
-    binding : P.Binding <- lookup(found, db, id, identity, tip, evm)
+    binding : P.Binding <- lookup(found, db, id, identity, tip, evm, base)
     synced : String = Bool.pick(String, String.is_empty(tip), "null", "{\"id\":" ++ R.quote(tip) ++ "}")
     return "{\"identity\":" ++ R.quote(identity) ++ ",\"synced\":" ++ synced ++ "," ++ fields(binding) ++ "}"
 

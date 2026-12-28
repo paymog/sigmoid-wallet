@@ -102,7 +102,7 @@ def rollup(net: Network) -> Bool:
   rollup.get(family(net))
 
 def unsupported() -> String:
-  "Base supports public profiles and offline signing only. The wallet cannot yet estimate data fees or track settlement."
+  "Base submission, replacement and settlement are unavailable."
 
 def Parse(-A: Data) -> Data:
   Result<&2, &2, String, A>

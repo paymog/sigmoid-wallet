@@ -1,4 +1,6 @@
 import Base
+import ./base-saved.bend as SavedFees
+import ./base-fees.bend as Fees
 import ./evm-budget.bend as Budget
 import ./evm.bend as E
 import ./evm-domain.bend as Domain
@@ -298,9 +300,22 @@ def preview(head: Block, node: Core.Node, net: I.Network, xs: List<&2, Watch>, t
   Block{+tip, number, _} = head
   start(Maybe.is_some(&2, I.Octets, ABI.decode(tip)), height(number), node, net, tip, xs, token, p)
 
-def fee(fees: S.Fees, gas: Nat) -> String:
-  S.Fees{_, price} = fees
-  Budget.max_fee(gas, price)
+def fee(base: Bool, +db: U32, +id: String, +node: Core.Node, fees: S.Fees, gas: Nat) -> IO(String):
+  match base fees:
+    case False{} S.Fees{_,price}: IO.pure(String,"{\"max\":" ++ R.quote(Budget.max_fee(gas,price)) ++ "}")
+    case True{} S.Fees{_,price}:
+      do IO<String>:
+        block : String <- Store.scalar(db,"SELECT block FROM evm_plans WHERE id=?",[id])
+        E.check_tip(False{},db,node,block,"Stale Base fee estimate. Sync and prepare again.")
+        SavedFees.saved(db,id,"preview",Fees.product(32n,gas,List.reverse(&2,Nat,price)))
+
+def simulate_plan(grant: Bool, +node: Core.Node, net: I.Network, p: S.Payment, xs: List<&2,Watch>, token: Bool) -> IO(String):
+  match grant:
+    case True{}: IO.pure(String,unavailable("Balance previews are unavailable for allowance changes"))
+    case False{}:
+      do IO<String>:
+        head : Block <- fetch(node, "eth_getBlockByNumber", "latest")
+        preview(head, node, net, xs, token, p)
 
 def run(file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
@@ -311,14 +326,15 @@ def run(file: String, +id: String, port: String) -> IO(Unit):
     sender : String <- ERC.contract(address)
     nonce : String <- Store.scalar(db, "SELECT nonce FROM evm_plans WHERE id=?", [id])
     +raw : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
-    Input.check(Bool.not(String.starts_with(raw,"approve:")), "Balance previews are unavailable for allowance changes")
+    +grant : Bool = String.starts_with(raw,"approve:")
+    Input.check(I.rollup(net) || Bool.not(grant), "Balance previews are unavailable for allowance changes")
     token : Bool = String.starts_with(raw, "erc20:0x")
     +p : S.Payment <- Speed.decode(net, sender, raw)
     gas : Nat <- Speed.gas(p, nonce)
-    xs : List<&2, Watch> <- watches(p, db, id)
+    xs : List<&2, Watch> <- Bool.pick(Unit -> IO(List<&2,Watch>),grant,_ => IO.pure(List<&2,Watch>,[]),_ => watches(p,db,id))(Unit{})
     root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [id])
     snapshot : PreviewStore.Snapshot <- PreviewStore.capture(db, id)
     +node : Core.Node <- E.connect(db, net, port, root)
-    head : Block <- fetch(node, "eth_getBlockByNumber", "latest")
-    result : String <- preview(head, node, net, xs, token, p)
-    PreviewStore.save(db, snapshot, "{\"version\":1,\"plan\":" ++ R.quote(id) ++ "," ++ result ++ ",\"fee\":{\"max\":" ++ R.quote(fee(S.fees(p), gas)) ++ "}}")
+    result : String <- simulate_plan(grant,node,net,p,xs,token)
+    report : String <- fee(I.rollup(net),db,id,node,S.fees(p),gas)
+    PreviewStore.save(db, snapshot, "{\"version\":1,\"plan\":" ++ R.quote(id) ++ "," ++ result ++ ",\"fee\":" ++ report ++ "}")
