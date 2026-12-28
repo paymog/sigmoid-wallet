@@ -30,7 +30,8 @@ type Read is Data:
 type ReadTool is Data:
   Profiles{}
   Snapshot{read: Read}
-  Status{}
+  Status{simulate: Bool}
+  Preview{}
   Unknown{}
 
 type Shape is Data:
@@ -42,7 +43,8 @@ type Shape is Data:
 type Call is Data:
   Listing{grant: Names}
   Account{profile: String, read: Read}
-  Payment{profile: String, id: String}
+  Payment{profile: String, id: String, simulate: Bool}
+  Evaluate{profile: String, args: Value}
 
 type Decision is Data:
   Allow{call: Call}
@@ -55,7 +57,9 @@ def known(name: Value) -> ReadTool:
     case Str{"balance"}: Snapshot{Funds{}}
     case Str{"history"}: Snapshot{Activity{}}
     case Str{"addresses"}: Snapshot{Receive{}}
-    case Str{"status"}: Status{}
+    case Str{"status"}: Status{False{}}
+    case Str{"simulate_plan"}: Status{True{}}
+    case Str{"preview_payment"}: Preview{}
     case _: Unknown{}
 
 def args(values: Value) -> Shape:
@@ -93,21 +97,89 @@ def account(who: Access, read: Read) -> Decision:
     case Denied{}: Missing{}
     case Malformed{}: Invalid{}
 
-def payment(who: Access, id: String) -> Decision:
+def payment(who: Access, id: String, simulate: Bool) -> Decision:
   match who:
-    case Granted{p}: Allow{Payment{p, id}}
+    case Granted{p}: Allow{Payment{p, id, simulate}}
     case Denied{}: Missing{}
     case Malformed{}: Invalid{}
 
-def dispatch(tool: ReadTool, shape: Shape, id: Value, who: Access, grant: Names) -> Decision:
+def evaluate(who: Access, args: Value) -> Decision:
+  match who:
+    case Granted{p}: Allow{Evaluate{p, args}}
+    case Denied{}: Missing{}
+    case Malformed{}: Invalid{}
+
+def dispatch(tool: ReadTool, shape: Shape, id: Value, who: Access, grant: Names, values: Value) -> Decision:
   match tool shape id:
     case Profiles{} Empty{} _: Allow{Listing{grant}}
     case Snapshot{read} Single{} _: account(who, read)
-    case Status{} Pair{} Str{+plan}: Bool.pick(Decision, N.public(plan, 64n), payment(who, plan), Invalid{})
+    case Status{sim} Pair{} Str{+plan}: Bool.pick(Decision, N.public(plan, 64n), payment(who, plan, sim), Invalid{})
+    case Preview{} _ _: evaluate(who, values)
     case _ _ _: Invalid{}
 
 def call(name: Value, +values: Value, +grant: Names) -> Decision:
-  dispatch(known(name), args(values), field(values, "plan"), scope(field(values, "profile"), grant), grant)
+  dispatch(known(name), args(values), field(values, "plan"), scope(field(values, "profile"), grant), grant, values)
+
+type Endpoint is Data:
+  Endpoint{port: String, cookie: String}
+
+type Nodes is Data:
+  End{}
+  Grant{profile: String, endpoint: Endpoint, tail: Nodes}
+
+def node(+p: String, nodes: Nodes) -> Maybe<&2, Endpoint>:
+  match nodes:
+    case End{}: None{}
+    case Grant{name, e, rest}: Bool.pick(Maybe<&2, Endpoint>, String.eq(p, name), Some{e}, node(p, rest))
+
+type Terms is Data:
+  Bitcoin{rate: String, cap: String}
+  Evm{asset: Maybe<&2, String>, priority: String, price: String, budget: String}
+  Sol{asset: Maybe<&2, String>, cap: String, compute: Maybe<&2, +Sigma<String, _ => String>>}
+  Spot{}
+
+type Intent is Data:
+  Intent{to: String, amount: String, terms: Terms}
+
+def destination(call: Call, nodes: Nodes) -> Maybe<&2, Endpoint>:
+  match call:
+    case Evaluate{p,_}: node(p,nodes)
+    case Payment{p,_,True{}}: node(p,nodes)
+    case _: None{}
+
+type Argument is Data:
+  Literal{value: String}
+  Quantity{decimal: String}
+  Scale8{units: String}
+
+def Arguments() -> Data: List<&2, Argument>
+
+type Command is Data:
+  Btc{args: Arguments}
+  Native{args: Arguments}
+  Token{args: Arguments}
+  Lamports{args: Arguments}
+  Spl{args: Arguments}
+  Hyper{to: String, amount: Argument}
+
+def options(compute: Maybe<&2, +Sigma<String, _ => String>>) -> Arguments:
+  match compute:
+    case None{}: []
+    case Some{(units, price)}: [Literal{"--compute-unit-limit"}, Literal{units}, Literal{"--compute-unit-price"}, Literal{price}]
+
+def command(i: Intent, p: String, port: String, id: String, hash: String) -> Command:
+  match i:
+    case Intent{to, n, Bitcoin{rate, cap}}:
+      Btc{[Literal{id}, Literal{"--rate"}, Literal{rate}, Literal{cap}, Literal{to}, Scale8{n}]}
+    case Intent{to, n, Evm{None{}, tip, price, budget}}:
+      Native{[Literal{p}, Literal{port}, Literal{id}, Literal{to}, Quantity{n}, Quantity{tip}, Quantity{price}, Quantity{budget}]}
+    case Intent{to, n, Evm{Some{asset}, tip, price, budget}}:
+      Token{[Literal{p}, Literal{port}, Literal{id}, Literal{asset}, Literal{to}, Quantity{n}, Quantity{tip}, Quantity{price}, Quantity{budget}]}
+    case Intent{to, n, Sol{None{}, cap, b}}:
+      Lamports{Literal{p} <> Literal{port} <> Literal{id} <> Literal{to} <> Literal{n} <> Literal{cap} <> Literal{hash} <> options(b)}
+    case Intent{to, n, Sol{Some{asset}, cap, b}}:
+      Spl{Literal{p} <> Literal{port} <> Literal{id} <> Literal{asset} <> Literal{to} <> Literal{n} <> Literal{cap} <> Literal{hash} <> options(b)}
+    case Intent{to, n, Spot{}}: Hyper{to,Scale8{n}}
 
 type Stream is Data:
   Stream{remaining: Nat, reversed: String, lines: Names}

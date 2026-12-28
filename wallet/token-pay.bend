@@ -11,7 +11,6 @@ import ./evm-domain.bend as Domain
 import ./core.bend as Core
 import ./rpc.bend as Rpc
 import ./watch.bend as W
-import ./recover.bend as Recover
 import ./store.bend as Store
 import ./profile.bend as Profile
 import ../evm/token.bend as T
@@ -261,7 +260,7 @@ def run(+token: Maybe<&2,String>, args: List<String>, file: String) -> IO(Unit):
         balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.tag(state)])
         raw : String <- E.text(Some{balance})
         +funds : I.Octets <- Pay.number(raw)
-        +units : I.Octets = Recover.pad(amount, 32n)
+        +units : I.Octets = Change.pad(amount)
         +req : Request <- request(token,db,node,net,block,sender,scale,contract,recipient,units,tip,price)
         +call : Pay.Call = call(req)
         +gas : Nat <- Pay.estimate(node, state, call, floor, price, amount, limit)

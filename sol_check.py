@@ -23,6 +23,7 @@ from evm_check import Replay
 from test_profiles import SOL
 from test_results import check_bad_caps, check_fee_cap, check_payment_time, check_refresh, stored_preview, view, without_previews
 from test_wallet import wallet
+from test_mcp import agent, compare_preview
 
 DEV = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
 MAIN = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'
@@ -380,6 +381,78 @@ class Solana(unittest.TestCase):
         self.assertIs(result['submitted'], True)
         self.assertIs(result['confirmed'], False)
         self.assertEqual(sent[-1], signed.stdout.decode().strip())
+
+    def test_mcp_solana(self):
+        self.create('preview')
+        self.assertEqual(self.sync().returncode, 0)
+        dest, _, _ = self.reference(100)
+        before = [dict(lamports=self.balance), None]
+        after = [dict(lamports=self.balance - 5100), dict(lamports=100)]
+
+        def respond(method, params):
+            if method == 'getMultipleAccounts':
+                return dict(context=dict(slot=51), value=before)
+            if method == 'simulateTransaction':
+                return dict(context=dict(slot=51), value=dict(err=None, accounts=after))
+            if method == 'getFeeForMessage':
+                return dict(context=dict(slot=51), value=5000)
+            return self.respond(method, params)
+
+        self.server.respond = respond
+        payment = dict(kind='sol', to=dest, amount='100', fee_cap='5000')
+        preview = agent(self.args[1], 'payer', self.port, **payment)
+        result = self.prepare(100)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(wallet(*self.args, 'sol-preview', 'rent', self.port).stdout)
+        self.assertEqual(report['status'], 'complete')
+        compare_preview(preview, self.args, 'rent', report)
+        self.assertEqual(agent(self.args[1], 'payer', self.port, plan='rent'), preview)
+        self.assertNotIn(result.stdout.decode().strip(), str(preview))
+        self.assertNotIn('sendTransaction', [m for m, _ in self.server.calls])
+
+    def test_mcp_spl(self):
+        self.create('spl-preview')
+        self.assertEqual(self.sync().returncode, 0)
+
+        def account(owner, units, parsed):
+            if parsed:
+                info = dict(mint=str(MINT), owner=str(owner), state='initialized',
+                            tokenAmount=dict(amount=str(units), decimals=9))
+                data = dict(parsed=dict(type='account', info=info))
+            else:
+                raw = bytes(MINT) + bytes(owner) + units.to_bytes(8, 'little') + bytes(36) + bytes([1]) + bytes(56)
+                data = [base64.b64encode(raw).decode(), 'base64']
+            return dict(owner=str(PROGRAM), space=165, data=data)
+
+        def respond(method, params):
+            if method == 'getMultipleAccounts':
+                if params[1]['encoding'] == 'jsonParsed':
+                    mint = dict(owner=str(PROGRAM), space=82, data=dict(parsed=dict(
+                        type='mint', info=dict(isInitialized=True, decimals=9))))
+                    rows = [mint, account(PAYER, 1, True), account(OWNER, 0, True)][:len(params[0])]
+                else:
+                    rows = [dict(lamports=5002), account(PAYER, 1, False), account(OWNER, 0, False)]
+                return dict(context=dict(slot=51), value=rows)
+            if method == 'simulateTransaction':
+                rows = [dict(lamports=0), account(PAYER, 0, False), account(OWNER, 1, False)]
+                return dict(context=dict(slot=51), value=dict(err=None, accounts=rows))
+            if method == 'getFeeForMessage':
+                return dict(context=dict(slot=51), value=5002)
+            return self.respond(method, params)
+
+        self.server.respond = respond
+        track = wallet(*self.args, 'sol-token', 'payer', self.port, 'coin', str(MINT), str(ata(PAYER)))
+        self.assertEqual(track.returncode, 0, track.stderr)
+        preview = agent(self.args[1], 'payer', self.port, kind='spl', asset='coin', to=str(OWNER),
+                        amount='1', fee_cap='5002', compute_unit_limit='200000', compute_unit_price='6')
+        result = wallet(*self.args, 'sol-token-prepare', 'payer', self.port, 'pay', 'coin', str(OWNER), '1',
+                        '5002', BLOCK, '--compute-unit-limit', '200000', '--compute-unit-price', '6')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(wallet(*self.args, 'sol-preview', 'pay', self.port).stdout)
+        self.assertEqual(report['status'], 'complete', report)
+        compare_preview(preview, self.args, 'pay', report)
+        self.assertEqual(agent(self.args[1], 'payer', self.port, plan='pay'), preview)
+        self.assertNotIn('sendTransaction', [m for m, _ in self.server.calls])
 
     def test_preview(self):
         self.create('preview')

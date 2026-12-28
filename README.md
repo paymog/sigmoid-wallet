@@ -210,7 +210,7 @@ Quantities in `result` are decimal strings. The nested preview report uses numbe
 
 ### Read saved data with a local agent
 
-**The agent sees balances and addresses of the allowed profiles.** Give access only to a client you trust. Build the server with `bend mcp.bend -o sigmoid-mcp`. It needs the same SQLite and OpenSSL libraries as the reader. In the client's MCP configuration, use absolute paths and repeat `--profile NAME` for each profile you want to share.
+**The agent sees balances and addresses of the allowed profiles.** Give access only to a client you trust. Build the server with `bend mcp.bend -o sigmoid-mcp`. It needs the wallet's libraries and `/usr/bin/curl` for node access. In the client's MCP configuration, use absolute paths and repeat `--profile NAME` for each profile you want to share.
 
 ```json
 {
@@ -223,7 +223,20 @@ Quantities in `result` are decimal strings. The nested preview report uses numbe
 }
 ```
 
-The server uses [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) over standard input and output. `profiles` lists the allowed accounts. `balance` and `history` read the saved Bitcoin or account snapshot (HyperCore spot for HYPE). `addresses` lists saved Bitcoin receive addresses. `status` takes a profile and plan name and returns the saved outcome, including `checked_at` in Unix seconds or `null` if unknown. Each tool returns [version 1 JSON](#read-wallet-results-as-json). The server never contacts a node, reserves an address, signs or sends. Requests are limited to 8 KiB per line and replies to 64 KiB. Use the reader directly for larger results.
+The server uses [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) over standard input and output. `profiles` lists the allowed accounts. `balance` and `history` read the saved Bitcoin or account snapshot (HyperCore spot for HYPE). `addresses` lists saved Bitcoin receive addresses. `status` takes a profile and plan name and returns the saved outcome, including `checked_at` in Unix seconds or `null` if unknown. These tools never contact a node. Each tool returns [version 1 JSON](#read-wallet-results-as-json). Requests are limited to 8 KiB per line and replies to 64 KiB. Use the reader directly for larger results.
+
+To allow previews, add `--node NAME PORT` for a shared profile, or `--bitcoin-node NAME PORT COOKIE` for Bitcoin Core. Only grant a trusted service on `127.0.0.1`. The agent can then disclose proposed recipients and amounts to that service. It cannot choose a node, sign or send. The server runs the wallet checks on a temporary copy and discards it. Nothing is reserved or saved in your wallet.
+
+`simulate_plan` takes `profile` and `plan` for a saved EVM or Solana payment. `preview_payment` takes `profile`, `kind`, `to` and `amount`. Use decimal strings in base units, without leading zeros, signs or decimal points. Include these fields for the selected `kind`:
+
+| Kind | Amount | Other fields |
+| --- | --- | --- |
+| `bitcoin` | satoshis | `rate` in sat/vB and `fee_cap` in satoshis |
+| `evm`, `erc20` | wei or token units | `priority` and `max_fee_per_gas` in wei per gas, `gas_budget` in wei, and `asset` for ERC-20 |
+| `sol`, `spl` | lamports or token units | `fee_cap` in lamports and `asset` for SPL. To set a priority fee, include both `compute_unit_limit` and `compute_unit_price` (micro-lamports per unit). |
+| `hypercore` | hundred-millionths of HYPE | None |
+
+Use the saved token ID for `asset`. Solana uses the synced blockhash. Read `review` for outputs and fees. Base caps only execution; data, operator and total fees are estimates. Check `simulation.status`, `changes`, `missing` and `not_covered` before relying on a result. Bitcoin shows inputs, change and exact fee. Neither Bitcoin nor HyperCore has a simulation. A refusal sets `isError` and returns an error code and message. A preview does not check your offline signer's spending policy.
 
 ### Open a wallet in the desktop app
 

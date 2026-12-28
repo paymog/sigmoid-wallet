@@ -191,15 +191,24 @@ class Results(unittest.TestCase):
         }.items():
             allowed.update(f'{folder}/{name}.bend' for name in modules.split())
         self.check_imports(root / 'view.bend', allowed, {'sol/curve.c', 'sol/curve.js'})
-        allowed -= {'view.bend', 'wallet/results.bend', 'wallet/review.bend', 'wallet/review-btc.bend'}
-        allowed.update({'wallet/mcp-scope.bend', 'mcp.bend'})
+        allowed -= {'view.bend', 'wallet/results.bend'}
+        allowed.update({'mcp.bend', 'btc/descriptor.bend', 'btc/path.bend', 'evm/path.bend',
+                        'hype/asset.bend', 'sol/checked.bend'})
+        for module in ('approval base-oracle batch-file build change coins control core cursor delta descriptors '
+                       'discover erc20 evm evm-family evm-pay evm-preview evm-reserve evm-speed evm-speed-up '
+                       'funding gap hyper hyper-pay mcp-args mcp-preview mcp-scope multi multifund multikeys origin prepare '
+                       'preview-store profile psbt public quote receipt reserve rpc select snapshot sol-budget '
+                       'sol-history sol-net sol-pay sol-preview sol-sync spl spl-pay store token-pay tracking units watch').split():
+            allowed.add(f'wallet/{module}.bend')
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(['bash', 'release/mcp.sh', tmp], cwd=root, check=True)
             staged = {str(path.relative_to(tmp)) for path in Path(tmp).rglob('*') if path.is_file()}
-        self.assertLessEqual(staged, allowed | {'wallet/mcp.c'})
-        self.check_imports(root / 'mcp.bend', staged, {'wallet/mcp.c'})
+        native = {'wallet/mcp.c', 'sol/curve.c', 'sol/curve.js'}
+        self.assertLessEqual(staged, allowed | native)
+        self.check_imports(root / 'mcp.bend', staged, native,
+                           {'bend-kit-files', 'bend-kit-process', 'bend-kit-secp256k1'})
 
-    def check_imports(self, entry, allowed, native):
+    def check_imports(self, entry, allowed, native, extra=frozenset()):
         root = entry.parent
         todo = [entry]
         seen = set()
@@ -218,7 +227,7 @@ class Results(unittest.TestCase):
                 else:
                     self.assertIn(module.split('@')[0], {'Base', 'bend-kit-bytes', 'bend-kit-json', 'bend-kit-sqlite',
                                                         'bend-kit-crypto', 'bend-kit-int', 'bend-kit-base58',
-                                                        'bend-kit-bech32'})
+                                                        'bend-kit-bech32'} | extra)
 
     def test_help(self):
         before = self.db.read_bytes()

@@ -3,6 +3,8 @@
 #include <unistd.h>
 #include <errno.h>
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <dirent.h>
 
 static Term mcp_chunk(Env e, Term *f, IoWork *w) {
   unsigned char bytes[1024] = {0};
@@ -46,17 +48,60 @@ static Term mcp_uri(Env e, Term *f, IoWork *w) {
   return result;
 }
 
-// Reader failures print and exit. Only release one complete successful child reply.
+static char mcp_dir[] = "/tmp/sigmoid-mcp-XXXXXX";
+static FILE *mcp_reply;
+
+static Term mcp_copy(Env e, Term *f, IoWork *w) {
+  return io_done(e, io_str(e, mcp_dir, strlen(mcp_dir)));
+}
+
+static void mcp_cleanup(void) {
+  DIR *dir = opendir(mcp_dir);
+  if (!dir) return;
+  struct dirent *entry;
+  while ((entry = readdir(dir))) {
+    if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, ".."))
+      unlinkat(dirfd(dir), entry->d_name, 0);
+  }
+  closedir(dir);
+  rmdir(mcp_dir);
+}
+
+// Only fixed categories cross the boundary, never a CLI diagnostic or node response.
+static int mcp_refusal(FILE *errors) {
+  char text[4096];
+  rewind(errors);
+  text[fread(text, 1, sizeof text - 1, errors)] = 0;
+  if (strstr(text,"Insufficient") || strstr(text,"insufficient") || strstr(text,"Cannot fund payment")) return 3;
+  if (strstr(text,"genesis") || strstr(text,"chain ID") || strstr(text,"anchor is not canonical")) return 4;
+  if (strstr(text,"Gas budget") || strstr(text,"fee cap") || strstr(text,"Rate below")) return 5;
+  if (strstr(text,"imulation failed") || strstr(text,"Gas estimation failed") || strstr(text,"rejected request")) return 6;
+  if (strstr(text,"transport failed") || strstr(text,"timed out") || strstr(text,"RPC response")) return 7;
+  if (strstr(text,"No simulation for this chain")) return 9;
+  if (strstr(text,"No synced snapshot")) return 10;
+  return 8;
+}
+
+// Only mcp.print has the reply pipe. CLI stdout can contain a signable payload.
 static Term mcp_worker(Env e, Term *f, IoWork *w) {
   int fd[2];
   if (pipe(fd)) return io_done(e, 2);
+  int preview = f[0] != 0;
+  FILE *errors = NULL;
+  if (preview && (!(errors = tmpfile()) || !mkdtemp(mcp_dir))) {
+    if (errors) fclose(errors);
+    close(fd[0]);
+    close(fd[1]);
+    return io_done(e, 8);
+  }
   fflush(stdout);
   pid_t pid = fork();
   if (pid == 0) {
     alarm(30);
     close(fd[0]);
-    if (dup2(fd[1], STDOUT_FILENO) < 0) _exit(1);
-    close(fd[1]);
+    if (fcntl(fd[1], F_SETFD, FD_CLOEXEC) < 0 || !(mcp_reply = fdopen(fd[1], "w")) ||
+        !freopen("/dev/null", "w", stdout) ||
+        dup2(errors ? fileno(errors) : STDOUT_FILENO, STDERR_FILENO) < 0) _exit(1);
     return io_done(e, 0);
   }
   close(fd[1]);
@@ -73,12 +118,19 @@ static Term mcp_worker(Env e, Term *f, IoWork *w) {
     len += n;
   }
   close(fd[0]);
-  if (pid < 0) return io_done(e, 2);
-  int status;
-  pid_t done;
-  do done = waitpid(pid, &status, 0); while (done < 0 && errno == EINTR);
-  if (done != pid || !WIFEXITED(status) || WEXITSTATUS(status) || !len || len == sizeof data ||
-      data[len-1] != '\n' || memchr(data, '\n', len-1)) return io_done(e, 2);
+  int status = 0, failure = 2;
+  pid_t done = -1;
+  if (pid > 0) {
+    do done = waitpid(pid, &status, 0); while (done < 0 && errno == EINTR);
+  }
+  if (preview) {
+    mcp_cleanup();
+    strcpy(mcp_dir, "/tmp/sigmoid-mcp-XXXXXX");
+    failure = WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM ? 7 : mcp_refusal(errors);
+    fclose(errors);
+  }
+  if (done < 0 || !WIFEXITED(status) || WEXITSTATUS(status) || !len || len == sizeof data ||
+      data[len-1] != '\n' || memchr(data, '\n', len-1)) return io_done(e, failure);
   fwrite(data, 1, len, stdout);
   fflush(stdout);
   return io_done(e, 1);
@@ -88,10 +140,11 @@ static Term mcp_print(Env e, Term *f, IoWork *w) {
   u64 n;
   char *s = io_cstr(e, f[0], &n);
   if (n >= 65536) _exit(1);
-  fwrite(s, 1, n, stdout);
+  FILE *out = f[1] ? mcp_reply : stdout;
+  fwrite(s, 1, n, out);
   free(s);
-  putchar('\n');
-  fflush(stdout);
+  fputc('\n', out);
+  fflush(out);
   if (f[1]) _exit(0);
   return io_done(e, term_pak(CID(Unit), 0));
 }
@@ -100,6 +153,7 @@ static void __attribute__((constructor)) mcp_use(void) {
   io_eff(CID(mcp.chunk), mcp_chunk);
   io_eff(CID(mcp.uri), mcp_uri);
   io_eff(CID(mcp.worker), mcp_worker);
+  io_eff(CID(mcp.copy), mcp_copy);
   io_eff(CID(mcp.print), mcp_print);
 }
 #endif

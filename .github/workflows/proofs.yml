@@ -146,7 +146,7 @@ jobs:
           mcp="$RUNNER_TEMP/mcp"
           mkdir -p "$mcp"
           bash release/mcp.sh "$mcp"
-          (cd "$mcp" && timeout 300 bend mcp.bend -o sigmoid-mcp)
+          (cd "$mcp" && timeout 900 bend mcp.bend -o sigmoid-mcp)
           cp "$mcp/sigmoid-mcp" .
       - uses: actions/upload-artifact@v7
         with:
@@ -237,7 +237,8 @@ jobs:
             tests=(test_routes)
             python -m unittest rpc_check evm_check sol_check hyper_check tools.test_forward
           fi
-          sudo unshare --net -- sudo -u "$(id -un)" env BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
+          sudo unshare --net -- bash -ec 'ip link set lo up; exec "$@"' _ \
+            sudo -u "$(id -un)" env BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
             BEND_LIBSECP256K1="$BEND_LIBSECP256K1" BEND_LIBSODIUM="$BEND_LIBSODIUM" \
             "$RUNNER_TEMP/references/bin/python" -m unittest "${tests[@]}"
       - name: Install Agave validator

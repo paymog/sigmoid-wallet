@@ -7,6 +7,7 @@ import sys
 from embit import psbt, script
 from test_btc import command
 from test_wallet import wallet
+from test_mcp import agent, compare_preview
 
 
 def check(db, port, cookie, address):
@@ -24,11 +25,20 @@ def check(db, port, cookie, address):
     assert b'frozen' in wallet('--db', db, 'utxos', 'wpkh').stdout
     assert b'Spendable: 0 sat' in wallet('--db', db, 'balance', 'wpkh').stdout
     assert prepare('auto').returncode and prepare('manual', '--only', point).returncode
+    agent(db, 'wpkh', port, cookie=cookie, refused=True, kind='bitcoin', to=address,
+          amount='10000', rate='2', fee_cap='1000')
     assert not wallet('--db', db, 'unfreeze', 'wpkh', point).returncode
+    preview = agent(db, 'wpkh', port, cookie=cookie, kind='bitcoin', to=address, amount='10000',
+                    rate='2', fee_cap='1000')
+    assert preview['inputs'] == [dict(zip(('txid', 'vout'), point.split(':')))]
     for bad in ('', point + ',' + point, point + ',' + '00'*32 + ':0'):
         assert prepare('bad', '--only', bad).returncode
     manual = prepare('manual', '--only', point)
     assert not manual.returncode, manual
+    compare_preview(preview, ('--db', db), 'manual')
+    assert [o['role'] for o in preview['review']['outputs']] == ['recipient', 'change']
+    assert preview['review']['fee']['kind'] == 'exact'
+    assert agent(db, 'wpkh', port, cookie=cookie, refused=True, plan='manual')['code'] == 'unsupported'
     vin, = psbt.PSBT.from_base64(manual.stdout.decode().strip()).tx.vin
     assert f'{vin.txid.hex()}:{vin.vout}' == point
     assert prepare('reserved', '--only', point).returncode

@@ -4,6 +4,8 @@ Source references name a definition in the specified file. They describe the CLI
 
 ## Shared boundaries
 
+The local agent can ask for a new payment preview or simulate a saved EVM or Solana plan. Both require a separate node grant for the shared profile. The server uses a private copy of the wallet, returns review details without the signing payload and discards the copy. A preview does not reserve inputs, a change address or a nonce. See [local agent access](README.md#read-saved-data-with-a-local-agent).
+
 `wallet/preview-store.bend:capture` reads the plan identity in the same transaction as the payment to simulate. The wallet releases the transaction before it calls the node. `save` prints the report, then replaces only the preview if no other connection committed a change. `wallet/preview-read.bend:run` reads the saved report and plan in one snapshot. `wallet/preview-binding.bend:bind` checks the identity and name before it returns the report. These simulated amounts are not signed facts. Anyone who can write the database can forge a report.
 
 `sigmoid.bend:select_command` routes `btc` to `btc/cli.bend:run`. For `eth`, `base`, `hype` and `sol`, `sigmoid.bend:account` accepts address or review, `sigmoid.bend:approve` requires `sign` and `--approve`, and `sigmoid.bend:execute` selects the handler. An address, xpub or descriptor export cannot request a payment signature. `source.bend:tty.read` and `keys.bend:seed` are the terminal and seed boundary. Review can derive keys and prepare hashes even though it does not sign.
