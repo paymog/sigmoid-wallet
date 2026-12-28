@@ -98,6 +98,21 @@ static Term wc_guard(Env e, Term *f, IoWork *w) {
 static void __attribute__((constructor)) wc_guard_use(void) { io_eff(CID(wc.guard), wc_guard); }
 #endif
 
+#ifdef CID(wc.ballot)
+static Term wc_ballot(Env e, Term *f, IoWork *w) {
+  u64 n, len;
+  char *path = io_cstr(e,f[0],&n), *text = io_cstr(e,f[1],&len);
+  int fd = open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+  int ok = fd >= 0 && write(fd,text,len) == (ssize_t)len;
+  if (fd >= 0 && close(fd)) ok = 0;
+  if (fd >= 0 && !ok) unlink(path);
+  free(path);
+  free(text);
+  return ok ? io_done(e,0) : io_fail(e,1,"Cannot create a new private ballot file");
+}
+static void __attribute__((constructor)) wc_ballot_use(void) { io_eff(CID(wc.ballot), wc_ballot); }
+#endif
+
 #ifdef CID(wc.uri)
 static Term wc_uri(Env e, Term *f, IoWork *w) {
   char buf[1024];

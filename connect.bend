@@ -2,6 +2,7 @@ import Base
 import ./wallet/connect.bend as C
 import ./wallet/connect-relay.bend as L
 import ./wallet/connect-session.bend as S
+import ./wallet/connect-plan.bend as P
 import bend-kit-websocket@0.5.1.0/websocket.bend as WS
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
 
@@ -33,23 +34,27 @@ def end(db: U32,session: String,g: C.Grant) -> IO(Unit):
     L.exec(db,"UPDATE sessions SET status='revoked',secret=NULL WHERE id=?",[session])
     IO.print("Session closed")
 
-def persist(db: U32,session: String,decision: C.Decision) -> IO(Unit):
+def persist(+db: U32,session: String,+doc: String,decision: C.Decision) -> IO(Unit):
   match decision:
     case C.Decision{True{},C.State{False{},id <> _}}:
       do IO<Unit>:
-        L.exec(db,"INSERT INTO seen VALUES(?,?)",[session,id])
-        IO.print("Request recorded. Payment preparation and replies are not supported.")
+        r : P.Record <- P.record(db,session,id,doc)
+        P.save(db,doc,r)
     case _: IO.die(Unit,1,"Request refused")
 
 def request(+db: U32,+session: String,g: C.Grant,+doc: String,+id: String) -> IO(Unit):
   do IO<Unit>:
+    L.exec(db,"BEGIN IMMEDIATE",[])
     chain : String <- L.get(db,doc,"params.chainId")
-    method : String <- L.get(db,doc,"params.request.method")
+    +method : String <- L.get(db,doc,"params.request.method")
+    L.check(C.member(method,C.methods(C.Both{})),"Unsupported request method")
+    shape : String <- L.sql(db,"SELECT NOT EXISTS(SELECT 1 FROM json_each(?1,'$.params.request') WHERE key NOT IN ('method','params','expiryTimestamp'))",[doc])
+    L.check(String.eq(shape,"1"),"Unexpected request field")
     account : String <- L.sql(db,"SELECT lower(CASE json_extract(?1,'$.params.request.method') WHEN 'eth_sendTransaction' THEN " ++
       "json_extract(?1,'$.params.request.params[0].from') WHEN 'eth_signTypedData_v4' THEN json_extract(?1,'$.params.request.params[0]') END) " ++
       "WHERE json_type(?1,'$.params.request.expiryTimestamp')='integer' AND json_type(?1,'$.params.request.params')='array' AND " ++
       "((json_extract(?1,'$.params.request.method')='eth_sendTransaction' AND json_array_length(?1,'$.params.request.params')=1 AND " ++
-      "json_type(?1,'$.params.request.params[0].from')='text') OR (json_extract(?1,'$.params.request.method')='eth_signTypedData_v4' AND " ++
+      "json_type(?1,'$.params.request.params[0]')='object' AND json_type(?1,'$.params.request.params[0].from')='text') OR (json_extract(?1,'$.params.request.method')='eth_signTypedData_v4' AND " ++
       "json_array_length(?1,'$.params.request.params')=2 AND json_type(?1,'$.params.request.params[0]')='text'))",[doc])
     end : String <- L.get(db,doc,"params.request.expiryTimestamp")
     expiry : U32 <- L.decimal(end)
@@ -57,7 +62,7 @@ def request(+db: U32,+session: String,g: C.Grant,+doc: String,+id: String) -> IO
     +seen : String <- L.sql(db,"SELECT coalesce((SELECT id FROM seen WHERE session=? AND id=?),'')",[session,id])
     ids : C.Names = Bool.pick(C.Names,String.is_empty(seen),[],[seen])
     now : U32 <- L.now(db)
-    persist(db,session,C.step(g,C.State{False{},ids},C.Request{now,expiry,id,chain,account,method}))
+    persist(db,session,doc,C.step(g,C.State{False{},ids},C.Request{now,expiry,id,chain,account,method}))
 
 def handle(db: U32,session: String,g: C.Grant,doc: String,id: String,method: String) -> IO(Unit):
   match method:
@@ -85,7 +90,7 @@ def revoke(+db: U32,relay: L.Relay,s: Session) -> IO(Unit):
     WS.shutdown(last)
 
 def usage() -> String:
-  "Usage: sigmoid-connect STORE list\n       sigmoid-connect STORE --relay URL [--project ID] COMMAND\npair (read URI on stdin) | approve ID WALLET PROFILE METHODS [UNIX_EXPIRY] | reject ID | listen ID SECONDS | revoke ID\nMETHODS: eth_sendTransaction, eth_signTypedData_v4 or both separated by a comma. Default expiry: one day."
+  "Usage: sigmoid-connect STORE list | requests\n       sigmoid-connect STORE prepare SESSION REQUEST WALLET PORT PRIORITY MAX_FEE GAS_BUDGET\n       sigmoid-connect STORE prepare SESSION REQUEST WALLET --governor ADDRESS FILE\n       sigmoid-connect STORE --relay URL [--project ID] COMMAND\npair (read URI on stdin) | approve ID WALLET PROFILE METHODS [UNIX_EXPIRY] | reject ID | listen ID SECONDS | revoke ID\nMETHODS: eth_sendTransaction, eth_signTypedData_v4 or both separated by a comma. Default expiry: one day."
 
 def invalid() -> IO(Unit):
   IO.die(Unit,2,usage())
@@ -123,22 +128,21 @@ def project(db: U32,url: String,cmd: String,has: Bool,xs: List<String>) -> IO(Un
     case False{} rest: dispatch(db,L.Relay{url,""},rest,cmd)
     case _ _: invalid()
 
-def flags(+db: U32,xs: List<String>) -> IO(Unit):
-  match xs:
-    case [cmd]: Bool.pick(Unit -> IO(Unit),String.eq(cmd, "list"),_ => S.list(db),_ => invalid())(Unit{})
-    case flag <> url <> +cmd <> rest:
-      do IO<Unit>:
-        L.check(String.eq(flag,"--relay"),usage())
-        project(db,url,cmd,String.eq(cmd,"--project"),rest)
-    case _: invalid()
+def local(db: U32,cmd: String,args: List<String>) -> IO(Unit):
+  match cmd args:
+    case "list" Nil{}: S.list(db)
+    case "requests" Nil{}: P.list(db)
+    case "prepare" session <> id <> file <> rest: P.run(db,session,id,file,rest)
+    case "--relay" url <> +name <> rest: project(db,url,name,String.eq(name,"--project"),rest)
+    case _ _: invalid()
 
 def run(xs: List<String>) -> IO(Unit):
   match xs:
     case [_,arg]: Bool.pick(Unit -> IO(Unit),String.eq(arg,"--help"),_ => IO.print(usage()),_ => invalid())(Unit{})
-    case _ <> file <> rest:
+    case _ <> file <> cmd <> rest:
       do IO<Unit>:
         +db : U32 <- S.store(file)
-        flags(db,rest)
+        local(db,cmd,rest)
         IO.try(Unit,SQL.db.close(db))
     case _: invalid()
 

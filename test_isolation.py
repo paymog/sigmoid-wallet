@@ -14,7 +14,8 @@ class Isolation(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             store = Path(tmp) / 'sessions'
             phrase = b'abandon ' * 11 + b'about'
-            for args in (['sign'], ['--relay', 'ws://127.0.0.1:1', 'pair']):
+            for args in (['sign'], ['prepare', '1', '1', tmp, '--mnemonic', 'sign', 'out'],
+                         ['--relay', 'ws://127.0.0.1:1', 'pair']):
                 proc = subprocess.run([binary, store, *args], input=phrase, capture_output=True, timeout=5,
                                       env=dict(os.environ, SIGMOID_MNEMONIC=phrase.decode()))
                 self.assertGreater(proc.returncode, 0)

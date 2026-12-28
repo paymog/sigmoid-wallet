@@ -43,7 +43,7 @@ def commands(entry):
         return set(re.findall(r'String\.eq\(command, "([a-z-]+)"\)', dispatch))
     text = source(entry + '.bend')
     if entry == 'connect':
-        return set(re.findall(r'(?:case (?:\[[^]]*\]|rest) |String\.eq\(cmd, )"([a-z]+)"', text))
+        return set(re.findall(r'case (?:\[[^]]*\] |rest )?"([a-z]+)"', text))
     if entry == 'wallet':
         text += source('wallet/profile.bend')
     return set(re.findall(r'(?m)(?:^\s*case (?:_ <> |\[(?:_, )?|Con\{(?:_, Con\{)?)?|String\.eq\((?:cmd|kind), )"([a-z-]+)"', text))
@@ -197,7 +197,7 @@ def check(data):
         if entry == 'wallet':
             wallet, offered = available, listed
         elif entry == 'connect':
-            require(listed == available == {'pair', 'approve', 'reject', 'list', 'listen', 'revoke'},
+            require(listed == available == {'pair', 'approve', 'reject', 'list', 'listen', 'requests', 'prepare', 'revoke'},
                     interface, 'wrong WalletConnect commands')
         elif entry == 'view':
             require(listed == available, interface, f'missing commands: {available - listed}')

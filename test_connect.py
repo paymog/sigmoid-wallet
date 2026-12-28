@@ -3,6 +3,8 @@ from collections import defaultdict
 from hashlib import sha256
 import json
 import os
+import re
+import rlp
 from pathlib import Path
 import select
 import sqlite3
@@ -22,6 +24,8 @@ from embit import base58
 from websockets.exceptions import ConnectionClosed
 from websockets.sync.server import serve
 
+import anvil_check as evm
+from test_typed import ballot, CONTRACT, doc, fields, vote
 from check import BINARY
 from test_profiles import ETH, PATH
 from test_wallet import wallet
@@ -157,14 +161,16 @@ class Connect(unittest.TestCase):
                           metadata=dict(name='Hello\n\x1b[2J', url='https://example.invalid', icons=['x'*200]))))
 
     def cli(self, *args, uri='', ok=True, relay=None):
-        flags = [] if args == ('list',) else ['--relay', relay or self.relay.url, '--project', 'privateProject']
+        flags = [] if args[0] in ('list', 'requests', 'prepare') else ['--relay', relay or self.relay.url, '--project', 'privateProject']
         proc = subprocess.run([CONNECT,self.store,*flags,*map(str,args)], input=uri.encode(), capture_output=True, timeout=18)
         self.output += proc.stdout + proc.stderr
         if self.store.exists() and self.store.stat().st_size:
             with sqlite3.connect(self.store) as db:
                 self.secrets.extend(x for x, in db.execute('SELECT seed FROM identity UNION SELECT secret FROM sessions WHERE secret IS NOT NULL'))
         self.assertFalse(any(s.encode() in self.output or s.encode() in self.db.read_bytes() for s in self.secrets))
-        self.assertEqual(self.before,self.db.read_bytes())
+        if args[0] != 'prepare' or not ok:
+            self.assertEqual(self.before,self.db.read_bytes())
+        self.before = self.db.read_bytes()
         self.assertEqual(proc.returncode == 0,ok,proc.stdout + proc.stderr)
         self.assertGreaterEqual(proc.returncode,0)
         return proc.stdout
@@ -193,7 +199,7 @@ class Connect(unittest.TestCase):
         self.approve()
         self.assertIn(b'active alice',self.cli('list'))
         def request(chain=CHAIN, sender=ETH, method=SEND, expiry=self.until):
-            return rpc('wc_sessionRequest',dict(chainId=chain, request=dict(method=method,params=[{'from':sender}],expiryTimestamp=expiry)))
+            return rpc('wc_sessionRequest',dict(chainId=chain, request=dict(method=method,params=[{'from':sender,'to':ETH}],expiryTimestamp=expiry)))
         typed = dict(method=TYPED, params=[ETH, '{}'], expiryTimestamp=self.until)
         self.relay.close_after = True
         for bad in [request(chain='eip155:1'),request(sender='0x'+'1'*40),request(method='eth_sign'),request(expiry=0),
@@ -317,7 +323,7 @@ class Connect(unittest.TestCase):
     def test_typed_and_peer_delete(self):
         self.namespace['methods'] = [TYPED]
         self.approve(TYPED)
-        request = dict(method=TYPED,params=[ETH,'{}'],expiryTimestamp=self.until)
+        request = dict(method=TYPED,params=[ETH,json.dumps(ballot(11155111))],expiryTimestamp=self.until)
         messages = [rpc('wc_sessionRequest',dict(chainId=CHAIN,request=request)),rpc('wc_sessionDelete',dict(code=6000),456)]
         self.relay.messages[self.session].append(seal(self.key,messages[0]))
         self.assertIn(b'recorded',self.cli('listen',1,2))
@@ -327,11 +333,108 @@ class Connect(unittest.TestCase):
         self.assertIn(b'revoked',self.cli('list'))
         self.assertEqual(len(self.relay.published),2)
 
+    def deliver(self, params, method=SEND, ok=False, duplicate=False):
+        req = dict(method=method, params=params, expiryTimestamp=self.until)
+        msg = json.dumps(rpc('wc_sessionRequest', dict(chainId=CHAIN, request=req)))
+        if duplicate:
+            msg = msg.replace('"to":', f'"to":"{ETH}", "to":')
+        self.relay.messages[self.session].append(seal(self.key, msg.encode()))
+        return self.cli('listen', 1, 2, ok=ok)
+
+    def test_refused_calls(self):
+        self.namespace['methods'].append(TYPED)
+        self.approve(SEND + ',' + TYPED)
+        self.relay.close_after = True
+        tx = {'from': ETH, 'to': evm.TO}
+        call = '0xa9059cbb' + ETH[2:].zfill(64) + f'{2**128+1:064x}'
+        grant = '0x095ea7b3' + call[10:74]
+        for method in ('personal_sign', 'eth_sign', 'eth_signTransaction', 'wallet_sendCalls'):
+            self.deliver([tx], method)
+        for bad in ('0x' + 'ab'*32, '{}', '{"types":{},"types":{}}', json.dumps(ballot(1)),
+                    json.dumps(ballot(11155111, support=3)),
+                    *(json.dumps(doc(k, {k:fields(amount='uint256')}, {'amount':1}, ballot(11155111)['domain']))
+                      for k in ('Permit', 'Order'))):
+            self.deliver([ETH,bad], TYPED)
+        for change in [
+            {'to': None}, {'to':'0x'}, {'from':evm.TO}, {'chainId':'0x1'}, {'unknown':'0x1'},
+            {'accessList':[]}, {'blobVersionedHashes':[]}, {'authorizationList':[]},
+            {'data':call,'value':'0x1'}, {'data':call+'00'}, {'data':call[:-2]},
+            {'data':call[:10]+'01'+call[12:]}, {'data':'0x12345678'+call[10:]},
+            {'data':grant+'f'*64}, {'data':'0x095ea7b3'+'0'*127+'1'},
+            {'data':'0xz0'}, {'data':'0x0'}, {'data':'0x'+'ab'*4000},
+            {'value':'0x00'}, {'value':'0x'}, {'value':1}, {'value':hex(2**256)},
+            {'nonce':'-1'}, {'nonce':hex(2**64)}, {'gasPrice':'0xzz'}, {'gas':'1'}, {'maxFeePerGas':'0x01'},
+        ]:
+            with self.subTest(fields=change):
+                self.deliver([tx | change])
+        self.deliver([{'from':ETH}])
+        self.deliver([tx,tx])
+        self.deliver([tx], duplicate=True)
+        with sqlite3.connect(self.store) as db:
+            for table in ('seen', 'requests'):
+                self.assertEqual(db.execute(f'SELECT * FROM {table}').fetchall(), [])
+        out = self.deliver([tx | {'data':'0x'+call[2:].upper()}], ok=True)
+        self.assertIn(str(2**128+1).encode(), out)
+        self.deliver([tx | {'value':'0x1'}])
+        self.assertIn(str(2**128+1).encode(), self.cli('requests'))
+        self.assertEqual(len(self.relay.published), 2)
+
+    def test_atomic_admission(self):
+        self.approve()
+        with sqlite3.connect(self.store) as db:
+            db.execute("CREATE TRIGGER full BEFORE INSERT ON requests BEGIN SELECT raise(ABORT,'full'); END")
+        tx = {'from':ETH, 'to':evm.TO, 'data':'0x095ea7b3'+ETH[2:].zfill(64)+'0'*64}
+        self.deliver([tx])
+        with sqlite3.connect(self.store) as db:
+            db.execute('DROP TRIGGER full')
+            self.assertEqual(db.execute('SELECT * FROM seen').fetchall(), [])
+        self.assertIn(b'base units: 0', self.deliver([tx], ok=True))
+
+    def test_ballot_binding(self):
+        self.namespace['methods'] = [TYPED]
+        self.approve(TYPED)
+        text = json.dumps(ballot(11155111))
+        self.deliver([ETH,text], TYPED, True)
+        path = self.root/'vote'
+        args = ('prepare',1,123,self.db,'--governor',CONTRACT,path)
+        self.cli(*args[:-2],ETH,path,ok=False)
+        with sqlite3.connect(self.store) as db:
+            doc, = db.execute('SELECT doc FROM requests').fetchone()
+            altered = json.loads(doc)
+            altered['params']['request']['params'][1] = json.dumps(ballot(11155111, support=0))
+            db.execute('UPDATE requests SET doc=?', (json.dumps(altered),))
+        self.cli(*args,ok=False)
+        with sqlite3.connect(self.store) as db:
+            db.execute('UPDATE requests SET doc=?', (doc,))
+        for field,value in [('address',evm.TO),('network','mainnet')]:
+            with sqlite3.connect(self.db) as db:
+                original, = db.execute(f'SELECT {field} FROM profiles').fetchone()
+                db.execute(f'UPDATE profiles SET {field}=?',(value,))
+            self.before = self.db.read_bytes()
+            self.cli(*args,ok=False)
+            with sqlite3.connect(self.db) as db:
+                db.execute(f'UPDATE profiles SET {field}=?',(original,))
+        self.before = self.db.read_bytes()
+        self.assertFalse(path.exists())
+        self.cli(*args)
+        self.cli(*args,ok=False)
+        self.assertEqual(path.stat().st_mode & 0o777,0o600)
+        self.assertEqual(path.read_bytes(),text.encode())
+        path.unlink()
+        with sqlite3.connect(self.store) as db:
+            db.execute("UPDATE requests SET doc=json_set(doc,'$.params.request.expiryTimestamp',0)")
+        self.cli(*args,ok=False)
+        with sqlite3.connect(self.store) as db:
+            db.execute('UPDATE requests SET doc=?', (doc,))
+        self.cli('revoke',1)
+        self.cli(*args,ok=False)
+        self.assertFalse(path.exists())
+
     def test_junk_before_proposal_and_request(self):
         self.relay.messages[self.topic].extend(['!', seal(self.pairkey, b'{')])
         self.approve()
         self.assertIn(b'Skipped: 2', self.output)
-        req = dict(method=SEND, params=[{'from': ETH}], expiryTimestamp=self.until)
+        req = dict(method=SEND, params=[{'from': ETH, 'to': ETH}], expiryTimestamp=self.until)
         valid = rpc('wc_sessionRequest', dict(chainId=CHAIN, request=req))
         self.relay.messages[self.session].extend([seal(os.urandom(32), valid), seal(self.key, b'{'),
                                                   seal(self.key, valid)])
@@ -343,7 +446,7 @@ class Connect(unittest.TestCase):
     def test_stored_batch_with_settlement_receipt(self):
         self.approve()
         self.relay.batch = True
-        req = dict(method=SEND, params=[{'from': ETH}], expiryTimestamp=self.until)
+        req = dict(method=SEND, params=[{'from': ETH, 'to': ETH}], expiryTimestamp=self.until)
         ack = dict(jsonrpc='2.0', id=2, result=True)
         valid = rpc('wc_sessionRequest', dict(chainId=CHAIN, request=req))
         self.relay.messages[self.session].extend(seal(self.key, msg) for msg in (ack, valid))
@@ -365,20 +468,93 @@ class Connect(unittest.TestCase):
     def test_client(self):
         peer = BINARY.parent/'connect-test'/'peer.cjs'
         path = self.root/'uri'
-        proc = subprocess.Popen(['node',peer,self.relay.url,path],cwd=self.root,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        node = evm.Anvil()
+        self.addCleanup(node.doCleanups)
+        node.start('eth','sepolia',11155111)
+        self.db = Path(node.args[1])
+        self.before = self.db.read_bytes()
+        proc = subprocess.Popen(['node',peer,self.relay.url,path],cwd=self.root,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         def line():
             self.assertTrue(select.select([proc.stdout],[],[],12)[0],self.relay.errors)
             return proc.stdout.readline().strip()
+        def send(method, params):
+            proc.stdin.write(json.dumps(dict(method=method,params=params)).encode()+b'\n')
+            proc.stdin.flush()
+            self.assertEqual(line(),b'sent')
+            out = self.cli('listen',1,3)
+            self.assertIn(b'Loopback',out)
+            self.assertIn(b'recorded',out)
+            self.assertIn(out.split(b'recorded.\n')[1].strip(),self.cli('requests'))
+            return re.search(rb'Session 1, request (\d+)',out)[1].decode()
+
+        def prepare(data, value=0):
+            tx = {'from':ETH, 'to':evm.TO, 'data':data, 'chainId':hex(11155111), 'value':hex(value),
+                  'gas':'0x1', 'nonce':'0xff', 'maxFeePerGas':'0x1', 'maxPriorityFeePerGas':'0x0'}
+            self.before = self.db.read_bytes()
+            request = send(SEND,[tx])
+            args = ('prepare',1,request,self.db,node.port,hex(evm.TIP),hex(evm.CAP),hex(100000*evm.CAP))
+            if value:
+                with sqlite3.connect(self.store) as db:
+                    original, = db.execute('SELECT doc FROM requests WHERE id=?',(request,)).fetchone()
+                    db.execute("UPDATE requests SET doc=json_set(doc,'$.params.request.params[0].value','0x12') WHERE id=?",(request,))
+                self.cli(*args,ok=False)
+                with sqlite3.connect(self.store) as db:
+                    db.execute('UPDATE requests SET doc=? WHERE id=?',(original,request))
+            out = self.cli(*args)
+            self.assertEqual(out,self.cli(*args))
+            self.assertEqual(out.count(b'Loopback'),2)
+            self.assertIn(b'not used',out)
+            name = re.search(rb'Unsigned plan: ([a-f0-9]{64})',out)[1].decode()
+            with sqlite3.connect(self.db) as db:
+                self.assertEqual(db.execute('SELECT session,request,origin FROM connect_plans WHERE plan=?',(name,)).fetchall(),
+                                 [(1,request,'"Loopback"')])
+            payload = node.plan(name)['payload'].split('0x')[1]
+            fields = rlp.decode(bytes.fromhex(payload[2:]))
+            self.assertEqual([int.from_bytes(x) for x in fields[2:4]], [evm.TIP,evm.CAP])
+            self.assertEqual(fields[5:8],[bytes.fromhex(evm.TO[2:]),value.to_bytes((value.bit_length()+7)//8),bytes.fromhex(data[2:])])
+            return name
+
         try:
             self.assertEqual(line(),b'ready')
             uri = path.read_text()
             self.secrets.append(parse_qs(urlsplit(uri).query)['symKey'][0])
             self.cli('pair',uri=uri)
-            self.cli('approve',1,self.db,'alice',SEND,self.until)
+            self.namespace['methods'].append(TYPED)
+            self.cli('approve',1,self.db,'alice',SEND+','+TYPED,self.until)
             self.assertEqual(json.loads(line()),dict(expiry=self.until,namespaces=dict(eip155=dict(self.namespace,accounts=[CHAIN+':'+ETH.lower()]))))
-            out = self.cli('listen', 1, 3)
-            self.assertIn(b'Skipped: 1', out)
-            self.assertIn(b'recorded', out)
+            name = prepare('0x',17)
+            self.assertIn(b'Skipped: 1', self.output)
+            node.ok('evm-preview',name,node.port)
+            self.assertEqual(node.rpc('eth_getTransactionCount',ETH,'pending'),'0x0')
+            sent = node.submit(node.sign_item(name),plan=name)
+            self.assertEqual(sent.returncode,0,sent.stderr)
+            node.rpc('evm_mine')
+            self.assertEqual(node.rpc('eth_getBalance',evm.TO,'latest'),hex(17))
+
+            amount = 2**128 + 1
+            who = ('34'*20).zfill(64)
+            node.rpc('anvil_setStorageAt',evm.TO,'0x'+ETH[2:].zfill(64),f'0x{amount:064x}')
+            node.rpc('anvil_setCode',evm.TO,evm.token_code())
+            node.rpc('evm_mine')
+            node.sync()
+            node.ok('evm-token','alice',node.port,'usd',evm.TO,'6')
+            name = prepare('0xa9059cbb'+who+f'{amount:064x}')
+            sent = node.submit(node.sign_item(name),plan=name)
+            self.assertEqual(sent.returncode,0,sent.stderr)
+            node.rpc('evm_mine')
+            node.approval_token()
+            prepare('0x095ea7b3'+who+f'{amount:064x}')
+            with sqlite3.connect(self.db) as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM evm_plans').fetchone(),(3,))
+
+            text = json.dumps(ballot(11155111), indent=2)
+            request = send(TYPED,[ETH,text])
+            path = self.root/'ballot.json'
+            self.cli('prepare',1,request,self.db,'--governor',CONTRACT,path)
+            self.assertEqual(path.read_bytes(),text.encode())
+            review = vote(path.read_bytes(),profile='eth:sepolia')
+            self.assertEqual(review.returncode,0,review.stderr)
+            self.assertFalse(any(int(p['tag'])==1109 for p in self.relay.published))
             self.cli('revoke',1)
             self.assertEqual(proc.wait(10),0)
         finally:

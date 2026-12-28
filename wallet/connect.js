@@ -24,3 +24,13 @@ function wc_key(op, seed, data) {
   }
 }
 io_eff(CID(wc.key),wc_key);
+
+function wc_ballot(file, text) {
+  try {
+    require('node:fs').writeFileSync(file, text, {flag: 'wx', mode: 0o600});
+    return io_done(0);
+  } catch {
+    return {$: CID(Fail), error: io_tup(1, 'Cannot create a new private ballot file')};
+  }
+}
+io_eff(CID(wc.ballot),wc_ballot);

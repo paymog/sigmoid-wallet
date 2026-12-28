@@ -218,14 +218,31 @@ Only `sigmoid-connect` contacts a relay, and only when you run it. It needs SQLi
 ./sigmoid-connect sessions.db --relay "$RELAY" approve 1 public.db alice eth_sendTransaction
 ./sigmoid-connect sessions.db list
 ./sigmoid-connect sessions.db --relay "$RELAY" listen 1 10
-./sigmoid-connect sessions.db --relay "$RELAY" revoke 1
+./sigmoid-connect sessions.db requests
 ```
 
 Use `wss://HOST[:PORT]`, or `ws://127.0.0.1:PORT` for a local test. Add `--project ID` after the relay if needed. Tests use a local relay, not the public service.
 
 Read the proposal before approving its number. The application's name, URL and icon are unverified. To decline, use `reject 1` instead of `approve`. Approval shares one EVM profile's network and account. Choose `eth_sendTransaction`, `eth_signTypedData_v4` or both separated by a comma. Required permissions outside that choice cause rejection. The default expiry is one day. To change it, append an absolute Unix time in seconds, at most seven days ahead.
 
-`listen` waits 1 to 15 seconds for a request or disconnect. `pair` and `listen` each check up to 32 messages, report how many they skipped and stop at the first relevant one. Relay receipts are not answers to the application. The connector records only the ID of an in-scope request to prevent replay. It does not prepare payments, sign or answer requests. Revocation closes the local session even if the relay fails to deliver the notice.
+`listen` waits 1 to 15 seconds for a request or disconnect. `pair` and `listen` each check up to 32 messages, report how many they skipped and stop at the first relevant one. `listen` saves a supported request once in the private session file. It does not reserve funds, sign or reply to the application. Relay receipts are not answers.
+
+Check the application claim, account, network, destination and amount in `requests`. For a payment, sync the profile with `evm-sync` and refresh the token with `evm-token` if needed. Only native sends, ERC-20 transfers and exact approvals are supported. Revoke an existing allowance with zero before granting another. Unlimited approvals are refused.
+
+```sh
+./sigmoid-connect sessions.db prepare 1 123 public.db 8545 0x77359400 0x6fc23ac00 0xaa87bee538000
+```
+
+Replace `1 123` with the session and request numbers. After the wallet file, give the local node port, priority fee and maximum fee in wei per gas, and total gas budget in wei. Use hex quantities. The wallet ignores the application's fees, gas and nonce. It saves one unsigned plan and reserves its nonce. Repeating the command returns that plan. Export it with `sigmoid-view --db public.db plan PLAN` and review the payload offline as usual.
+
+For `eth_signTypedData_v4`, only Governor ballots are supported. Verify the governor independently. Supply its address and a new file name, then transfer that private file to the offline signer. Use the same verified governor and the correct network for `sigmoid vote review`.
+
+```sh
+./sigmoid-connect sessions.db prepare 1 456 public.db --governor "$GOVERNOR" ballot.json
+./sigmoid vote review --network eth:sepolia --governor "$GOVERNOR" < ballot.json
+```
+
+Neither command sends an answer. To close the session, run `sigmoid-connect sessions.db --relay "$RELAY" revoke 1`. Revocation takes effect locally even if the relay fails to deliver the notice. It does not cancel a saved plan.
 
 ### Read saved data with a local agent
 
