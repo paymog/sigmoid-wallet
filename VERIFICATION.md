@@ -10,6 +10,16 @@
 
 The [checker](.github/check-capabilities.py) compares network pairs with the wallet and README. It checks dispatch words, including new `import-` and `prepare` routes, and validates evidence names. Review the mode list when adding a route with another naming pattern. `proved` covers only the cited pure decision. Offline review concerns the signing preimage, not the signature provider. Recovery covers discovery or the public snapshot, not local records. Policy applies only to enrolled software signers. Hardware review depends on the device. `none` means no guarantee.
 
+## WalletConnect
+
+**P** [Session laws](wallet/connect-proof.bend): `history` admits a request exactly when neither revocation nor expiry has occurred, the request is timely and in scope, and its ID is neither saved nor used by an earlier qualifying request. A clock rollback cannot reopen the session. `agreement` compares admission for a fresh ID with the chain, account and method in the typed namespace used for settlement.
+
+**T** [Loopback tests](test_connect.py) exercise the pinned SignClient and an independent Python peer. They check login, encrypted pairing, the serialized namespace, revocation, refusals and durable replay protection. Parsing, SQL, time sampling, key exchange and relay IO are tested, not proved. The [closed build](release/connect.sh) and [import test](test_results.py) exclude mnemonic and wallet signing code.
+
+**A** Trust the local profile, clock, operating system, private directory, SQLite, entropy, libsodium, OpenSSL and TLS certificate checks. A relay can observe topics and timing and can delay or drop messages, including revocations. Application metadata is not verified.
+
+**?** The public relay has not been tested. No request is prepared, signed or answered.
+
 ## Local agent access
 
 **P** [Scope laws](wallet/mcp-proof.bend): `sound` covers every decoded tool name, argument value and grant. A list gets only the grant. Every other accepted call carries a granted profile from `profile`. Status and simulation carry the supplied `plan`. `listing`, `complete`, `payment` and `evaluation` prove scope admission for valid granted requests, including either order of profile and plan. `indistinguishable` proves that exchanging two valid out-of-scope names leaves the decision unchanged for any tool with the same argument shape and plan. `node` proves that lookup returns the first endpoint for that profile or none if absent. `exact` recovers every typed intent from its preparation arguments, including token ID, recipient, amount and fee limits. `split` preserves frames and pending bytes across chunk splits. `frame` recovers every line without an embedded LF up to the limit and yields the empty error frame, never a truncated request, above it.

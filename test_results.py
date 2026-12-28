@@ -209,6 +209,18 @@ class Results(unittest.TestCase):
         self.check_imports(root / 'mcp.bend', staged, native,
                            {'bend-kit-files', 'bend-kit-process', 'bend-kit-secp256k1'})
 
+    def test_isolated_connect(self):
+        root = BINARY.parent
+        allowed = {'connect.bend', 'wallet/connect.bend', 'wallet/connect-session.bend',
+                   'wallet/connect-relay.bend', 'wallet/connect-crypto.bend', 'wallet/result.bend',
+                   'wallet/identifier.bend', 'evm/intent.bend', 'evm/wire.bend'}
+        native = {'wallet/connect.c', 'wallet/connect.js'}
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(['bash', 'release/connect.sh', tmp], cwd=root, check=True)
+            staged = {str(path.relative_to(tmp)) for path in Path(tmp).rglob('*') if path.is_file()}
+        self.assertEqual(staged, allowed | native)
+        self.check_imports(root / 'connect.bend', allowed, native, {'bend-kit-websocket'})
+
     def check_imports(self, entry, allowed, native, extra=frozenset()):
         root = entry.parent
         todo = [entry]

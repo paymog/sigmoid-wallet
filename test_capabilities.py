@@ -75,7 +75,7 @@ class Capabilities(unittest.TestCase):
                 check(self.data)
 
     def test_guarded_operations_are_wallet_only(self):
-        for interface in ('cli-signer', 'cli-view', 'cli-wallet'):
+        for interface in ('cli-signer', 'cli-view', 'cli-wallet', 'cli-connect'):
             item = self.data['interfaces'][interface]
             for word in ('validate-return', 'submit-plan'):
                 words = item['commands'].copy()

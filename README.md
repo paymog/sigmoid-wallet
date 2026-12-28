@@ -97,7 +97,7 @@ independently trusted source. Do not use the downloaded manifest to choose them.
 Install Cosign 3.1.7 before disconnecting. The Linux x86-64 binary's SHA-256 is
 `51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe`.
 
-Transfer `sigmoid`, `sigmoid-wallet`, `sigmoid-view`, `sigmoid-mcp`, their four `.json` manifests,
+Transfer `sigmoid`, `sigmoid-wallet`, `sigmoid-view`, `sigmoid-mcp`, `sigmoid-connect`, their five `.json` manifests,
 `capabilities.json`, `provenance.json` and `provenance.sigstore.json` to a new directory named
 `download`. Set `TAG` and `REVISION` to the expected values. Run
 `python3 release/verify.py download "$TAG" "$REVISION"` before making any
@@ -118,7 +118,7 @@ To reproduce the Linux x86-64 binaries, check out the exact revision on a clean
 Linux x86-64 host with AVX, Docker, Python 3.12, Git, curl and tar. From the
 repository root, run `python3 -m release.reproduce dist` with a new output path.
 The command downloads and checks the pinned inputs twice. It compiles in fresh
-containers without network access and compares all four binaries and their JSON
+containers without network access and compares all five binaries and their JSON
 manifests in `dist/first` and `dist/second`. On mismatch, inspect the reported
 byte offset and digests. This comparison does not cover other targets or the
 shared libraries loaded at runtime.
@@ -208,6 +208,24 @@ Use `sigmoid-view --db public.db preview rent` to read the saved report without 
 `current` does not mean fresh or successful. Check `report.status` and `report.missing`. On EVM, `observation` is `same` or `changed` when the wallet can compare the simulated block hash with the last synced account hash (`synced.id`). On Solana, `synced.id` is the saved SOL balance slot. For SPL it is the earlier of the SOL and source token balance slots. `observation` is `stale` if the simulation used a later slot, or `fresh` if it used the same or an earlier slot. A missing comparison point gives `unknown`. Neither a matching block nor the wallet clock proves what will happen when you send the payment.
 
 Quantities in `result` are decimal strings. The nested preview report uses numbers for its version and known asset precision. Amounts use base units. Coverage describes the saved history, not freshness. Use the [policy identifiers](#review-and-sign-under-a-policy), not the local token alias, to identify an asset.
+
+### Pair with an application over WalletConnect
+
+Only `sigmoid-connect` contacts a relay, and only when you run it. It needs SQLite 3.38 or newer, OpenSSL 3 and libsodium. **The pairing URI is a secret.** Pipe it from a trusted source. Never put it on the command line. Keep the session file in a private directory, separate from the wallet. It contains unencrypted keys and must have mode `0600`.
+
+```sh
+./sigmoid-connect sessions.db --relay "$RELAY" pair < private-uri
+./sigmoid-connect sessions.db --relay "$RELAY" approve 1 public.db alice eth_sendTransaction
+./sigmoid-connect sessions.db list
+./sigmoid-connect sessions.db --relay "$RELAY" listen 1 10
+./sigmoid-connect sessions.db --relay "$RELAY" revoke 1
+```
+
+Use `wss://HOST[:PORT]`, or `ws://127.0.0.1:PORT` for a local test. Add `--project ID` after the relay if needed. Tests use a local relay, not the public service.
+
+Read the proposal before approving its number. The application's name, URL and icon are unverified. To decline, use `reject 1` instead of `approve`. Approval shares one EVM profile's network and account. Choose `eth_sendTransaction`, `eth_signTypedData_v4` or both separated by a comma. Required permissions outside that choice cause rejection. The default expiry is one day. To change it, append an absolute Unix time in seconds, at most seven days ahead.
+
+`listen` waits 1 to 15 seconds for a request or disconnect. `pair` and `listen` each check up to 32 messages, report how many they skipped and stop at the first relevant one. Relay receipts are not answers to the application. The connector records only the ID of an in-scope request to prevent replay. It does not prepare payments, sign or answer requests. Revocation closes the local session even if the relay fails to deliver the notice.
 
 ### Read saved data with a local agent
 
@@ -1088,6 +1106,8 @@ bend sigmoid.bend -o sigmoid && \
   bend wallet.bend -o sigmoid-wallet && \
   bend view.bend -o sigmoid-view && \
   bend mcp.bend -o sigmoid-mcp && \
+  bend connect.bend -o sigmoid-connect && \
+  npm ci --prefix connect-test --ignore-scripts --no-audit --no-fund && \
   bend usage-check.bend -o usage-check && \
   bend gate-check.bend -o gate-check && \
   python3.12 -m venv /tmp/sigmoid-tests && \

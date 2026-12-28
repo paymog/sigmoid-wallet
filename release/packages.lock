@@ -11,3 +11,5 @@ bend-kit-process@0.6.0.0 8a70e484ba69c9c0d8a7bf246f460cfbfb83e2a806fac9086eeb7c9
 bend-kit-secp256k1@0.1.0.1 b3ee72952b7c015f4dd7faa010f4ad9cb898ab47cd989fac7458d2703f9c9888
 bend-kit-sqlite@0.1.0.2 541e18196d74b5837e33acb4d6c3db6480ccb10c74e70f59c62e1c5118abba0a
 bend-kit-unicode@0.1.1.0 3ee417f8aab71bf27ceebed53a600d4ee66313c8ed7d5e0f1d565e5f3f1cfaf1
+bend-kit-websocket@0.5.1.0 231a5c18b3972737df61bd372c4d1a3e334cbfde36af3ba38fd2bdd331ca1282
+bend-kit-wire@0.4.9.0 c1fb34aef5cf0595c94f35a289f8ab7082f1e3c3fce9ccb8602aca91235b3423

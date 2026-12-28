@@ -7,6 +7,11 @@
       "readOnly": false,
       "tools": ["profiles", "balance", "history", "addresses", "status", "preview_payment", "simulate_plan", "prepare_payment"]
     },
+    "cli-connect": {
+      "asset": "sigmoid-connect",
+      "signs": false,
+      "commands": ["pair", "approve", "reject", "list", "listen", "revoke"]
+    },
     "cli-view": {
       "asset": "sigmoid-view",
       "signs": false,

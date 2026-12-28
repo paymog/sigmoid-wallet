@@ -2,6 +2,8 @@
 /sigmoid-wallet
 /sigmoid-view
 /sigmoid-mcp
+/sigmoid-connect
+/connect-test/node_modules/
 /usage-check
 /gate-check
 /typed-check
