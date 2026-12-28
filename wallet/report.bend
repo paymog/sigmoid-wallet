@@ -50,21 +50,21 @@ def balance(+db: U32, +name: String) -> IO(String):
     total : Int.U64 <- Input.require(Int.U64, L.spendable(coins), "Balance exceeds Bitcoin supply")
     return "Spendable: " ++ Int.U64.show(total) ++ " sat"
 
-def report(command: String, db: U32, name: String) -> IO(String):
-  match command:
-    case "balance":
+def report(total: Bool, unspent: Bool, db: U32, name: String) -> IO(String):
+  match total:
+    case True{}:
       balance(db, name)
-    case _:
-      filter = Bool.pick(String, String.eq(command, "utxos"), " AND spender IS NULL", "")
+    case False{}:
+      filter = Bool.pick(String, unspent, " AND spender IS NULL", "")
       Store.scalar(db, "SELECT coalesce(group_concat(line,char(10)),'-') FROM (SELECT txid||':'||vout||' '||sats||' sat '||address||' '||kind||coalesce(' by '||spender,'') AS line FROM snapshot WHERE name=?" ++ filter ++ " ORDER BY depth DESC,txid,vout)", [name])
 
-def run(file: String, command: String, +name: String) -> IO(Unit):
+def run(file: String, +command: String, +name: String) -> IO(Unit):
   do IO<Unit>:
     +db : U32 <- Store.snapshot(file, name, "sync")
     tip : String <- Store.scalar(db, "SELECT tip FROM checkpoints WHERE name=?", [name])
     Tracking.schema(db)
     Coins.schema(db)
     Store.execute(db, "CREATE TEMP VIEW snapshot AS SELECT l.*,CASE WHEN status='confirmed' AND EXISTS(SELECT 1 FROM frozen f WHERE f.name=l.name AND f.point=l.txid||':'||l.vout) THEN 'frozen' WHEN status='confirmed' AND r.plan IS NOT NULL THEN 'reserved' ELSE status END AS kind FROM ledger l JOIN profiles p USING(name) LEFT JOIN reservations r ON r.network=p.network AND r.txid=l.txid AND r.vout=l.vout", [])
-    result : String <- report(command, db, name)
+    result : String <- report(String.eq(command, "balance"), String.eq(command, "utxos"), db, name)
     Store.finish(db)
     IO.print("Snapshot: " ++ tip ++ "\n" ++ result)
