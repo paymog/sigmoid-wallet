@@ -76,7 +76,7 @@ def add(total: Total, +paid: Bool, +failed: Bool, amount: I.Octets, gas: Nat, ro
   z = Bool.pick(Word(288n), failed, Word.add(288n, c, v), c)
   Total{x, y, z, Nat.add(gas, g), row ++ tail}
 
-def record(fields: C.Lines, +batch: Batch, row: M.Row, +plan: String, +nonce: String, total: Total, sep: String) -> IO(Total):
+def record(fields: C.Lines, +batch: Batch, row: M.Row, +plan: String, +nonce: String, finish: @+paid:Bool -> @+failed:Bool -> I.Octets -> Nat -> String -> Total, sep: String) -> IO(Total):
   match fields:
     case [raw, cap, +active, +kind, +state, attempt]:
       Batch{_, +net, _, _, sender, _} = batch
@@ -92,7 +92,7 @@ def record(fields: C.Lines, +batch: Batch, row: M.Row, +plan: String, +nonce: St
           replacement : I.Transfer <- transfer(attempt, net)
           related(replacement, cancel, nonce, sender, to, amount))(Unit{})
         item : String = sep ++ "{\"row\":" ++ R.quote(Nat.show(n)) ++ ",\"reference\":" ++ R.quote(label) ++ ",\"address\":" ++ R.quote(address) ++ ",\"wei\":" ++ R.quote(Amount.decimal(amount)) ++ ",\"plan\":" ++ R.quote(plan) ++ ",\"nonce\":" ++ R.quote(nonce) ++ ",\"active_plan\":" ++ R.quote(active) ++ ",\"kind\":" ++ R.quote(kind) ++ ",\"state\":" ++ R.quote(status) ++ "}"
-        return add(total, success && Bool.not(cancel), cancelled || String.starts_with(state, "failed at "), amount, gas, item)
+        return finish(success && Bool.not(cancel), cancelled || String.starts_with(state, "failed at "), amount, gas, item)
     case _: R.fail(Total, "reconcile", "storage", "Incomplete EVM payment")
 
 def collect(xs: M.Items, +batch: Batch, +db: U32, sep: String) -> IO(Total):
@@ -106,20 +106,24 @@ def collect(xs: M.Items, +batch: Batch, +db: U32, sep: String) -> IO(Total):
       do IO<Total>:
         fields : C.Lines <- query(db, sql, [id, plan, nonce], 6n)
         tail : Total <- collect(rest, batch, db, ",")
-        record(fields, batch, row, plan, nonce, tail, sep)
+        record(fields, batch, row, plan, nonce, add(tail), sep)
 
 def show(value: Word(288n)) -> String: R.quote(Int.Int.show(288n, False{}, 10, value))
 
-def report(total: Total, id: String, network: String, price: I.Octets, +cap: String, base: Bool) -> IO(String):
-  Total{+a, +b, +c, g, rows} = total
-  +fee = Budget.max_fee(g, price)
+def amounts(+a: Word(288n), +b: Word(288n), +c: Word(288n), fees: String) -> String:
   sum = Word.add(288n, a, Word.add(288n, b, c))
+  ",\"unit\":\"wei\",\"atomic\":false,\"requested\":" ++ show(sum) ++ ",\"confirmed\":" ++ show(a) ++ ",\"pending\":" ++ show(b) ++ ",\"failed\":" ++ show(c) ++ fees
+
+def report(total: Total, id: String, network: String, price: I.Octets, +cap: String, base: Bool) -> IO(String):
+  Total{a, b, c, g, rows} = total
+  values = amounts(a, b, c)
+  +fee = Budget.max_fee(g, price)
   do IO<String>:
     +limit : Word(256n) <- require(Word(256n), Int.Int.read(256n, False{}, 10, cap))
     cost : Word(256n) <- require(Word(256n), Int.Int.read(256n, False{}, 10, fee))
     check(String.eq(cap, Int.Int.show(256n, False{}, 10, limit)) && Cmp.is_le(Word.cmp(256n, cost, limit)))
     fees : String = Bool.pick(String,base,",\"executionMaxWei\":" ++ R.quote(fee) ++ ",\"executionBudgetWei\":",",\"fee\":" ++ R.quote(fee) ++ ",\"cap\":")
-    return "{\"name\":" ++ R.quote(id) ++ ",\"network\":" ++ R.quote(network) ++ ",\"unit\":\"wei\",\"atomic\":false,\"requested\":" ++ show(sum) ++ ",\"confirmed\":" ++ show(a) ++ ",\"pending\":" ++ show(b) ++ ",\"failed\":" ++ show(c) ++ fees ++ R.quote(cap) ++ ",\"rows\":[" ++ rows ++ "]}"
+    return "{\"name\":" ++ R.quote(id) ++ ",\"network\":" ++ R.quote(network) ++ values(fees) ++ R.quote(cap) ++ ",\"rows\":[" ++ rows ++ "]}"
 
 def item_sql(attempts: Bool) -> String:
   state = Bool.pick(String, attempts, "CASE WHEN e.state='prepared' AND EXISTS(SELECT 1 FROM evm_attempts WHERE plan=e.id) THEN 'attempting' ELSE e.state END", "e.state")

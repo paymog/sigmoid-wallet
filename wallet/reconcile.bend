@@ -53,6 +53,10 @@ def fee(psbt: P.Psbt, tx: Tx.Tx) -> Maybe<&2, Int.U64>:
     sent : Int.U64 <- I.total(outs)
     I.fee(paid, sent)
 
+def report(id: String, network: String, state: String, total: Int.U64, fee: String, cap: String, rows: String) -> String:
+  "{\"name\":" ++ R.quote(id) ++ ",\"network\":" ++ R.quote(network) ++ Plan.facts(state) ++ ",\"total\":" ++ R.quote(Int.U64.show(total)) ++
+    ",\"fee\":" ++ R.quote(fee) ++ ",\"cap\":" ++ R.quote(cap) ++ ",\"rows\":[" ++ rows ++ "]}"
+
 def bitcoin(+db: U32, +id: String, saved: Plan.Saved, csv: String) -> IO(String):
   Plan.Saved{family, _, state, Identity.Plan{_, +network, _, _, encoded}, _, _, _} = saved
   do IO<String>:
@@ -68,8 +72,7 @@ def bitcoin(+db: U32, +id: String, saved: Plan.Saved, csv: String) -> IO(String)
     +cap : String <- R.scalar(db, "reconcile", "SELECT cap FROM plans WHERE id=?", [id])
     limit : Int.U64 <- require(Int.U64, Payment.sats(cap), "Invalid fee cap")
     R.require(Int.U64.is_le(cost, limit), "reconcile", "storage", "Fee above cap")
-    return "{\"name\":" ++ R.quote(id) ++ ",\"network\":" ++ R.quote(network) ++ Plan.facts(state) ++ ",\"total\":" ++ R.quote(Int.U64.show(total)) ++
-      ",\"fee\":" ++ R.quote(Int.U64.show(cost)) ++ ",\"cap\":" ++ R.quote(cap) ++ ",\"rows\":[" ++ render(items, 0n, "", False{}, "") ++ "]}"
+    return report(id, network, state, total, Int.U64.show(cost), cap, render(items, 0n, "", False{}, ""))
 
 def packet(result: Result<&2, &2, String, S.Input>) -> IO(Sol.Bytes):
   match result:
@@ -89,6 +92,9 @@ def cost(fees: H.Fees) -> String:
   Int.Int.show(256n, False{}, 10, total)
 
 def receipt(db: U32, +id: String, network: String, +state: String, items: B.Rows, total: Word(64n), +b: H.Budget) -> IO(String):
+  index = H.count(b)
+  render_report : String -> String -> String = fee => cap =>
+    report(id, network, state, Int.U64{total}, fee, cap, render(items, index, "", True{}, state))
   do IO<String>:
     bill : H.Fees <- require(H.Fees, H.fees(H.Existing{}, b), "Invalid fee")
     +fee : String = cost(bill)
@@ -96,8 +102,7 @@ def receipt(db: U32, +id: String, network: String, +state: String, items: B.Rows
     +limit : Int.U64 <- require(Int.U64, Int.U64.read(cap), "Invalid fee cap")
     charged : Int.U64 <- require(Int.U64, Int.U64.read(fee), "Fee overflow")
     R.require(String.eq(cap, Int.U64.show(limit)) && Int.U64.is_le(charged, limit), "reconcile", "storage", "Invalid or exceeded fee cap")
-    return "{\"name\":" ++ R.quote(id) ++ ",\"network\":" ++ R.quote(network) ++ Plan.facts(state) ++ ",\"total\":" ++ R.quote(Int.U64.show(Int.U64{total})) ++
-      ",\"fee\":" ++ R.quote(fee) ++ ",\"cap\":" ++ R.quote(cap) ++ ",\"rows\":[" ++ render(items, H.count(b), "", True{}, state) ++ "]}"
+    return render_report(fee, cap)
 
 def solana(+db: U32, +id: String, +network: String, +state: String, payer: String, hash: String, encoded: String, csv: String) -> IO(String):
   do IO<String>:

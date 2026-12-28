@@ -7,22 +7,15 @@ import ../input.bend as Input
 import bend-kit-int@0.2.0.0/int.bend as Int
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
 
-def status(text: String, spender: String) -> IO(L.Status):
+def status(text: String, spender: String) -> Maybe<&2, L.Status>:
   match text:
-    case "spent":
-      IO.pure(L.Status, L.Spent{spender})
-    case "frozen":
-      IO.pure(L.Status, L.Reserved{})
-    case "reserved":
-      IO.pure(L.Status, L.Reserved{})
-    case "confirmed":
-      IO.pure(L.Status, L.Confirmed{})
-    case "pending":
-      IO.pure(L.Status, L.Pending{})
-    case "immature":
-      IO.pure(L.Status, L.Immature{})
-    case _:
-      IO.die(L.Status, 1, "Invalid output state")
+    case "spent": Some{L.Spent{spender}}
+    case "frozen": Some{L.Reserved{}}
+    case "reserved": Some{L.Reserved{}}
+    case "confirmed": Some{L.Confirmed{}}
+    case "pending": Some{L.Pending{}}
+    case "immature": Some{L.Immature{}}
+    case _: None{}
 
 def rows(fuel: Nat, +stmt: U32, ledger: L.Ledger) -> IO(L.Ledger):
   match fuel:
@@ -37,7 +30,7 @@ def rows(fuel: Nat, +stmt: U32, ledger: L.Ledger) -> IO(L.Ledger):
         amount : Int.U64 <- Input.require(Int.U64, Int.U64.read(text), "Invalid satoshi amount")
         kind : String <- IO.try(String, SQL.stmt.column.text(stmt, 2))
         spender : String <- IO.try(String, SQL.stmt.column.text(stmt, 3))
-        state : L.Status <- status(kind, spender)
+        state : L.Status <- Input.require(L.Status, status(kind, spender), "Invalid output state")
         rows(k, stmt, L.observe(ledger, L.Coin{point, amount, state}))
 
 def balance(+db: U32, +name: String) -> IO(String):
