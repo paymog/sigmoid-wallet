@@ -351,6 +351,14 @@ class MCP(unittest.TestCase):
             self.assertEqual(bad['result']['structuredContent']['error']['code'], 'usage')
         self.assertEqual(self.db.read_bytes(), before)
 
+    def test_nonce_refusal(self):
+        payment = dict(kind='sol', profile='alice', to='dest', amount='1', fee_cap='5000', blockhash='nonce:work')
+        prepare = prepare_line(dict(payment, request='order'))
+        preview = json.dumps(dict(jsonrpc='2.0', id=1, method='tools/call',
+                                  params=dict(name='preview_payment', arguments=payment))).encode()
+        for reply in self.exchange(preview, prepare, extra=('--node', 'alice', '1', '--prepare', 'alice')):
+            self.assertIn('nonce', reply['result']['structuredContent']['error']['message'])
+
     def test_worker_cleanup(self):
         cookie = self.db.with_name('cookie')
         cookie.write_text('__cookie__:' + 'a' * 64)

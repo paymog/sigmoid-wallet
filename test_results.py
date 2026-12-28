@@ -186,19 +186,19 @@ class Results(unittest.TestCase):
             'btc': 'address funding intent policy spend',
             'evm': 'address asset deposit encode grant intent policy review token wire',
             'hype': 'address amount intent policy',
-            'sol': 'asset ata policy shape token wire',
+            'sol': 'asset ata durable policy shape token wire',
             'spend': 'allow ceiling decision facts ledger quote rules second',
         }.items():
             allowed.update(f'{folder}/{name}.bend' for name in modules.split())
         self.check_imports(root / 'view.bend', allowed, {'sol/curve.c', 'sol/curve.js'})
         allowed -= {'view.bend', 'wallet/results.bend'}
         allowed.update({'mcp.bend', 'btc/descriptor.bend', 'btc/path.bend', 'evm/path.bend',
-                        'hype/asset.bend', 'sol/checked.bend'})
+                        'hype/asset.bend', 'sol/checked.bend', 'sol/durable-prepare.bend', 'sol/nonce.bend'})
         for module in ('approval base-oracle batch-file build change coins control core cursor delta descriptors '
                        'discover erc20 evm evm-family evm-pay evm-preview evm-reserve evm-speed evm-speed-up '
                        'funding gap hyper hyper-pay mcp-args mcp-preview mcp-request mcp-scope multi multifund multikeys origin prepare '
                        'preview-store profile psbt public quote receipt reserve rpc select snapshot sol-budget '
-                       'sol-history sol-net sol-pay sol-preview sol-sync spl spl-pay store token-pay tracking units watch').split():
+                       'sol-history sol-net sol-nonce sol-pay sol-preview sol-sync spl spl-pay store token-pay tracking units watch').split():
             allowed.add(f'wallet/{module}.bend')
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(['bash', 'release/mcp.sh', tmp], cwd=root, check=True)

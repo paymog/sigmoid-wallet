@@ -395,6 +395,11 @@ impl Backend {
                     .arg(self.units(p.fee_limit(), "evm", "18", &cap)?);
             }
             Details::Solana { blockhash, token } => {
+                if blockhash.starts_with("nonce:") {
+                    return Err(Error::Write(
+                        "Use the command line for durable Solana payments.".into(),
+                    ));
+                }
                 let scale = match (kind, &token) {
                     (Kind::Spl, Some(t)) => {
                         self.check_token(db, p, family, t)?;

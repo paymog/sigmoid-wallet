@@ -33,17 +33,31 @@ def validate(+db: U32, node: Core.Node, +a: String, payer: String, at: String, s
     Input.check(Int.U64.is_le(minimum, funds), "The nonce account needs enough lamports for rent exemption")
     return (at, (Sol.encode(value), Int.U64.show(Amount.le64(fee))))
 
-def read(+db: U32, +node: Core.Node, account: String, payer: String) -> IO(String & String & String):
-  do IO<String & String & String>:
+def info(node: Core.Node, account: String) -> IO(String):
+  do IO<String>:
     options : Json.Val = Json.Obj{[(Json.utf8("encoding"), W.string("base64")), (Json.utf8("commitment"), W.string("finalized"))]}
     reply : Json.Val <- Rpc.get(node, "getAccountInfo", [W.string(account), options])
-    +doc : String = Rpc.json(reply)
+    return Rpc.json(reply)
+
+def snapshot(+db: U32, node: Core.Node, account: String) -> IO(String & String & Maybe<&2, N.Account>):
+  do IO<String & String & Maybe<&2, N.Account>>:
+    +doc : String <- info(node, account)
     at : String <- S.slot(db, doc)
-    +a : String <- Store.scalar(db, "SELECT coalesce(?->'value','null')", [doc])
+    +a : String <- Store.scalar(db, "SELECT ?1->'value' WHERE json_type(?1,'$.value') IN ('object','null')", [doc])
     raw : String <- Store.scalar(db, "SELECT CASE WHEN json_type(?1,'$.executable')='false' AND json_array_length(?1,'$.data')=2 AND ?1->>'$.data[1]'='base64' AND json_type(?1,'$.data[0]')='text' AND length(?1->>'$.data[0]')=108 THEN ?1->>'$.data[0]' ELSE '' END", [a])
     bytes : D.Octets <- Input.require(D.Octets, D.base64(raw), "Invalid nonce account data")
-    state : N.Account <- Input.require(N.Account, N.decode(bytes), "Expected a non-executable, initialized 80-byte durable nonce account")
+    return (at, (a, N.decode(bytes)))
+
+def inspect(pair: String & String & Maybe<&2, N.Account>, db: U32, node: Core.Node, payer: String) -> IO(String & String & String):
+  (at, (a, decoded)) = pair
+  do IO<String & String & String>:
+    state : N.Account <- Input.require(N.Account, decoded, "Expected a non-executable, initialized 80-byte durable nonce account")
     validate(db, node, a, payer, at, state)
+
+def read(+db: U32, +node: Core.Node, account: String, payer: String) -> IO(String & String & String):
+  do IO<String & String & String>:
+    pair : String & String & Maybe<&2, N.Account> <- snapshot(db, node, account)
+    inspect(pair, db, node, payer)
 
 def record(+db: U32, +name: String, +id: String, +network: String, +account: String, payer: String, info: String & String & String) -> IO(Unit):
   (at, (+value, fee)) = info
@@ -70,13 +84,60 @@ def save(file: String, +name: String, port: String, +id: String, +account: Strin
     info : String & String & String <- read(db, node, account, payer)
     record(db, name, id, network, account, payer, info)
 
-def run(command: String, file: String, args: List<String>) -> IO(Unit):
+def update(db: U32, network: String, account: String, payer: String, +at: String, value: String, fee: String) -> IO(Unit):
+  Store.execute(db, "UPDATE sol_nonces SET nonce=?1,lamports_per_signature=?2,slot=?3,refreshed_at=unixepoch() WHERE network=?4 AND account=?5 AND authority=?6 AND (length(slot),slot)<(length(?3),?3)", [value, fee, at, network, account, payer])
+
+def pin(observation: String & String & String, +db: U32, node: Core.Node, +network: String, payer: String, +account: String, plan: String, recipient: String) -> IO(String & String):
+  (+at,(+value,fee)) = observation
+  do IO<String & String>:
+    update(db, network, account, payer, at, value, fee)
+    current : String <- Store.scalar(db, "SELECT CAST(nonce=? AND slot=? AS TEXT) FROM sol_nonces WHERE network=? AND account=?", [value,at,network,account])
+    Input.check(String.eq(current,"1"), "Stale or inconsistent finalized nonce")
+    doc : String <- info(node, recipient)
+    safe : String <- Store.scalar(db, "SELECT CASE WHEN json_type(?1,'$.value')='null' OR json_type(?1,'$.value.executable')='false' THEN 'yes' ELSE 'no' END", [doc])
+    Input.check(String.eq(safe,"yes"), "Expected a non-executable Solana recipient")
+    Store.execute(db, "INSERT INTO sol_nonce_reservations(network,account,nonce,plan) VALUES(?,?,?,?)", [network,account,value,plan])
+    return (value,account)
+
+def reserve(+db: U32, +node: Core.Node, +name: String, +network: String, +payer: String, +id: String, plan: String, recipient: String) -> IO(String & String):
+  do IO<String & String>:
+    Store.token(db, name, id, "sol_nonces", "sol-nonce")
+    +account : String <- Store.scalar(db, "SELECT account FROM sol_nonces WHERE name=? AND id=? AND network=? AND authority=?", [name,id,network,payer])
+    holder : String <- Store.scalar(db, "SELECT coalesce((SELECT plan FROM sol_nonce_reservations WHERE network=? AND account=?),'')", [network,account])
+    Input.check(String.is_empty(holder), "Nonce already reserved. Reconcile or release the existing plan first")
+    observation : String & String & String <- read(db, node, account, payer)
+    pin(observation,db,node,network,payer,account,plan,recipient)
+
+def attempts(db: U32) -> IO(Unit):
+  Store.execute(db, "CREATE TABLE IF NOT EXISTS sol_attempts(plan TEXT PRIMARY KEY,signature TEXT UNIQUE,raw TEXT,state TEXT)", [])
+
+def release(file: String, +id: String) -> IO(Unit):
+  do IO<Unit>:
+    +db : U32 <- Store.plan(file,id,"sol_plans")
+    attempts(db)
+    unsigned : String <- Store.scalar(db, "SELECT CAST(message LIKE 'nonce:%' AND NOT EXISTS(SELECT 1 FROM sol_attempts WHERE plan=?1) AS TEXT) FROM sol_plans WHERE id=?1", [id])
+    Input.check(String.eq(unsigned,"1"), "Only nonce plans without a recorded signature can be released")
+    Store.execute(db, "DELETE FROM sol_nonce_reservations WHERE plan=?", [id])
+    Store.execute(db, "DELETE FROM sol_plans WHERE id=?", [id])
+    Store.finish(db)
+    IO.print("Plan removed. Any offline signature remains valid until the nonce changes.")
+
+type Command is Data:
+  Register{}
+  Release{}
+  Show{}
+
+def run(command: Command, file: String, args: List<String>) -> IO(Unit):
   match command:
-    case "sol-nonce":
+    case Release{}:
+      match args:
+        case [id]: release(file,id)
+        case _: IO.die(Unit, 2, "Expected PLAN")
+    case Register{}:
       match args:
         case [name, port, id, account]: save(file, name, port, id, account)
         case _: IO.die(Unit, 2, "Expected NAME PORT ID ADDRESS")
-    case _:
+    case Show{}:
       match args:
         case [+name, id]:
           do IO<Unit>:

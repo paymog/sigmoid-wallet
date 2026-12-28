@@ -5,6 +5,9 @@ import ./result.bend as R
 import ../bitcoin/tx.bend as Tx
 import ../decoding.bend as D
 import ../sol/build.bend as Sol
+import ../sol/policy.bend as Policy
+import ../sol/message.bend as M
+import ../sol/token.bend as Token
 import bend-kit-json@0.7.3.3/json.bend as Json
 import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
 import bend-kit-bytes@0.3.3.5/bytes.bend as Buffer
@@ -28,10 +31,12 @@ def payload(sol: Bool, +text: String) -> Maybe<&2, String>:
   match sol:
     case False{}: Some{text}
     case True{}:
-      +spl = String.starts_with(text, "spl:")
+      +nonce = String.starts_with(text,"nonce:")
+      +body = String.drop(text,Bool.pick(Nat,nonce,6n,0n))
+      +spl = String.starts_with(body, "spl:")
       do Maybe<&2, String>:
-        bytes : D.Octets <- D.base64(String.drop(text, Bool.pick(Nat, spl, 4n, 0n)))
-        return Bool.pick(String, spl, "spl:", "") ++ D.base64_encode(Sol.unsigned(bytes))
+        bytes : D.Octets <- D.base64(String.drop(body, Bool.pick(Nat, spl, 4n, 0n)))
+        return Bool.pick(String,nonce,"nonce:","") ++ Bool.pick(String, spl, "spl:", "") ++ D.base64_encode(Sol.unsigned(bytes))
 
 def has(+tables: String, name: String) -> Bool:
   String.contains(tables, "," ++ name ++ ",")
@@ -132,12 +137,18 @@ def load(+db: U32, +command: String, +id: String) -> IO(Saved):
     result : Read <- read(db, command, id, family, tables)
     require(result, command)
 
-def options(family: String, +path: String, hash: String) -> String:
+def nonce_options(packet: Result<&2,&2,String,Policy.Input>, value: String) -> String:
+  match packet:
+    case Done{Policy.Packet{_,msg}}: ",\"--nonce\"," ++ R.quote(M.address(Token.key(msg,36n))) ++ ",\"--nonce-value\"," ++ R.quote(value)
+    case Fail{_}: ""
+
+def options(family: String, +path: String, +hash: String, +payload: String) -> String:
   match family:
     case "bitcoin":
       Bool.pick(String, String.starts_with(path, "m/48'"), ",\"--account\",\"FILE\"", "")
-    case other:
-      Bool.pick(String, String.eq(other, "solana"), ",\"--blockhash\"," ++ R.quote(hash), "") ++ ",\"--path\"," ++ R.quote(path)
+    case "solana":
+      Bool.pick(Unit -> String, String.starts_with(payload,"nonce:"), _ => nonce_options(Policy.packet(String.drop(payload,6n)),hash), _ => ",\"--blockhash\"," ++ R.quote(hash))(Unit{}) ++ ",\"--path\"," ++ R.quote(path)
+    case _: ",\"--path\"," ++ R.quote(path)
 
 def facts(+state: String) -> String:
   +confirmed = String.eq(state, "mined") || String.starts_with(state, "confirmed at ") || String.eq(state, "confirmed") || String.eq(state, "finalized")
@@ -147,9 +158,9 @@ def facts(+state: String) -> String:
   ",\"state\":" ++ R.quote(state) ++ ",\"submitted\":" ++ Bool.pick(String, seen, "true", Bool.pick(String, no, "false", "null")) ++ ",\"confirmed\":" ++ Bool.pick(String, confirmed, "true", "false")
 
 def object(saved: Saved) -> String:
-  Saved{family, profile, state, I.Plan{+chain, +network, address, name, payload}, path, hash, identity} = saved
+  Saved{family, profile, state, I.Plan{+chain, +network, address, name, +payload}, path, hash, identity} = saved
   +start = "[\"sigmoid\"," ++ R.quote(chain)
-  +args = ",\"--network\"," ++ R.quote(network) ++ options(family, path, hash)
+  +args = ",\"--network\"," ++ R.quote(network) ++ options(family, path, hash, payload)
   "{\"identity\":" ++ R.quote(identity) ++ ",\"chain\":" ++ R.quote(chain) ++ ",\"network\":" ++ R.quote(network) ++
   ",\"profile\":" ++ R.quote(profile) ++ ",\"address\":" ++ R.quote(address) ++ ",\"name\":" ++ R.quote(name) ++ facts(state) ++
   ",\"payload\":" ++ R.quote(payload) ++ ",\"signer\":{\"review\":" ++ start ++ ",\"review\"" ++ args ++ "],\"sign\":" ++ start ++ ",\"sign\"" ++ args ++ ",\"--approve\",\"CODE\"]}}"

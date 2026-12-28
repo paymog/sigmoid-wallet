@@ -42,7 +42,6 @@ def blockhash(i: M.Intent, db: U32, p: String) -> IO(String):
   match i:
     case M.Intent{_,_,M.Sol{_,_,_}}: R.scalar(db,"preview","SELECT hash FROM sol_accounts WHERE name=?",[p])
     case _: IO.pure(String,"")
-
 def prepare(c: M.Command, target: Store.Target, db: U32, +p: String, port: String, cookie: String, id: String) -> IO(Unit):
   match c:
     case M.Btc{args}:

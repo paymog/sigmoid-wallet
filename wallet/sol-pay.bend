@@ -9,6 +9,9 @@ import ./store.bend as Store
 import ./profile.bend as Profile
 import ./watch.bend as W
 import ./sol-sync.bend as S
+import ./sol-nonce.bend as Nonce
+import ../sol/durable.bend as Durable
+import ../sol/durable-prepare.bend as Build
 import ./sol-budget.bend as Budget
 import ../sol/build.bend as B
 import ../sol/message.bend as M
@@ -89,13 +92,48 @@ def simulate(db: U32, node: Core.Node, raw: String) -> IO(Unit):
     ok : String <- Store.scalar(db, "SELECT CASE WHEN json_type(?1,'$.value.err')='null' AND coalesce(json_type(?1,'$.value.replacementBlockhash'),'null')='null' THEN 'ok' ELSE 'failed' END", [Rpc.json(reply)])
     Input.check(String.eq(ok, "ok"), "Solana simulation failed or replaced the blockhash")
 
-def save(target: Store.Target, +db: U32, id: String, name: String, +network: String, address: String, +hash: String, expiry: String, encoded: String, raw: String, cap: String) -> IO(Unit):
+type Anchor is Data:
+  Anchor{hash: String, expiry: String, account: String}
+
+def pinned(pair: String & String) -> IO(Anchor):
+  (value,account) = pair
+  IO.pure(Anchor,Anchor{value,"",account})
+
+def anchor(durable: Bool, +db: U32, node: Core.Node, name: String, network: String, payer: String, id: String, +recipient: String, +hash: String) -> IO(Anchor):
+  match durable:
+    case False{}:
+      do IO<Anchor>:
+        expiry : String <- Store.scalar(db, "SELECT expiry FROM sol_accounts WHERE name=? AND hash=?", [name,hash])
+        return Anchor{hash,expiry,""}
+    case True{}:
+      do IO<Anchor>:
+        Input.check(Bool.not(String.eq(recipient,"--batch")), "A nonce requires one payment, not a batch")
+        pair : String & String <- Nonce.reserve(db,node,name,network,payer,String.drop(hash,6n),id,recipient)
+        pinned(pair)
+
+def durable(network: String, payer: B.Bytes, account: String, value: B.Bytes, payment: Durable.Payment, b: H.Budget) -> IO(B.Bytes):
+  do IO<B.Bytes>:
+    key : B.Bytes <- S.fixed(account,32n)
+    a : Durable.Approved <- Input.accepted(Durable.Approved, Build.prepare("sol:" ++ network,payer,key,value,payment,b))
+    return Durable.preimage(a)
+
+def save(target: Store.Target, +db: U32, +node: Core.Node, id: String, name: String, +network: String, +address: String, pin: Anchor,
+    +message: B.Bytes, +cap: String, amount: Maybe<&2, Int.U64>, c: H.Creation, b: H.Budget, token: Bool) -> IO(Unit):
+  Anchor{+hash,+expiry,+account} = pin
+  +recent = String.is_empty(account)
+  +prefix = Bool.pick(String,recent,"","nonce:") ++ Bool.pick(String,token,"spl:","")
+  +encoded = D.base64_encode(message)
+  +raw = D.base64_encode(B.unsigned(message))
   do IO<Unit>:
+    budget(db, node, address, encoded, amount, cap, c, b)
+    simulate(db, node, raw)
+    Bool.pick(Unit -> IO(Unit), recent, _ => live(node, hash, expiry), _ => IO.pure(Unit,Unit{}))(Unit{})
     Store.execute(db, "CREATE TABLE IF NOT EXISTS sol_plans(id TEXT PRIMARY KEY,name TEXT,network TEXT,payer TEXT,hash TEXT,expiry TEXT,message TEXT,UNIQUE(network,message))", [])
     Store.add_column(db, "sol_plans", "fee_cap", "TEXT")
-    Store.execute(db, "INSERT INTO sol_plans(id,name,network,payer,hash,expiry,message,fee_cap) VALUES(?,?,?,?,?,?,?,?)", [id, name, network, address, hash, expiry, encoded, cap])
-    IO.print_err("Review on " ++ network ++ " with --blockhash " ++ hash)
-    Store.publish(target, db, raw)
+    Store.add_column(db, "sol_plans", "nonce_account", "TEXT")
+    Store.execute(db, "INSERT INTO sol_plans(id,name,network,payer,hash,expiry,message,fee_cap,nonce_account) VALUES(?,?,?,?,?,?,?,?,?)", [id, name, network, address, hash, expiry, prefix ++ encoded, cap, account])
+    IO.print_err("Review on " ++ network ++ " with " ++ Bool.pick(String,recent,"--blockhash ","--nonce " ++ account ++ " --nonce-value ") ++ hash)
+    Store.publish(target, db, prefix ++ raw)
 
 def transfer_rows(pair: Batch.Rows & String) -> IO(B.Rows & String):
   (rows, csv) = pair
@@ -118,22 +156,22 @@ def save_batch(csv: String, db: U32, id: String) -> IO(Unit):
     case "": IO.pure(Unit, Unit{})
     case text: Csv.save(db, id, text, "")
 
+def native(rows: B.Rows, network: String, payer: B.Bytes, account: String, block: B.Bytes, b: H.Budget) -> IO(B.Bytes):
+  match rows:
+    case [M.Transfer{to,units}]: durable(network,payer,account,block,Durable.Sol{to,units},b)
+    case _: IO.die(B.Bytes,1,"A nonce requires one payment")
+
 def prepare(target: Store.Target, pair: B.Rows & String, +db: U32, +id: String, name: String, +network: String, +address: String,
-    +hash: String, +expiry: String, +cap: String, +b: H.Budget, port: String) -> IO(Unit):
+    +pin: Anchor, cap: String, +b: H.Budget, node: Core.Node) -> IO(Unit):
   (+rows, csv) = pair
+  Anchor{hash,_,+account} = pin
   do IO<Unit>:
-    payer : B.Bytes <- S.fixed(address, 32n)
-    block : B.Bytes <- S.fixed(hash, 32n)
-    +message : B.Bytes <- Input.accepted(B.Bytes, P.prepare("sol:" ++ network, payer, rows, block, b))
+    +payer : B.Bytes <- S.fixed(address, 32n)
+    +block : B.Bytes <- S.fixed(hash, 32n)
+    message : B.Bytes <- Bool.pick(Unit -> IO(B.Bytes), String.is_empty(account), _ => Input.accepted(B.Bytes, P.prepare("sol:" ++ network,payer,rows,block,b)), _ => native(rows,network,payer,account,block,b))(Unit{})
     amount : Word(64n) <- Input.require(Word(64n), B.total(rows), "SOL total overflow")
-    +node : Core.Node <- S.connect(network, port)
-    +encoded : String = D.base64_encode(message)
-    +raw : String = D.base64_encode(B.unsigned(message))
-    budget(db, node, address, encoded, Some{Int.U64{amount}}, cap, H.Existing{}, b)
-    simulate(db, node, raw)
-    live(node, hash, expiry)
     save_batch(csv, db, id)
-    save(target, db, id, name, network, address, hash, expiry, encoded, raw, cap)
+    save(target, db, node, id, name, network, address, pin, message, cap, Some{Int.U64{amount}}, H.Existing{}, b, False{})
 
 def stage(args: List<String>, +target: Store.Target) -> IO(Unit):
   match args:
@@ -144,11 +182,12 @@ def stage(args: List<String>, +target: Store.Target) -> IO(Unit):
         +db : U32 <- Store.payment(target, name, "sol-sync")
         +network : String <- Store.scalar(db, "SELECT network FROM profiles WHERE name=? AND chain='sol'", [name])
         +address : String <- Store.scalar(db, "SELECT address FROM profiles WHERE name=?", [name])
-        +expiry : String <- Store.scalar(db, "SELECT expiry FROM sol_accounts WHERE name=? AND hash=?", [name, hash])
+        +node : Core.Node <- S.connect(network,port)
+        pin : Anchor <- anchor(String.starts_with(hash,"nonce:"),db,node,name,network,address,id,recipient,hash)
         pair : B.Rows & String <- request(String.eq(recipient, "--batch"), recipient, value, network)
-        prepare(target, pair, db, id, name, network, address, hash, expiry, cap, b, port)
+        prepare(target, pair, db, id, name, network, address, pin, cap, b, node)
     case _:
-      IO.die(Unit, 2, "Expected NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")
+      IO.die(Unit, 2, "Expected NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP (BLOCKHASH | nonce:ID) [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")
 
 def run(args: List<String>, file: String) -> IO(Unit):
   stage(args, Store.Standalone{file})
