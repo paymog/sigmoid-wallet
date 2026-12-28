@@ -77,6 +77,8 @@ def operations(chain, kind):
             ops['allowance'] = 'evm-allowance'
             ops['approve'] = 'evm-approve'
             ops['saved-allowances'] = 'evm-allowances'
+            if chain == 'ethereum':
+                ops['mainnet-swap-quote'] = 'evm-swap-quote'
         ops['preview'] = 'evm-preview'
         ops['replace'] = 'evm-speed-up'
         ops['cancel'] = 'evm-cancel'

@@ -27,6 +27,7 @@ import ./wallet/restore.bend as Restore
 import ./wallet/bump.bend as Bump
 import ./wallet/evm.bend as Evm
 import ./wallet/evm-sync.bend as EvmSync
+import ./wallet/swap.bend as Swap
 import ./wallet/erc20.bend as ERC
 import ./wallet/allowances.bend as Allowances
 import ./wallet/token-pay.bend as TokenPay
@@ -56,6 +57,7 @@ def usage() -> String:
   "\nsigmoid-wallet --db FILE sol-nonce NAME PORT ID ADDRESS\nsigmoid-wallet --db FILE sol-nonce-show NAME ID\nsigmoid-wallet --db FILE sol-nonce-release PLAN\nsigmoid-wallet --db FILE sol-token-prepare NAME PORT PLAN ASSET OWNER UNITS FEE_CAP (BLOCKHASH | nonce:ID) [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]" ++
   "\nsigmoid-wallet --db FILE sol-prepare NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP (BLOCKHASH | nonce:ID) [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]\nCSV: address,amount,reference (SOL, up to 9 decimal places, 1232-byte transaction)" ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
+  "\nsigmoid-wallet --db FILE evm-swap-quote NAME PORT ID TOKEN_IN TOKEN_OUT FEE AMOUNT_IN BPS SECONDS\nEthereum mainnet only. Use contract addresses, fee per million, decimal base units, 0 to 500 basis points and 1 to 86400 seconds." ++
   "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities." ++
   "\nBase: GAS_BUDGET caps execution only. Keep twice the estimated data and operator fees available. The wallet checks again before sending. Confirmation means inclusion in a canonical block, not finality." ++
   "\nsigmoid-wallet --db FILE evm-prepare NAME PORT BATCH --batch FILE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nCSV: address,amount,reference (ETH or HYPE, up to 18 places, 128 payments, 24 KiB). Hex fees in wei. The budget covers all rows.\n" ++ EvmBatch.warning() ++
@@ -218,11 +220,12 @@ def nonce_command(+cmd: String) -> Maybe<&2, Nonce.Command>:
   other = Bool.pick(Maybe<&2, Nonce.Command>, String.eq(cmd, "sol-nonce-release"), Some{Nonce.Release{}}, show)
   Bool.pick(Maybe<&2, Nonce.Command>, String.eq(cmd, "sol-nonce"), Some{Nonce.Register{}}, other)
 
-def route(machine: Bool, nonce: Maybe<&2, Nonce.Command>, +cmd: String, args: List<String>, file: String) -> IO(Unit):
-  match machine nonce:
-    case True{} _: Handoff.run(cmd, file, args)
-    case _ Some{op}: Nonce.run(op, file, args)
-    case _ None{}:
+def route(machine: Bool, nonce: Maybe<&2, Nonce.Command>, swap: Bool, +cmd: String, args: List<String>, file: String) -> IO(Unit):
+  match machine nonce swap:
+    case True{} _ _: Handoff.run(cmd, file, args)
+    case _ Some{op} _: Nonce.run(op, file, args)
+    case _ _ True{}: Swap.run(file, args)
+    case _ None{} False{}:
       account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), cmd <> args, file, cmd)
 
 def node_flags(network: String, port: String, cookie: String) -> Bool:
@@ -234,7 +237,7 @@ def node_usage() -> IO(Unit):
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
-      route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan") || String.eq(cmd, "cosigners"), nonce_command(cmd), cmd, args, file)
+      route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan") || String.eq(cmd, "cosigners"), nonce_command(cmd), String.eq(cmd, "evm-swap-quote"), cmd, args, file)
     case True{}:
       match args:
         case name <> n <> network <> p <> port <> c <> cookie <> rest:

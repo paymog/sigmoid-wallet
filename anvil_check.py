@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import uniswap as uni
 
 from eth_abi import encode
 from eth_account import Account
@@ -262,6 +263,116 @@ class Anvil(Node):
         self.assertEqual(self.status(), txid + ' pending')
         self.rpc('evm_mine')
         return self.rpc('eth_getTransactionReceipt', txid)
+
+    def swap_args(self, name='offer', a=uni.A, b=uni.B, fee=uni.FEE, amount=10**12, bps=50, seconds=900, port=None):
+        return ('evm-swap-quote', 'alice', port or self.port, name, a, b, str(fee), str(amount), str(bps), str(seconds))
+
+    def quotes(self):
+        with sqlite3.connect(self.args[1]) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='swap_quotes'").fetchone():
+                return {}
+            db.row_factory = sqlite3.Row
+            return {row['id']: dict(row) for row in db.execute('SELECT * FROM swap_quotes')}
+
+    def test_swap_quote(self):
+        self.start('eth', 'mainnet', 1)
+        pool = uni.Pool(self.rpc, ETH)
+        for a, b, sa, sb, amount, bps in [(uni.A, uni.B, 6, 18, 1234567, 37), (uni.B, uni.A, 18, 6, 10**18, 500)]:
+            name = f'offer{bps}'
+            head = self.rpc('eth_getBlockByNumber', 'latest', False)
+            tag = dict(blockHash=head['hash'], requireCanonical=True)
+            seen = []
+
+            def record(method, *args):
+                if method in ('eth_call', 'eth_getCode'):
+                    seen.append((method, *args))
+                return dict(result=self.rpc(method, *args))
+
+            with proxy(record) as port:
+                output = self.ok(*self.swap_args(name, a, b, amount=amount, bps=bps, port=port)).decode()
+            self.assertTrue(all(state == tag for _, _, state in seen))
+            self.assertIn(('eth_call', dict(to=uni.FACTORY, data=pool.lookup(a, b)), tag), seen)
+            request = pool.quote(a, b, amount)
+            self.assertIn(('eth_call', dict(to=uni.QUOTER, data=request), tag), seen)
+            quote = int(pool.read(uni.QUOTER, request, head['number'])[:66], 16)
+            minimum = (quote * (10000 - bps) + 9999) // 10000
+            stamp = int(head['timestamp'], 16)
+            deadline = stamp + 900
+            row = self.quotes()[name]
+            self.assertEqual(row, dict(name='alice', id=name, domain='eth:mainnet', genesis=self.root,
+                                       block=head['hash'], height=str(int(head['number'], 16)), block_time=str(stamp),
+                                       account=ETH.lower(), token_in=a, token_out=b, decimals_in=str(sa), decimals_out=str(sb),
+                                       fee=str(uni.FEE), pool=pool.address, amount_in=str(amount), quote=str(quote),
+                                       bps=str(bps), minimum=str(minimum), deadline=str(deadline)))
+            for text in [f'You send exactly {amount} base units of {a}', f'You receive at least {minimum} base units of {b}',
+                         'or the swap fails', 'not checked against another market', 'Pool fee: 3000 per million',
+                         time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(deadline)), ETH.lower(), pool.address]:
+                self.assertIn(text, output)
+            self.assertIn(b'ID already used', self.refused(*self.swap_args(name, b, a, amount=amount, bps=bps)))
+            self.assertEqual(self.quotes()[name], row)
+            before = pool.balance(a), pool.balance(b)
+            pool.approve(a, uni.ROUTER, amount)
+            pool.send(uni.ROUTER, pool.swap(a, b, amount, minimum, deadline))
+            self.assertEqual((pool.balance(a), pool.balance(b)), (before[0] - amount, before[1] + quote))
+
+    def test_swap_refusals(self):
+        self.start('eth', 'mainnet', 1)
+        pool = uni.Pool(self.rpc, ETH)
+        for change in [dict(a=uni.B), dict(fee=42), dict(fee=500), dict(amount=0), dict(amount=2**256),
+                       dict(bps=501), dict(bps=-1), dict(bps='0.5'), dict(seconds=0), dict(seconds=86401)]:
+            self.refused(*self.swap_args(**change))
+        good = pool.read(uni.QUOTER, pool.quote(uni.A, uni.B, 10**12))
+        for bad in [good[:-2], good + '00', good[:-1] + 'z', '0x' + '00' * 32 + good[66:],
+                    good[:66] + '1' + good[67:], good[:130] + '1' + good[131:]]:
+            with proxy(lambda method, *args: dict(result=bad if method == 'eth_call' and args[0]['to'] == uni.QUOTER
+                                                   else self.rpc(method, *args))) as port:
+                self.assertIn(b'quote', self.refused(*self.swap_args(port=port)))
+        for target in [uni.A, uni.B, uni.FACTORY, uni.QUOTER, uni.ROUTER, pool.address]:
+            with proxy(lambda method, *args: dict(result='0x' if method == 'eth_getCode' and args[0] == target
+                                                   else self.rpc(method, *args))) as port:
+                self.assertIn(b'No contract code', self.refused(*self.swap_args(port=port)))
+
+        for target, error in [(uni.ROUTER, b'router factory'), (pool.address, b'pool tokens')]:
+            with proxy(lambda method, *args: dict(result='0x' + '00' * 32 if method == 'eth_call' and args[0]['to'] == target
+                                                   else self.rpc(method, *args))) as port:
+                self.assertIn(error, self.refused(*self.swap_args(port=port)))
+
+        def changed(method, *args):
+            value = self.rpc(method, *args)
+            if method == 'eth_call' and args[0]['to'] == uni.QUOTER:
+                self.rpc('evm_mine')
+            return dict(result=value)
+
+        with proxy(changed) as port:
+            self.assertIn(b'block changed', self.refused(*self.swap_args(port=port)))
+        with proxy(lambda method, *args: dict(result='0x2' if method == 'eth_chainId' else self.rpc(method, *args))) as port:
+            self.assertIn(b'chain ID', self.refused(*self.swap_args(port=port)))
+
+        def stale(method, *args):
+            value = self.rpc(method, *args)
+            if method == 'eth_getBlockByNumber' and args[0] == 'latest':
+                value['timestamp'] = hex(int(time.time()) - 301)
+            return dict(result=value)
+
+        with proxy(stale) as port:
+            self.assertIn(b'Stale', self.refused(*self.swap_args(port=port)))
+        self.assertEqual(self.quotes(), {})
+        for quote, bps in [(1, 1), (2**256 - 1, 0), (2**256 - 1, 499)]:
+            raw = f'0x{quote:064x}' + good[66:]
+            with proxy(lambda method, *args: dict(result=raw if method == 'eth_call' and args[0]['to'] == uni.QUOTER
+                                                   else self.rpc(method, *args))) as port:
+                self.ok(*self.swap_args(str(bps), bps=bps, port=port))
+            self.assertEqual(int(self.quotes()[str(bps)]['minimum']), (quote * (10000 - bps) + 9999) // 10000)
+
+    def test_swap_networks(self):
+        self.start('eth', 'sepolia', 11155111)
+        for chain, net in [('eth', 'sepolia'), ('base', 'mainnet'), ('hype', 'mainnet')]:
+            if chain != 'eth':
+                self.ok('create', chain, chain, '--network', net, ETH, '--path', PATH)
+            args = list(self.swap_args())
+            args[1] = 'alice' if chain == 'eth' else chain
+            self.assertIn(b'Ethereum mainnet', self.refused(*args))
+        self.assertEqual(self.quotes(), {})
 
     def test_hyper_deposit(self):
         self.start('hype', 'testnet', 998)
