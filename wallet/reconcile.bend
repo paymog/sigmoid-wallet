@@ -5,6 +5,7 @@ import ../sol/policy.bend as S
 import ../sol/shape.bend as H
 import ../sol/message.bend as M
 import ./batch.bend as B
+import ./evm-reconcile.bend as Evm
 import ./identity.bend as Identity
 import ./plan.bend as Plan
 import ./result.bend as R
@@ -114,13 +115,18 @@ def show(+db: U32, +id: String, +saved: Plan.Saved, +csv: String) -> IO(String):
   Bool.pick(Unit -> IO(String), String.eq(family, "solana"),
     _ => solana(db, id, network, state, payer, hash, encoded, csv), _ => bitcoin(db, id, saved, csv))(Unit{})
 
-def read(+db: U32, +id: String) -> IO(String):
+def single(+db: U32, +id: String, csv: String) -> IO(String):
   do IO<String>:
     saved : Plan.Saved <- Plan.load(db, "reconcile", id)
+    show(db, id, saved, csv)
+
+def read(+db: U32, +id: String) -> IO(String):
+  do IO<String>:
     exists : Bool <- R.present(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, "reconcile", "batches", "plan=?", [id])
     R.require(exists, "reconcile", "not_found", "No batch for this plan")
-    csv : String <- R.scalar(db, "reconcile", "SELECT csv FROM batches WHERE plan=? AND length(CAST(csv AS BLOB))<=24576", [id])
-    show(db, id, saved, csv)
+    +csv : String <- R.scalar(db, "reconcile", "SELECT csv FROM batches WHERE plan=? AND length(CAST(csv AS BLOB))<=24576", [id])
+    evm : Bool <- R.present(~(handle => cmd => sql => args => R.scalar(handle, cmd, sql, args)), db, "reconcile", "evm_batches", "id=?", [id])
+    Bool.pick(Unit -> IO(String), evm, _ => Evm.read(db, id, csv), _ => single(db, id, csv))(Unit{})
 
 def run(file: String, +id: String) -> IO(Unit):
   do IO<Unit>:

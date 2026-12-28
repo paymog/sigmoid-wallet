@@ -34,14 +34,14 @@ def btc_path(m: Maybe<&2, Bool>, kind: String) -> Bool:
     case None{}:
       False{}
 
-def path_ok(chain: String, network: String, kind: String, steps: List<&2, Bip.Step>) -> Bool:
-  match chain:
-    case "btc":
+def path_ok(btc: Bool, sol: Bool, chain: String, network: String, kind: String, steps: List<&2, Bip.Step>) -> Bool:
+  match btc sol:
+    case True{} _:
       net = Bool.pick(Addr.Network, String.eq(network, "mainnet"), Addr.Main{}, Addr.Signet{})
       btc_path(Btc.kind(steps, False{}, net), kind)
-    case "sol":
+    case _ True{}:
       sol_path(steps)
-    case _:
+    case _ _:
       Evm.valid(steps)
 
 def save(file: String, +name: String, +account: Account.Account, +path: String) -> IO(Unit):
@@ -50,7 +50,7 @@ def save(file: String, +name: String, +account: Account.Account, +path: String) 
     Input.check(Nat.is_lt(0n, String.length(name)) && Nat.is_le(String.length(name), 32n) && name_ok(name), "Use 1-32 letters, digits, underscores or hyphens for a profile name")
     Input.bound_path(path)
     +steps : List<&2, Bip.Step> <- Input.require(List<&2, Bip.Step>, Bip.path.read(path), "Invalid derivation path")
-    Input.check(String.eq(path, Bip.path.show(steps)) && path_ok(chain, net, kind, steps), "Path does not match the account type and network")
+    Input.check(String.eq(path, Bip.path.show(steps)) && path_ok(String.eq(chain, "btc"), String.eq(chain, "sol"), chain, net, kind, steps), "Path does not match the account type and network")
     +db : U32 <- Store.open(file)
     Store.execute(db, "INSERT INTO profiles(name,chain,network,address,path) VALUES(?,?,?,?,?)", Snapshot.profile(name, account, path))
     Store.finish(db)

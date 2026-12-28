@@ -131,10 +131,10 @@ def lamports(db: U32, list: String, index: String, absent: Bool) -> IO(Maybe<&2,
     raw : String <- Store.scalar(db, "SELECT CASE WHEN a='null' THEN ?3 ELSE coalesce(a->'lamports','') END FROM (SELECT ?1->('$['||?2||']') a)", [list, index, Bool.pick(String, absent, "0", "")])
     return amount(raw)
 
-def decode_token(raw: String, mint: String, owner: String, absent: Bool) -> Maybe<&2, Int.U64>:
-  match raw:
-    case "null": Bool.pick(Maybe<&2, Int.U64>, absent, amount("0"), None{})
-    case _:
+def decode_token(missing: Bool, raw: String, mint: String, owner: String, absent: Bool) -> Maybe<&2, Int.U64>:
+  match missing:
+    case True{}: Bool.pick(Maybe<&2, Int.U64>, absent, amount("0"), None{})
+    case False{}:
       do Maybe<&2, Int.U64>:
         +bytes : B.Bytes <- D.base64(raw)
         state : Nat <- List.get(&2, Nat, bytes, 108n)
@@ -144,8 +144,8 @@ def decode_token(raw: String, mint: String, owner: String, absent: Bool) -> Mayb
 
 def tokens(db: U32, list: String, index: String, mint: String, owner: String, absent: Bool) -> IO(Maybe<&2, Int.U64>):
   do IO<Maybe<&2, Int.U64>>:
-    raw : String <- Store.scalar(db, "SELECT CASE WHEN a='null' THEN 'null' WHEN a->'owner'=json_quote(?3) AND a->'space'='165' AND json_array_length(a,'$.data')=2 AND a->>'$.data[1]'='base64' AND json_type(a,'$.data[0]')='text' AND length(a->'$.data[0]')=222 THEN a->>'$.data[0]' ELSE '' END FROM (SELECT ?1->('$['||?2||']') a)", [list, index, Asset.program()])
-    return decode_token(raw, mint, owner, absent)
+    +raw : String <- Store.scalar(db, "SELECT CASE WHEN a='null' THEN 'null' WHEN a->'owner'=json_quote(?3) AND a->'space'='165' AND json_array_length(a,'$.data')=2 AND a->>'$.data[1]'='base64' AND json_type(a,'$.data[0]')='text' AND length(a->'$.data[0]')=222 THEN a->>'$.data[0]' ELSE '' END FROM (SELECT ?1->('$['||?2||']') a)", [list, index, Asset.program()])
+    return decode_token(String.eq(raw, "null"), raw, mint, owner, absent)
 
 # Simulation reports a final balance per account, including all repeated transfers.
 def credit(rows: B.Rows, +dest: B.Bytes) -> Int.U64:

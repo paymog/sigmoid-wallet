@@ -45,18 +45,12 @@ def quantity(xs: I.Octets) -> String:
 def gas_bytes(gas: Nat) -> I.Octets:
   Wire.trim_zero(A.octets(4n, Int.Int.bits(32n, gas), []))
 
-# A 256-bit price times a 25-bit limit can exceed 256 bits.
-def max_fee(gas: Nat, price: I.Octets) -> String:
-  w = A.from_le(36n, List.reverse(&2, Nat, price))
-  fee = Word.mul(288n, w, Int.Int.bits(288n, gas))
-  Amount.decimal(A.octets(36n, fee, []))
-
 def check_budget(ok: Bool, +gas: Nat, price: I.Octets, amount: I.Octets, limit: I.Octets) -> IO(Unit):
   match ok amount:
     case True{} _: IO.pure(Unit, Unit{})
     case False{} Nil{}: IO.die(Unit, 1, "Zero payment value")
     case False{} _:
-      IO.die(Unit, 1, "Gas budget exceeded: " ++ Nat.show(gas) ++ " gas needs a maximum fee of " ++ max_fee(gas, price) ++ " wei; budget " ++ Amount.decimal(limit) ++ " wei")
+      IO.die(Unit, 1, "Gas budget exceeded: " ++ Nat.show(gas) ++ " gas needs a maximum fee of " ++ Budget.max_fee(gas, price) ++ " wei; budget " ++ Amount.decimal(limit) ++ " wei")
 
 def require_budget(+gas: Nat, +price: I.Octets, +amount: I.Octets, +limit: I.Octets) -> IO(Unit):
   check_budget(Budget.permitted(gas, price, amount, limit), gas, price, amount, limit)
@@ -95,11 +89,15 @@ def native(node: Core.Node, state: Domain.Tag, call: Call, +gas: I.Octets) -> IO
     reply : Json.Val <- simulate(node, state, call, gas)
     empty(reply, "Unexpected simulation output at gas limit " ++ Amount.decimal(gas))
 
-def save(+db: U32, net: I.Network, +id: String, name: String, root: String, +sender: String, +expected: String, block: String, unsigned: String, limit: I.Octets) -> IO(Unit):
+def insert(+db: U32, net: I.Network, +id: String, name: String, root: String, +sender: String, +expected: String, block: String, unsigned: String, limit: String) -> IO(Unit):
   do IO<Unit>:
     +chain : String = Reserve.chain(net)
     Reserve.original(db, chain, sender, expected, id)
-    Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind,fee_cap) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?1,'original',?9)", [id, name, root, sender, expected, block, unsigned, chain, Amount.decimal(limit)])
+    Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind,fee_cap) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?1,'original',?9)", [id, name, root, sender, expected, block, unsigned, chain, limit])
+
+def save(+db: U32, net: I.Network, id: String, name: String, root: String, sender: String, expected: String, block: String, unsigned: String, limit: I.Octets) -> IO(Unit):
+  do IO<Unit>:
+    insert(db, net, id, name, root, sender, expected, block, unsigned, Amount.decimal(limit))
     Store.finish(db)
 
 def code_check(depositing: Bool, code: Json.Val) -> IO(Unit):

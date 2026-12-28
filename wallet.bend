@@ -31,6 +31,7 @@ import ./wallet/erc20.bend as ERC
 import ./wallet/allowances.bend as Allowances
 import ./wallet/token-pay.bend as TokenPay
 import ./wallet/evm-pay.bend as EvmPay
+import ./wallet/evm-prepare-batch.bend as EvmBatch
 import ./wallet/evm-preview.bend as EvmPreview
 import ./wallet/evm-speed-up.bend as Speed
 import ./wallet/evm-submit.bend as EvmSubmit
@@ -52,6 +53,7 @@ def usage() -> String:
   "\nsigmoid-wallet --db FILE sol-prepare NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]\nCSV: address,amount,reference (SOL, up to 9 decimal places, 1232-byte transaction)" ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
   "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities." ++
+  "\nsigmoid-wallet --db FILE evm-prepare NAME PORT BATCH --batch FILE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nCSV: address,amount,reference (ETH or HYPE, up to 18 places, 128 payments, 24 KiB). Hex fees in wei. The budget covers all rows.\n" ++ EvmBatch.warning() ++
   "\nsigmoid-wallet --db FILE evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET" ++
   "\nsigmoid-wallet --db FILE evm-cancel ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nBoth commands support pending allowance changes. Balance previews do not."
 
@@ -184,7 +186,7 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
         case Con{"hyper-deposit", rest}:
           EvmPay.deposit(rest, file)
         case Con{"evm-prepare", rest}:
-          EvmPay.run(False{}, rest, file)
+          EvmBatch.dispatch(rest, file)
         case ["evm-preview", id, port]:
           EvmPreview.run(file, id, port)
         case Con{"evm-speed-up", rest}:
@@ -209,23 +211,32 @@ def route(machine: Bool, +cmd: String, args: List<String>, file: String) -> IO(U
     case False{}:
       account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), cmd <> args, file, cmd)
 
+def node_flags(network: String, port: String, cookie: String) -> Bool:
+  String.eq(network, "--network") && String.eq(port, "--port") && String.eq(cookie, "--cookie")
+
+def node_usage() -> IO(Unit):
+  IO.die(Unit, 2, "Expected NAME --network NETWORK --port PORT --cookie FILE")
+
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
       route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan") || String.eq(cmd, "cosigners"), cmd, args, file)
     case True{}:
       match args:
-        case name <> "--network" <> network <> "--port" <> port <> "--cookie" <> cookie <> rest:
-          bitcoin(cmd, rest, file, name, network, port, cookie)
+        case name <> n <> network <> p <> port <> c <> cookie <> rest:
+          Bool.pick(Unit -> IO(Unit), node_flags(n, p, c),
+            _ => bitcoin(cmd, rest, file, name, network, port, cookie), _ => node_usage())(Unit{})
         case _:
-          IO.die(Unit, 2, "Expected NAME --network NETWORK --port PORT --cookie FILE")
+          node_usage()
 
 def node(args: List<String>) -> IO(Unit):
   match args:
-    case ["fees", "--network", network, "--port", port, "--cookie", cookie, mode, value]:
-      Quote.run(network, port, cookie, mode, value)
-    case ["check", "--network", network, "--port", port, "--cookie", cookie]:
-      Core.check(network, port, cookie)
+    case [cmd, n, network, p, port, c, cookie, mode, value]:
+      Bool.pick(Unit -> IO(Unit), String.eq(cmd, "fees") && node_flags(n, p, c),
+        _ => Quote.run(network, port, cookie, mode, value), _ => IO.die(Unit, 2, usage()))(Unit{})
+    case [cmd, n, network, p, port, c, cookie]:
+      Bool.pick(Unit -> IO(Unit), String.eq(cmd, "check") && node_flags(n, p, c),
+        _ => Core.check(network, port, cookie), _ => IO.die(Unit, 2, usage()))(Unit{})
     case _:
       IO.die(Unit, 2, usage())
 

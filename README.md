@@ -186,7 +186,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `balance NAME` | Bitcoin `spendable` in satoshis. Bitcoin observations give the checkpoint `hash`. Coverage is for the synced descriptor scan, with its birthday and gap limit. |
 | `history NAME`, `utxos NAME` | Bitcoin `outputs`: `txid`, `vout`, `sats`, `address`, `depth`, `state` and nullable `spender`. `utxos` excludes spent outputs. If the database has transaction tracking, `history` also lists `unsettled` tracked transactions without confirmations. Each has the fields of `status` below. A transaction can also have an output. Do not add these records to the balance. |
 | `status NAME TXID` | Bitcoin `txid`, `state`, `depth`, `in_pool` and nullable `rival`. |
-| `reconcile PLAN` | Bitcoin or SOL batch rows checked against the saved transaction, with `total`, `fee` and `cap` in satoshis or lamports and the saved payment `state`. |
+| `reconcile PLAN` | Bitcoin or SOL rows checked against one saved transaction, with `total`, `fee` and `cap` in satoshis or lamports. ETH and HYPE rows checked against separate plans, with nonces, saved states and totals in wei. |
 | `evm-show NAME` | `balance` and `base_fee` in wei, `pending_nonce`, `genesis`, observation `height` and `hash`, and top-level `history` with `height`, `txid`, `sender`, nullable `recipient` and `wei`. |
 | `sol-show NAME` | `balance` in lamports, the balance `slot` (`null` for an older snapshot), observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
 | `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint`, `account` and the token balance `slot` (`null` for an older snapshot). Neither records token history. |
@@ -725,6 +725,18 @@ For native and ERC-20 payments, the wallet asks the node to estimate gas. It use
 ```sh
 ./sigmoid-wallet --db public.db evm-prepare alice 8545 rent "$TO" 0xde0b6b3a7640000 0x77359400 0x6fc23ac00 0x23cfb4e356000
 ```
+
+For several native payments, use the Bitcoin batch CSV format above (`address,amount,reference`, up to 128 rows and 24 KiB). Enter positive amounts in ETH or HYPE with up to 18 decimal places. Repeated addresses and amounts need distinct nonempty references. References stay local. Use a batch name of up to 60 letters, digits, hyphens or underscores.
+
+```sh
+./sigmoid-wallet --db public.db evm-prepare alice 8545 payroll --batch payments.csv 0x77359400 0x6fc23ac00 0x10000000000000
+./sigmoid-view --db public.db reconcile payroll
+./sigmoid-view --db public.db plan payroll-1
+```
+
+The last number caps the sum of maximum fees in wei. The wallet saves all plans and reserves consecutive nonces together, or saves nothing. Each plan has its own fee limit. **This is not atomic on chain.** Earlier payments can land while later ones do not. A missing nonce blocks later payments. Review, approve and submit `payroll-1`, `payroll-2` and so on separately, in order. Ethereum requires the next pending nonce. On HyperEVM, wait for the previous transaction to be mined.
+
+To resume, run `evm-status PLAN PORT` for each attempted payment, then `reconcile payroll`. Retry the same signed transaction if missing, or use `evm-speed-up` or `evm-cancel` on its original plan. Do not prepare a new batch to retry. `reconcile` reads saved states, not the node. It reports requested, confirmed, pending (including unsent or uncertain) and failed (including cancelled) amounts in wei. `fee` and `cap` describe the original batch. Replacements need their own fee approval and can cost more.
 
 For a `hype` profile, use `hyper-deposit NAME PORT PLAN VALUE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` to [move HYPE to HyperCore](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm/hypercore-less-than-greater-than-hyperevm-transfers). Use the same hex quantities. The wallet sets the destination to `0x2222222222222222222222222222222222222222` and requires contract code there. `evm-prepare` refuses this address on HyperEVM. Other native recipients must have no code.
 

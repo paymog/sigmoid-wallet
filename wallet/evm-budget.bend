@@ -1,5 +1,14 @@
 import Base
 import ../evm/intent.bend as I
+import ../amount-word.bend as A
+import ../amount.bend as Amount
+import bend-kit-int@0.2.0.0/int.bend as Int
+
+# Even 128 gas limits of 2^24 times a 256-bit price fit in 288 bits.
+def max_fee(gas: Nat, price: I.Octets) -> String:
+  w = A.from_le(36n, List.reverse(&2, Nat, price))
+  fee = Word.mul(288n, w, Int.Int.bits(288n, gas))
+  Amount.decimal(A.octets(36n, fee, []))
 
 def gas_cap() -> Nat:
   16777216n
