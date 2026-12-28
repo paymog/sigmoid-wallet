@@ -6,6 +6,7 @@ import ./evm-pay.bend as Pay
 import ./erc20.bend as Asset
 import ../evm/intent.bend as I
 import ../evm/typed-json.bend as J
+import ../evm/typed.bend as T
 import ../evm/typed-schema.bend as Schema
 import ../evm/vote.bend as V
 import ../amount.bend as Amount
@@ -17,7 +18,7 @@ import bend-kit-json@0.7.3.3/json.bend as Json
 
 type Request is Data:
   Send{intent: C.Intent}
-  Ballot{text: String, governor: I.Octets, lines: V.Lines}
+  Ballot{text: String, governor: I.Octets, lines: V.Lines, document: T.Document}
 
 def hex(b: I.Octets) -> String: "0x" ++ D.hex_encode(b)
 
@@ -30,7 +31,7 @@ def fields(payment: C.Payment) -> String:
 def describe(r: Request) -> String:
   match r:
     case Send{C.Intent{_,_,p}}: fields(p) ++ "\nThe application's fees, gas and nonce are not used."
-    case Ballot{_,_,lines}: "Unverified governor. Check the address independently.\n" ++ String.join(lines,"\n")
+    case Ballot{_,_,lines,_}: "Unverified governor. Check the address independently.\n" ++ String.join(lines,"\n")
 
 def address(s: String) -> IO(I.Octets):
   do IO<I.Octets>:
@@ -50,25 +51,6 @@ def ignored(+db: U32,+tx: String,keys: List<String>) -> IO(Unit):
         narrow : Bool = String.eq(key,"nonce") || String.eq(key,"gas")
         L.check(Bool.not(narrow) || Nat.is_le(List.length(&2,Nat,bytes),8n),"Invalid nonce or gas limit")
         ignored(db,tx,rest)
-
-def transaction(+db: U32,+net: I.Network,s: String,+tx: String) -> IO(Request):
-  do IO<Request>:
-    valid : String <- L.sql(db,"SELECT json_type(?1)='object' AND NOT EXISTS(SELECT 1 FROM json_each(?1) WHERE type<>'text' OR key NOT IN " ++
-      "('from','to','value','data','chainId','gas','gasPrice','nonce','maxFeePerGas','maxPriorityFeePerGas')) AND json_type(?1,'$.to') IS 'text'",[tx])
-    L.check(String.eq(valid,"1"),"Expected a destination and supported transaction fields only")
-    chain : String <- option(db,tx,"chainId",Pay.quantity(I.chain(net)))
-    id : I.Octets <- Pay.number(chain)
-    L.check(I.equal_bytes(id,I.chain(net)),"Wrong transaction chain ID")
-    ignored(db,tx,["gas","gasPrice","nonce","maxFeePerGas","maxPriorityFeePerGas"])
-    to : String <- L.get(db,tx,"to")
-    target : I.Octets <- address(to)
-    value : String <- option(db,tx,"value","0x0")
-    v : I.Octets <- Pay.number(value)
-    +data : String <- option(db,tx,"data","0x")
-    L.check(Nat.is_le(String.length(data),138n),"Oversized calldata")
-    bytes : I.Octets <- Input.require(I.Octets,J.hex(data),"Invalid calldata")
-    intent : C.Intent <- Input.require(C.Intent,C.normalize(C.Call{net,s,target,v,bytes}),"Expected a native send or a zero-value ERC-20 transfer or bounded approval")
-    return Send{intent}
 
 def checksum(s: String,h: String) -> String:
   match s h:
@@ -100,14 +82,39 @@ def pin(contract: String) -> IO(I.Octets):
     a : J.Atomic <- Input.require(J.Atomic,J.scalar(Schema.Address{},J.Str{contract}),"Invalid governor address")
     pinned(a)
 
+def checked_address(+s: String) -> IO(I.Octets):
+  +digits = String.drop(s,2n)
+  pin(Bool.pick(String,String.eq(digits,String.to_upper(digits)),D.hex_text(s),s))
+
+def transaction(+db: U32,+net: I.Network,s: String,+tx: String) -> IO(Request):
+  do IO<Request>:
+    valid : String <- L.sql(db,"SELECT json_type(?1)='object' AND NOT EXISTS(SELECT 1 FROM json_each(?1) WHERE type<>'text' OR key NOT IN " ++
+      "('from','to','value','data','chainId','gas','gasPrice','nonce','maxFeePerGas','maxPriorityFeePerGas')) AND json_type(?1,'$.to') IS 'text'",[tx])
+    L.check(String.eq(valid,"1"),"Expected a destination and supported transaction fields only")
+    chain : String <- option(db,tx,"chainId",Pay.quantity(I.chain(net)))
+    id : I.Octets <- Pay.number(chain)
+    L.check(I.equal_bytes(id,I.chain(net)),"Wrong transaction chain ID")
+    ignored(db,tx,["gas","gasPrice","nonce","maxFeePerGas","maxPriorityFeePerGas"])
+    sender : String <- L.get(db,tx,"from")
+    to : String <- L.get(db,tx,"to")
+    _ : I.Octets <- checked_address(sender)
+    target : I.Octets <- checked_address(to)
+    value : String <- option(db,tx,"value","0x0")
+    v : I.Octets <- Pay.number(value)
+    +data : String <- option(db,tx,"data","0x")
+    L.check(Nat.is_le(String.length(data),138n),"Oversized calldata")
+    bytes : I.Octets <- Input.require(I.Octets,J.hex(data),"Invalid calldata")
+    intent : C.Intent <- Input.require(C.Intent,C.normalize(C.Call{net,s,target,v,bytes}),"Expected a native send or a zero-value ERC-20 transfer or bounded approval")
+    return Send{intent}
+
 def ballot(+net: I.Network,s: String,text: String,contract: String,candidate: J.Candidate) -> IO(Request):
-  J.Candidate{doc,xs} = candidate
+  J.Candidate{+doc,xs} = candidate
   do IO<Request>:
     checks(xs)
     +governor : I.Octets <- address(contract)
     +signer : I.Octets <- address(s)
     vote : V.Vote <- Input.require(V.Vote,V.decide(doc,net,governor,signer),"Expected a Governor ballot for this network and voter")
-    return Ballot{text,governor,V.lines(net,governor,signer,vote)}
+    return Ballot{text,governor,V.lines(net,governor,signer,vote),doc}
 
 def parse(+db: U32,method: String,net: I.Network,s: String,+doc: String) -> IO(Request):
   match method:

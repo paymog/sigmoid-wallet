@@ -110,15 +110,19 @@ def confirmed(+db: U32,pair: WS.Conn & String) -> IO(WS.Conn):
     check(String.eq(ok,"1"),"Relay did not confirm publication")
     return c
 
-def publish(+db: U32,c: WS.Conn,topic: String,secret: String,body: String,tag: String,+expiry: U32) -> IO(WS.Conn):
+def encrypted(+db: U32,c: WS.Conn,topic: String,msg: String,tag: String,+expiry: U32) -> IO(WS.Conn):
   do IO<WS.Conn>:
-    msg : String <- K.seal(secret,body)
     +t : U32 <- now(db)
     check(U32.is_lt(t,expiry),"Expired")
     +ttl : U32 = U32.sub(expiry,t)
     next : WS.Conn <- send(c,rpc("1","irn_publish","{\"topic\":" ++ R.quote(topic) ++ ",\"message\":" ++ R.quote(msg) ++ ",\"ttl\":" ++ U32.show(Bool.pick(U32,U32.is_lt(ttl,300),ttl,300)) ++ ",\"tag\":" ++ tag ++ ",\"prompt\":false}"))
     pair : WS.Conn & String <- read(next,5000)
     confirmed(db,pair)
+
+def publish(+db: U32,c: WS.Conn,topic: String,secret: String,body: String,tag: String,+expiry: U32) -> IO(WS.Conn):
+  do IO<WS.Conn>:
+    msg : String <- K.seal(secret,body)
+    encrypted(db,c,topic,msg,tag,expiry)
 
 type Watch is Data:
   Watch{db: U32, topic: String, secret: String, pairing: Bool, start: U32, limit: U32}

@@ -197,7 +197,7 @@ def check(data):
         if entry == 'wallet':
             wallet, offered = available, listed
         elif entry == 'connect':
-            require(listed == available == {'pair', 'approve', 'reject', 'list', 'listen', 'requests', 'prepare', 'revoke'},
+            require(listed == available == {'pair', 'approve', 'reject', 'list', 'listen', 'requests', 'prepare', 'answer', 'vote', 'refuse', 'resend', 'revoke'},
                     interface, 'wrong WalletConnect commands')
         elif entry == 'view':
             require(listed == available, interface, f'missing commands: {available - listed}')

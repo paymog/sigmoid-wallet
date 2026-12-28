@@ -16,13 +16,15 @@ The [checker](.github/check-capabilities.py) compares network pairs with the wal
 
 **P** [Request laws](wallet/connect-call-proof.bend): `same_call` covers every decoded call. Rebuilding the normalized intent gives exactly the requested network, sender, destination, value and calldata for native sends and supported ERC-20 calls, and no intent otherwise. `unsigned_bytes` compares the wallet's unsigned encoding with the request's fields and data for every local nonce, fee pair and gas limit. The connector checks the saved bytes before committing.
 
-**T** [Loopback tests](test_connect.py) exercise the pinned SignClient, Anvil and an independent Python peer. They check login, encrypted pairing, the serialized namespace, revocation, refusals, atomic replay protection, changed requests, one plan per request, offline signing and local submission. Ballot files round-trip through offline review. JSON and hex parsing, SQL, time sampling, key exchange and relay IO are tested, not proved. The [closed build](release/connect.sh) and [import test](test_results.py) exclude mnemonic and wallet signing code.
+**P** [Reply history](wallet/connect-reply-proof.bend): for every event list, topic, request number and pair of deadlines, the send decision returns exactly the first encrypted answer or refusal chosen after admission on that topic. No answer is possible before that choice or after confirmation, revocation, disconnect or either expiry. An unknown attempt preserves the same bytes.
 
-**A** Trust the local profile, clock, operating system, private directory, SQLite, entropy, libsodium, OpenSSL and TLS certificate checks. A relay can observe topics and timing and can delay or drop messages, including revocations. Application metadata is not verified.
+**T** [Loopback tests](test_connect.py) exercise the pinned SignClient, Anvil and an independent Python peer. They check login, encrypted pairing, the serialized namespace, revocation, refusals, atomic replay protection, changed requests, one plan per request, offline signing and local submission. The client receives a transaction hash, a vote verified with eth-account and a user rejection. Tests cover mixed-case addresses, changed ballots, wrong signers, high-S signatures, duplicate IDs on different topics, lost acknowledgments, restart and closure during connection. JSON and hex parsing, SQL, time sampling, key exchange and relay IO are tested, not proved. The [closed build](release/connect.sh) and [import test](test_results.py) exclude mnemonic and wallet signing code.
+
+**A** Trust the wallet’s saved attempts, the node, libsecp256k1, the local profile, clock, operating system, private directory, SQLite, entropy, libsodium, OpenSSL and TLS certificate checks. A relay can observe topics and timing and can delay or drop messages, including revocations. Application metadata is not verified.
 
 **A** The user checks the governor independently. The stored digest detects inconsistent edits, not an attacker who controls the local files and can replace both a request and its digest.
 
-**?** The public relay has not been tested. The connector does not sign or answer requests.
+**?** The public relay has not been tested. The connector cannot detect a disconnect that the relay has not delivered or tell whether the application received a publication.
 
 ## Local agent access
 
