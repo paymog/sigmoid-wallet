@@ -748,6 +748,8 @@ class Anvil(Node):
         self.assertEqual(review['allowance']['spender'], spender)
         self.assertEqual(review['allowance']['target'], str(units))
         self.assertEqual(review['allowance']['asset']['id'], TO)
+        for key, field in zip(('nonce', 'priority', 'price', 'gas'), fields[1:5]):
+            self.assertEqual(review['allowance'][key], str(int.from_bytes(field, 'big')))
         self.assertEqual(review['outputs'], [])
         signed = invoke([chain, 'sign', '--network', net], payload.encode())
         self.assertEqual(signed.returncode, 0, signed.stderr)

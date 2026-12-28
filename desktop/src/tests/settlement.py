@@ -8,9 +8,11 @@ import socket
 import subprocess
 import sys
 
+from eth_abi import encode
+from eth_utils import keccak
 from solders.transaction import Transaction
 
-from anvil_check import Anvil, TO, proxy
+from anvil_check import Anvil, ETH, TO, proxy
 from check import BINARY, command
 from hyper_check import Hyper
 from sol_check import Solana
@@ -101,11 +103,28 @@ def replay(stack):
         node = Anvil()
         stack.callback(node.doCleanups)
         node.start('eth', 'sepolia', 11155111)
-        node.ok(*node.prepare(value=100000))
+        if scenario == 'allowances':
+            node.approval_token()
+            node.ok('evm-allowance', 'alice', node.port, 'usd', TO, '0x' + '11' * 20)
+            for byte, amount in [('ab', 1234567), ('cd', 2**256 - 1)]:
+                slot = keccak(encode(['address', 'address'], [ETH, '0x' + byte * 20]))
+                node.rpc('anvil_setStorageAt', TO, '0x' + slot.hex(), f'0x{amount:064x}')
+            node.approval_token()
+        elif scenario in ('grant', 'noop'):
+            node.approval_token('noop' if scenario == 'noop' else 'write')
+            node.ok(*node.approve('grant', 1234567))
+        else:
+            node.ok(*node.prepare(value=100000))
         snapshot = node.rpc('evm_snapshot')
+
+        evidence = ''
 
         def forward(method, *args):
             value = node.rpc(method, *args)
+            if evidence == 'unknown' and method == 'eth_call':
+                value = '0x'
+            if evidence == 'failed' and method == 'eth_getTransactionReceipt':
+                value['status'] = '0x0'
             if method == 'eth_sendRawTransaction':
                 sent.append(value)
                 if scenario == 'lost' and len(sent) == 1:
@@ -122,6 +141,8 @@ def replay(stack):
             case 'fail':
                 node.rpc('anvil_setCode', TO, '0x60006000fd')
                 node.rpc('evm_mine')
+            case 'unknown' | 'failed':
+                evidence = line.strip()
             case 'reorg':
                 assert node.rpc('evm_revert', snapshot)
                 node.rpc('anvil_dropAllTransactions')

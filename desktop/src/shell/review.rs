@@ -2,6 +2,7 @@ use super::*;
 use crate::backend::{BalanceAsset, Review};
 use balances::{amount, label, native};
 use std::time::{SystemTime, UNIX_EPOCH};
+mod allowances;
 mod exchange;
 use exchange::Exchange;
 mod submit;
@@ -10,6 +11,7 @@ use submit::Status;
 
 pub(super) enum View {
     Loading,
+    Allowances(allowances::Allowances),
     Plans(Vec<PaymentRow>),
     Status(Box<Status>),
     Payment(String, Box<Review>, Box<Exchange>),
@@ -116,7 +118,7 @@ fn simulation(
     settings: Option<&Settings>,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
-    let preview = &r.preview;
+    let preview = r.preview.as_ref().unwrap();
     let mut section = div()
         .flex()
         .flex_col()
@@ -261,6 +263,10 @@ impl View {
         let mut title = format!("Payments · {}", p.name);
         match self {
             Self::Loading => body = body.child(Spinner::new()),
+            Self::Allowances(view) => {
+                title = format!("Allowances · {} · {}", p.name, network_name(p, Family::Evm));
+                body = body.child(view.render(&settings[&(p.name.clone(), Family::Evm)], cx));
+            }
             Self::Refused(e) => {
                 body = body.child(
                     div()
@@ -362,6 +368,31 @@ impl View {
                     body = body.child(exchange.render(cx));
                 }
                 let hype = p.chain == "hype";
+                if let Some(a) = &r.facts.allowance {
+                    let action = if a.target == "0" {
+                        "Revoke allowance"
+                    } else {
+                        "Grant allowance"
+                    };
+                    let contract = a.asset.id.as_deref().unwrap();
+                    let prior = allowances::quantity(&a.prior, a.asset.decimals);
+                    let target = allowances::quantity(&a.target, a.asset.decimals);
+                    let details = format!(
+                        "{action}\nContract {contract}\nSpender {}\nAt preparation  {prior}\nNew allowance  {target}\nNonce {} · Gas limit {}\nPriority {} wei per gas · Maximum {} wei per gas",
+                        a.spender, a.nonce, a.gas, a.priority, a.price
+                    );
+                    let warning = if a.target == "0" {
+                        "The spender can use the old allowance until the change confirms."
+                    } else {
+                        "This lets the spender use your tokens up to the new allowance."
+                    };
+                    body = body
+                        .child(label("approval", details).font_medium())
+                        .child(label(
+                            "approval-warning",
+                            format!("{warning} Check the request on the offline signer."),
+                        ));
+                }
                 for (i, row) in r.facts.outputs.iter().enumerate() {
                     let role = if row.role == "change" {
                         "Change"
@@ -428,14 +459,16 @@ impl View {
                 }
                 body = body
                     .child(checks)
-                    .child(simulation(
-                        r,
-                        p,
-                        settings
-                            .get(&(p.name.clone(), r.family))
-                            .filter(|_| !exchange.confirming && !exchange.retry),
-                        cx,
-                    ))
+                    .when(r.facts.allowance.is_none(), |body| {
+                        body.child(simulation(
+                            r,
+                            p,
+                            settings
+                                .get(&(p.name.clone(), r.family))
+                                .filter(|_| !exchange.confirming && !exchange.retry),
+                            cx,
+                        ))
+                    })
                     .child(label(
                         "identity",
                         format!("Plan identity\n{}", r.identity()),
@@ -460,6 +493,8 @@ impl View {
                                 Button::new("confirm-send")
                                     .label(if exchange.retry {
                                         "Confirm retry"
+                                    } else if r.facts.allowance.is_some() {
+                                        "Confirm allowance change"
                                     } else {
                                         "Confirm payment"
                                     })
@@ -481,7 +516,14 @@ impl View {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().flex_1().font_semibold().text_lg().child(title))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .font_semibold()
+                            .text_lg()
+                            .child(title),
+                    )
                     .when_some(
                         match self {
                             Self::Payment(name, _, e) if !e.confirming && !e.retry => {

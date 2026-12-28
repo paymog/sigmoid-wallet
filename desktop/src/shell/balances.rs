@@ -594,7 +594,7 @@ impl Shell {
                             "Sync this account before you refresh the token.".into(),
                         ));
                     }
-                    let mut actions = div().flex().gap_2().flex_shrink_0().child(
+                    let mut actions = div().flex().flex_wrap().gap_2().flex_shrink_0().child(
                         Button::new(("refresh-token", i))
                             .small()
                             .label(format!("Refresh {}…", t.id))
@@ -619,6 +619,16 @@ impl Shell {
                                 .label(format!("Pay {}", t.id))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.pay(kind, Some(i), window, cx)
+                                })),
+                        );
+                    }
+                    if !missing && !self.saving && Kind::Revoke.supported(p, self.family) {
+                        actions = actions.child(
+                            Button::new(("allowances", i))
+                                .small()
+                                .label(format!("{} allowances", t.id))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.allowances(i, window, cx)
                                 })),
                         );
                     }

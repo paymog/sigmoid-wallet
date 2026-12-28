@@ -7,6 +7,7 @@ pub enum Kind {
     Bitcoin,
     Native,
     Erc20,
+    Revoke,
     Deposit,
     Sol,
     Spl,
@@ -35,6 +36,7 @@ impl Kind {
             Self::Bitcoin => "prepare",
             Self::Native => "evm-prepare",
             Self::Erc20 => "evm-token-prepare",
+            Self::Revoke => "evm-approve",
             Self::Deposit => "hyper-deposit",
             Self::Sol => "sol-prepare",
             Self::Spl => "sol-token-prepare",
@@ -58,14 +60,14 @@ impl Kind {
                 _ => return false,
             },
             Self::Native | Self::Sol | Self::Deposit => "native",
-            Self::Erc20 => "erc20",
+            Self::Erc20 | Self::Revoke => "erc20",
             Self::Spl => "spl",
             Self::Spot => "spot",
         };
-        let operation = if self == Self::Deposit {
-            "deposit"
-        } else {
-            "prepare"
+        let operation = match self {
+            Self::Deposit => "deposit",
+            Self::Revoke => "approve",
+            _ => "prepare",
         };
         CATALOG.modes.values().any(|m| {
             m.chain == chain
@@ -124,22 +126,29 @@ pub struct TokenId {
     pub id: String,
     pub asset: String,
     pub scale: String,
+    pub contract: String,
 }
 impl Token {
     pub fn identity(&self) -> Option<TokenId> {
         let scale = self.decimals.as_ref()?;
         scale.parse::<u8>().ok()?;
-        Some(TokenId {
+        Some(self.saved_id())
+    }
+
+    pub fn saved_id(&self) -> TokenId {
+        TokenId {
             id: self.id.clone(),
             asset: self.record.asset.clone(),
-            scale: scale.clone(),
-        })
+            scale: self.decimals.clone().unwrap_or_else(|| "-".into()),
+            contract: self.contract.clone(),
+        }
     }
 }
 
 impl Kind {
     fn valid_reply(self, text: &str, network: &str, to: &str, amount: &str) -> bool {
         match self {
+            Self::Revoke => false,
             Self::Bitcoin => {
                 text.len() <= 4_000_000
                     && STANDARD.decode(text).is_ok_and(|b| {
@@ -196,6 +205,13 @@ fn line(bytes: &[u8]) -> Option<&str> {
         .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approval {
+    plan: String,
+    payload: String,
+}
+
 impl Backend {
     pub(super) fn units(
         &self,
@@ -250,8 +266,7 @@ impl Backend {
     ) -> Result<(), Error> {
         let account = self.account(db, p, family)?;
         let mut found = account.tokens.iter().filter(|t| t.id == token.id);
-        if found.next().and_then(Token::identity).as_ref() != Some(token) || found.next().is_some()
-        {
+        if found.next().map(Token::saved_id).as_ref() != Some(token) || found.next().is_some() {
             return Err(Error::Write(
                 "Token has changed or its name is ambiguous. Reload the wallet.".into(),
             ));
@@ -304,6 +319,7 @@ impl Backend {
         if kind != Kind::Bitcoin {
             cmd.args([&port, &plan]);
         }
+        let mut revoke = None;
         match details {
             Details::Bitcoin { cookie, rate, only } if kind == Kind::Bitcoin => {
                 cmd.args(["--network", &p.network, "--port", &port, "--cookie"])
@@ -326,21 +342,26 @@ impl Backend {
                 price,
                 token,
             } => {
-                let scale = match (kind, &token) {
+                match (kind, &token) {
+                    (Kind::Revoke, Some(t)) if amount == "0" && valid_spender(to) => {
+                        self.check_token(db, p, family, t)?;
+                        cmd.args([&t.id, &t.contract, to, "0"]);
+                        revoke = Some(t.contract.clone());
+                    }
                     (Kind::Erc20, Some(t)) => {
                         self.check_token(db, p, family, t)?;
-                        cmd.args([&t.id, to]);
-                        t.scale.as_str()
+                        cmd.args([&t.id, to])
+                            .arg(self.units("Amount", "evm", &t.scale, amount)?);
                     }
                     (Kind::Native, None) => {
-                        cmd.arg(to);
-                        "18"
+                        cmd.arg(to).arg(self.units("Amount", "evm", "18", amount)?);
                     }
-                    (Kind::Deposit, None) => "18",
+                    (Kind::Deposit, None) => {
+                        cmd.arg(self.units("Amount", "evm", "18", amount)?);
+                    }
                     _ => return Err(invalid()),
-                };
-                cmd.arg(self.units("Amount", "evm", scale, amount)?)
-                    .arg(self.units("Priority", "evm", "9", &priority)?)
+                }
+                cmd.arg(self.units("Priority", "evm", "9", &priority)?)
                     .arg(self.units("Maximum price", "evm", "9", &price)?)
                     .arg(self.units("Maximum total fee", "evm", "18", &cap)?);
             }
@@ -382,7 +403,25 @@ impl Backend {
                 },
             );
         }
-        if !line(&result.stdout).is_some_and(|s| kind.valid_reply(s, &p.network, to, amount)) {
+        if let Some(contract) = revoke {
+            let reply: Approval =
+                decode(true, &result.stdout, kind.command()).map_err(|_| lost())?;
+            let review = self.review(db, p, &plan, None, None).map_err(|_| lost())?;
+            let change = review.facts.allowance.as_ref().ok_or_else(lost)?;
+            if reply.plan != plan
+                || change.spender != *to
+                || change.target != "0"
+                || change.asset.id.as_ref() != Some(&contract)
+                || self
+                    .current(db, &review.facts.plan)
+                    .map_err(|_| lost())?
+                    .payload
+                    != reply.payload
+            {
+                return Err(lost());
+            }
+        } else if !line(&result.stdout).is_some_and(|s| kind.valid_reply(s, &p.network, to, amount))
+        {
             return Err(lost());
         }
         Ok(plan)

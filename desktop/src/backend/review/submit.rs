@@ -3,6 +3,7 @@ use super::*;
 pub const UNKNOWN: &str = "The wallet does not know whether this payment was sent. Check its status. Do not send it again.";
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Related {
     pub name: String,
     pub kind: String,
@@ -10,7 +11,56 @@ pub struct Related {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AllowanceResult {
+    #[serde(skip)]
+    pub token: Option<TokenId>,
+    pub asset: String,
+    pub spender: String,
+    pub prior: String,
+    pub target: String,
+    pub status: Option<String>,
+    pub observed: Option<String>,
+    pub block: Option<String>,
+}
+
+impl AllowanceResult {
+    fn valid(&self, outcome: &str) -> bool {
+        if !identifier(&self.asset)
+            || !valid_spender(&self.spender)
+            || !units256(&self.prior)
+            || !units256(&self.target)
+            || self.target == UNLIMITED
+            || (self.prior == "0") == (self.target == "0")
+        {
+            return false;
+        }
+        match (
+            self.status.as_deref(),
+            self.observed.as_deref(),
+            self.block.as_deref(),
+        ) {
+            (None, None, None) => !matches!(outcome, "confirmed" | "failed"),
+            (Some("unknown"), None, None) => matches!(outcome, "confirmed" | "failed"),
+            (Some(status), Some(amount), Some(block))
+                if units256(amount) && trusted_block(block) =>
+            {
+                match status {
+                    "set" => outcome == "confirmed" && amount == self.target,
+                    "different" => outcome == "confirmed" && amount != self.target,
+                    "failed" => outcome == "failed",
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Outcome {
+    pub allowance: Option<AllowanceResult>,
     pub name: String,
     pub identity: String,
     profile: String,
@@ -26,6 +76,9 @@ pub struct Outcome {
 impl Outcome {
     pub(super) fn matches(&self, p: &Profile) -> bool {
         self.profile == p.name
+            && self.allowance.as_ref().is_none_or(|a| {
+                matches!(p.chain.as_str(), "eth" | "hype") && a.valid(&self.outcome)
+            })
             && self.chain == p.chain
             && self.network == p.network
             && self.identity.len() == 64
@@ -47,7 +100,7 @@ impl Outcome {
         self.actions.iter().any(|a| a == action)
     }
     pub fn family(&self, p: &Profile) -> Family {
-        if p.chain == "hype" && !self.txid.is_empty() {
+        if p.chain == "hype" && (self.allowance.is_some() || !self.txid.is_empty()) {
             Family::Evm
         } else {
             p.family()
@@ -71,9 +124,19 @@ pub struct ChangeRequest {
 
 impl Backend {
     pub fn outcome(&self, db: &Path, p: &Profile, name: &str) -> Result<Outcome, Error> {
-        let r: Outcome = self.query(db, Query::Outcome, Some(name))?;
+        let mut r: Outcome = self.query(db, Query::Outcome, Some(name))?;
+        let invalid = || Error::Contract("Invalid payment status.".into());
         if r.name != name || !r.matches(p) {
-            return Err(Error::Contract("Invalid payment status.".into()));
+            return Err(invalid());
+        }
+        if let Some(a) = &mut r.allowance {
+            let account = self.account(db, p, Family::Evm)?;
+            let mut matches = account.tokens.iter().filter(|t| t.id == a.asset);
+            let token = matches.next().ok_or_else(invalid)?;
+            if matches.next().is_some() {
+                return Err(invalid());
+            }
+            a.token = Some(token.saved_id());
         }
         Ok(r)
     }

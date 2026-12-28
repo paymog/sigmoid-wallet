@@ -321,7 +321,7 @@
       },
       "limits": [
         "Pin an independently trusted genesis hash. Only top-level native history is available.",
-        "Revoke a nonzero allowance before granting another. Check the observed amount after confirmation. You can speed up or cancel a pending allowance change. Balance previews are unavailable for allowance changes.",
+        "The desktop app can check and revoke allowances. Prepare grants on the command line. Revoke a nonzero allowance before granting another. Check the observed amount after confirmation. You can speed up or cancel a pending allowance change. Balance previews are unavailable for allowance changes.",
         "Allowances cover only the spenders you asked about. Sync does not refresh them.",
         "The shared ERC-20 submission tests use a local Ethereum Sepolia chain ID, not a live network.",
         "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."
@@ -388,7 +388,7 @@
       },
       "limits": [
         "Pin an independently trusted HyperEVM block. Only top-level native history is available.",
-        "Revoke a nonzero allowance before granting another. Check the observed amount after confirmation. You can speed up or cancel a pending allowance change. Balance previews are unavailable for allowance changes.",
+        "The desktop app can check and revoke allowances. Prepare grants on the command line. Revoke a nonzero allowance before granting another. Check the observed amount after confirmation. You can speed up or cancel a pending allowance change. Balance previews are unavailable for allowance changes.",
         "Allowances cover only the spenders you asked about. Sync does not refresh them.",
         "The shared ERC-20 submission tests use a local Ethereum Sepolia chain ID, not a live network.",
         "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."
