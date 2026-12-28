@@ -42,6 +42,8 @@ def commands(entry):
         dispatch = source('wallet/results.bend').split('def arity(', 1)[1].split('\ndef ', 1)[0]
         return set(re.findall(r'String\.eq\(command, "([a-z-]+)"\)', dispatch))
     text = source(entry + '.bend')
+    if entry == 'connect':
+        return set(re.findall(r'(?:case (?:\[[^]]*\]|rest) |String\.eq\(cmd, )"([a-z]+)"', text))
     if entry == 'wallet':
         text += source('wallet/profile.bend')
     return set(re.findall(r'(?m)(?:^\s*case (?:_ <> |\[(?:_, )?|Con\{(?:_, Con\{)?)?|String\.eq\((?:cmd|kind), )"([a-z-]+)"', text))
@@ -167,7 +169,7 @@ def check(data):
         strings([f[chain] for f in facts.values()], 'facts.' + chain)
 
     interfaces = data['interfaces']
-    keys(interfaces, ('agent', 'cli-wallet', 'cli-signer', 'cli-view'), 'interfaces')
+    keys(interfaces, ('agent', 'cli-wallet', 'cli-signer', 'cli-view', 'cli-connect'), 'interfaces')
     agent = interfaces['agent']
     keys(agent, ('asset', 'signs', 'readOnly', 'tools'), 'agent')
     require(agent['signs'] is False and agent['readOnly'] is False, 'agent', 'expected unsigned preparation only')
@@ -179,7 +181,8 @@ def check(data):
     require(set(targets) == set(binaries), 'release', 'build and verification targets differ')
     require(targets.get(agent['asset']) == 'mcp', 'agent', 'wrong release asset')
     guarded = {'validate-return', 'submit-plan'}
-    for interface, entry in [('cli-wallet', 'wallet'), ('cli-signer', 'sigmoid'), ('cli-view', 'view')]:
+    for interface, entry in [('cli-wallet', 'wallet'), ('cli-signer', 'sigmoid'), ('cli-view', 'view'),
+                             ('cli-connect', 'connect')]:
         item = interfaces[interface]
         keys(item, ['asset', 'signs', 'commands'] + (['limits'] if entry in ('wallet', 'view') else []), interface)
         require(item['signs'] is (interface == 'cli-signer'), interface, 'only cli-signer signs')
@@ -193,6 +196,9 @@ def check(data):
             strings(item['limits'], interface + '.limits')
         if entry == 'wallet':
             wallet, offered = available, listed
+        elif entry == 'connect':
+            require(listed == available == {'pair', 'approve', 'reject', 'list', 'listen', 'revoke'},
+                    interface, 'wrong WalletConnect commands')
         elif entry == 'view':
             require(listed == available, interface, f'missing commands: {available - listed}')
         else:
