@@ -15,6 +15,11 @@ def wallet(*args):
 
 
 class PublicInspection(unittest.TestCase):
+    def test_vault_usage(self):
+        usage = b'evm-vault NAME PORT VAULT ASSET [AMOUNT]'
+        self.assertIn(usage, wallet('--help').stdout)
+        self.assertIn(usage, wallet('--db', ':memory:', 'evm-vault', 'alice').stderr)
+
     def test_compute_options(self):
         for cmd, asset in [('sol-prepare', []), ('sol-token-prepare', ['coin'])]:
             for invalid in [('--compute-unit-price', '1'), ('--compute-unit-limit', '1'),

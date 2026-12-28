@@ -912,6 +912,10 @@ Activate a new HyperCore account before you deposit. The first transfer to it fr
 
 After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refresh an ERC-20 balance. The local ID pins the network, trusted block, contract and decimals. Use `-` for base units without a decimals call. `evm-token-show NAME ID` prints the last snapshot. Token names and symbols are not used. Sigmoid accepts balances, decimals and allowances only as [one 32-byte word](wallet/abi-proof.bend).
 
+After `evm-sync`, use `evm-vault NAME PORT VAULT ASSET [AMOUNT]` with the ERC-4626 vault and underlying token addresses. See your shares and how many assets the vault says you would get for them now. Add an amount in decimal asset base units to preview a deposit. The wallet shows both balances, limits and estimated fees. It saves nothing and makes no approval or payment.
+
+The node must support reads at one block hash, including on HyperEVM at or after the synced block. **A preview is not a guarantee.** The vault can change its rate, fees or code.
+
 On Ethereum mainnet, `evm-swap-quote NAME PORT ID TOKEN_IN TOKEN_OUT FEE AMOUNT_IN BPS SECONDS` saves a quote from one Uniswap v3 pool. Use a new quote ID and the two contract addresses in the order you want to trade. Give the pool fee in parts per million (100, 500, 3000 or 10000), the exact input in decimal base units, a slippage limit of 0 to 500 whole basis points and a deadline of 1 to 86400 seconds from the block time.
 
 The wallet rounds the minimum output up to the next whole base unit when needed. It shows the deadline in UTC. The swap would fail after that time, even if you spent the time reviewing it offline. The node supplies the price. Check it against another market yourself. This command does not reserve funds, approve tokens or create a transaction.
