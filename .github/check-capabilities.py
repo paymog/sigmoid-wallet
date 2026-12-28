@@ -140,10 +140,15 @@ def check(data):
 
     interfaces = data['interfaces']
     keys(interfaces, ('agent', 'cli-wallet', 'cli-signer', 'cli-view'), 'interfaces')
-    require(interfaces['agent'] is False, 'agent', 'no agent interface is shipped')
+    agent = interfaces['agent']
+    keys(agent, ('asset', 'signs', 'readOnly', 'tools'), 'agent')
+    require(agent['signs'] is False and agent['readOnly'] is True, 'agent', 'expected read-only wallet')
+    require(strings(agent['tools'], 'agent') == {'profiles', 'balance', 'history', 'addresses', 'status'},
+            'agent', 'unexpected tool set')
     targets = runpy.run_path(ROOT / 'release/build.py')['TARGETS']
     binaries = runpy.run_path(ROOT / 'release/verify.py')['BINARIES']
     require(set(targets) == set(binaries), 'release', 'build and verification targets differ')
+    require(targets.get(agent['asset']) == 'mcp', 'agent', 'wrong release asset')
     guarded = {'validate-return', 'submit-plan'}
     for interface, entry in [('cli-wallet', 'wallet'), ('cli-signer', 'sigmoid'), ('cli-view', 'view')]:
         item = interfaces[interface]

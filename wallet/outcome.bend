@@ -200,7 +200,7 @@ def bitcoin(+t: String) -> String:
   ",coalesce((SELECT kind FROM edges WHERE child=b.id),'original')," ++
   Bool.pick(String, tracking, "CASE WHEN t.txid IS NULL THEN '0::0:0:'||(b.state='submitted') ELSE depth||':'||coalesce(rival,'')||':'||coalesce(confirmed,0)||':'||prior||':'||pool END", "'0::0:0:'||(b.state='submitted')") ++
   Bool.pick(String, P.has(t, "checked"), ",CASE WHEN b.id=x.id AND b.state='submitted' THEN (" ++ replace ++ ")||':'||(" ++ eligible ++ ")||':'||b.recipients||':'||coalesce((SELECT raw FROM checked WHERE plan=b.id),'') ELSE '' END", ",''") ++
-  " FROM targets x JOIN pairs ON target=x.id JOIN plans b ON b.id=member" ++
+  " FROM targets x JOIN pairs ON target=x.id JOIN plans b ON b.id=member AND b.name=(SELECT name FROM plans WHERE id=x.id)" ++
   Bool.pick(String, P.has(t, "submissions"), " LEFT JOIN submissions s ON s.plan=b.id", "") ++ Bool.pick(String, tracking, " LEFT JOIN tracked t ON t.name=b.name AND t.txid=s.txid", "")
 
 def query(family: String, +t: String, +modern: Bool) -> String:
@@ -213,12 +213,12 @@ def query(family: String, +t: String, +modern: Bool) -> String:
         " SELECT id,at,id,'prepared','','','','' FROM targets")
     case _:
       +attempts = P.has(t, "evm_attempts")
-      Bool.pick(String, modern, ",winners AS (SELECT original,id,min(rowid) FROM evm_plans WHERE state GLOB 'confirmed at *' OR state GLOB 'failed at *' GROUP BY original)", "") ++
+      Bool.pick(String, modern, ",winners AS (SELECT name,original,id,min(rowid) FROM evm_plans WHERE state GLOB 'confirmed at *' OR state GLOB 'failed at *' GROUP BY name,original)", "") ++
       " SELECT x.id,x.at,e.id,e.state," ++ Bool.pick(String, attempts, "CASE WHEN a.plan IS NULL THEN '' ELSE nullif(a.txid,'') END", "''") ++ "," ++
       Bool.pick(String, modern, "e.kind,coalesce(w.id,'')", "'',''") ++
       Bool.pick(String,P.has(t,"approval_plans"),", CASE WHEN e.raw GLOB 'approve:*' THEN ' Allowance change.'||coalesce((SELECT ' Allowance '||verdict||': requested '||target||', observed '||observed||' at '||block FROM approval_plans WHERE plan=e.id AND (e.state GLOB 'confirmed at *' OR e.state GLOB 'failed at *')),'') ELSE '' END",", ''") ++
       Bool.pick(String,attempts && P.has(t,"base_receipts"),"||coalesce((SELECT detail FROM base_receipts r WHERE r.plan=e.id AND r.txid=a.txid AND r.state=e.state),'')","") ++ " FROM targets x " ++
-      Bool.pick(String, modern, "JOIN evm_plans p ON p.id=x.id JOIN evm_plans e ON e.original IS p.original LEFT JOIN winners w ON w.original=e.original", "JOIN evm_plans e ON e.id=x.id") ++
+      Bool.pick(String, modern, "JOIN evm_plans p ON p.id=x.id JOIN evm_plans e ON e.name=p.name AND e.original IS p.original LEFT JOIN winners w ON w.name=e.name AND w.original=e.original", "JOIN evm_plans e ON e.id=x.id") ++
       Bool.pick(String, attempts, " LEFT JOIN evm_attempts a ON a.plan=e.id", "") ++ " ORDER BY x.id,e.rowid"
 
 def column(stmt: U32, i: U32, cmd: String) -> IO(String):

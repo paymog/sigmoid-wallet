@@ -25,7 +25,7 @@ You can also use the signer alone with a supported request from another tool. Th
 
 ## Backend capabilities
 
-Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Use `cli-view` for [read-only JSON results](#read-wallet-results-as-json). Only `cli-signer` signs. There is no agent interface. Show simulation, signing, submission and confirmation separately.
+Use [capabilities.json](capabilities.json) version 1 from the verified release. Match the chain, kind and network before offering an operation. Use `cli-view` for [read-only JSON results](#read-wallet-results-as-json). Only `cli-signer` signs. The [agent interface](#read-saved-data-with-a-local-agent) is read-only. Show simulation, signing, submission and confirmation separately.
 
 Operations name `sigmoid-wallet` commands. For account chains, preparation also exports the request. Submission reads the signed return and can send it. Recovery needs a public profile before sync. Read `limits` and the [verification matrix](VERIFICATION.md) before displaying a safety claim. A proof covers only the cited decision and its premises.
 
@@ -97,11 +97,11 @@ independently trusted source. Do not use the downloaded manifest to choose them.
 Install Cosign 3.1.7 before disconnecting. The Linux x86-64 binary's SHA-256 is
 `51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe`.
 
-Transfer `sigmoid`, `sigmoid-wallet`, `sigmoid-view`, their three `.json` manifests,
+Transfer `sigmoid`, `sigmoid-wallet`, `sigmoid-view`, `sigmoid-mcp`, their four `.json` manifests,
 `capabilities.json`, `provenance.json` and `provenance.sigstore.json` to a new directory named
 `download`. Set `TAG` and `REVISION` to the expected values. Run
 `python3 release/verify.py download "$TAG" "$REVISION"` before making any
-binary executable. Stop on any error. The signed provenance binds the seven
+binary executable. Stop on any error. The signed provenance binds the nine
 SHA-256 checksums to the source revision and tag. The bundled proof and pinned
 Sigstore root verify the GitHub issuer, release workflow on main, manual trigger
 and commit without a network connection. An outdated root requires a reviewed
@@ -118,7 +118,7 @@ To reproduce the Linux x86-64 binaries, check out the exact revision on a clean
 Linux x86-64 host with AVX, Docker, Python 3.12, Git, curl and tar. From the
 repository root, run `python3 -m release.reproduce dist` with a new output path.
 The command downloads and checks the pinned inputs twice. It compiles in fresh
-containers without network access and compares all three binaries and their JSON
+containers without network access and compares all four binaries and their JSON
 manifests in `dist/first` and `dist/second`. On mismatch, inspect the reported
 byte offset and digests. This comparison does not cover other targets or the
 shared libraries loaded at runtime.
@@ -207,6 +207,23 @@ Use `sigmoid-view --db public.db preview rent` to read the saved report without 
 `current` does not mean fresh or successful. Check `report.status` and `report.missing`. On EVM, `observation` is `same` or `changed` when the wallet can compare the simulated block hash with the last synced account hash (`synced.id`). On Solana, `synced.id` is the saved SOL balance slot. For SPL it is the earlier of the SOL and source token balance slots. `observation` is `stale` if the simulation used a later slot, or `fresh` if it used the same or an earlier slot. A missing comparison point gives `unknown`. Neither a matching block nor the wallet clock proves what will happen when you send the payment.
 
 Quantities in `result` are decimal strings. The nested preview report uses numbers for its version and known asset precision. Amounts use base units. Coverage describes the saved history, not freshness. Use the [policy identifiers](#review-and-sign-under-a-policy), not the local token alias, to identify an asset.
+
+### Read saved data with a local agent
+
+**The agent sees balances and addresses of the allowed profiles.** Give access only to a client you trust. Build the server with `bend mcp.bend -o sigmoid-mcp`. It needs the same SQLite and OpenSSL libraries as the reader. In the client's MCP configuration, use absolute paths and repeat `--profile NAME` for each profile you want to share.
+
+```json
+{
+  "mcpServers": {
+    "sigmoid": {
+      "command": "/usr/local/bin/sigmoid-mcp",
+      "args": ["/home/me/public.db", "--profile", "alice"]
+    }
+  }
+}
+```
+
+The server uses [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) over standard input and output. `profiles` lists the allowed accounts. `balance` and `history` read the saved Bitcoin or account snapshot (HyperCore spot for HYPE). `addresses` lists saved Bitcoin receive addresses. `status` takes a profile and plan name and returns the saved outcome, including `checked_at` in Unix seconds or `null` if unknown. Each tool returns [version 1 JSON](#read-wallet-results-as-json). The server never contacts a node, reserves an address, signs or sends. Requests are limited to 8 KiB per line and replies to 64 KiB. Use the reader directly for larger results.
 
 ### Open a wallet in the desktop app
 
@@ -913,6 +930,7 @@ CI also runs the native CLI through a pseudo-terminal with public test phrases. 
 bend sigmoid.bend -o sigmoid && \
   bend wallet.bend -o sigmoid-wallet && \
   bend view.bend -o sigmoid-view && \
+  bend mcp.bend -o sigmoid-mcp && \
   bend usage-check.bend -o usage-check && \
   bend gate-check.bend -o gate-check && \
   python3.12 -m venv /tmp/sigmoid-tests && \

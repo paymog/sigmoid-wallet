@@ -1,7 +1,12 @@
 {
   "version": 1,
   "interfaces": {
-    "agent": false,
+    "agent": {
+      "asset": "sigmoid-mcp",
+      "signs": false,
+      "readOnly": true,
+      "tools": ["profiles", "balance", "history", "addresses", "status"]
+    },
     "cli-view": {
       "asset": "sigmoid-view",
       "signs": false,

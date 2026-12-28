@@ -175,8 +175,8 @@ class Results(unittest.TestCase):
     def test_isolated_reader(self):
         root = BINARY.parent
         allowed = {'view.bend', 'wallet/result.bend', 'wallet/results.bend', 'wallet/queries.bend',
-                   'wallet/preview-binding.bend', 'wallet/preview-read.bend',
-                   'wallet/plan.bend', 'wallet/identity.bend', 'decoding.bend', 'bitcoin/tx.bend',
+                   'wallet/preview-binding.bend', 'wallet/preview-read.bend', 'wallet/saved-read.bend',
+                   'wallet/plan.bend', 'wallet/identifier.bend', 'wallet/identity.bend', 'decoding.bend', 'bitcoin/tx.bend',
                    'sol/build.bend', 'sol/intent.bend', 'sol/message.bend', 'sol/address.bend',
                    'address.bend', 'amount.bend', 'amount-word.bend', 'amount-ratio.bend', 'bitcoin/address.bend',
                    'input.bend', 'policy.bend', 'decoding-json.bend'}
@@ -190,7 +190,18 @@ class Results(unittest.TestCase):
             'spend': 'allow ceiling decision facts ledger quote rules second',
         }.items():
             allowed.update(f'{folder}/{name}.bend' for name in modules.split())
-        todo = [root / 'view.bend']
+        self.check_imports(root / 'view.bend', allowed, {'sol/curve.c', 'sol/curve.js'})
+        allowed -= {'view.bend', 'wallet/results.bend', 'wallet/review.bend', 'wallet/review-btc.bend'}
+        allowed.update({'wallet/mcp-scope.bend', 'mcp.bend'})
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(['bash', 'release/mcp.sh', tmp], cwd=root, check=True)
+            staged = {str(path.relative_to(tmp)) for path in Path(tmp).rglob('*') if path.is_file()}
+        self.assertLessEqual(staged, allowed | {'wallet/mcp.c'})
+        self.check_imports(root / 'mcp.bend', staged, {'wallet/mcp.c'})
+
+    def check_imports(self, entry, allowed, native):
+        root = entry.parent
+        todo = [entry]
         seen = set()
         while todo:
             path = todo.pop()
@@ -199,7 +210,8 @@ class Results(unittest.TestCase):
             seen.add(path)
             self.assertIn(str(path.relative_to(root)), allowed)
             for module in re.findall(r'^\s*import\s+(\S+)', path.read_text(), re.MULTILINE):
-                if path == root / 'sol/ata.bend' and module in ('"./curve.c"', '"./curve.js"'):
+                if module.startswith('"'):
+                    self.assertIn(str((path.parent / module.strip('"')).resolve().relative_to(root)), native)
                     continue
                 if module.startswith('.'):
                     todo.append((path.parent / module).resolve())
@@ -252,6 +264,7 @@ class Results(unittest.TestCase):
             db.executescript("""
                 UPDATE evm_plans SET state='pending',refreshed_at=123 WHERE id='pay000';
                 UPDATE evm_plans SET original='pay000',kind='speed-up' WHERE id='pay001';
+                INSERT INTO evm_plans SELECT 'other','bob',sender,raw,'confirmed at 9',original,kind,456 FROM evm_plans WHERE id='pay001';
                 INSERT INTO evm_attempts VALUES('pay000','hash');
             """)
         result = self.result('payments', 'alice')
