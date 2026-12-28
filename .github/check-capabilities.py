@@ -44,7 +44,7 @@ def commands(entry):
     text = source(entry + '.bend')
     if entry == 'wallet':
         text += source('wallet/profile.bend')
-    return set(re.findall(r'(?m)(?:^\s*case (?:\[|Con\{(?:_, Con\{)?)?|String\.eq\((?:cmd|kind), )"([a-z-]+)"', text))
+    return set(re.findall(r'(?m)(?:^\s*case (?:_ <> |\[(?:_, )?|Con\{(?:_, Con\{)?)?|String\.eq\((?:cmd|kind), )"([a-z-]+)"', text))
 
 
 def operations(chain, kind):
