@@ -110,6 +110,7 @@
       "signs": true,
       "commands": [
         "create",
+        "typed",
         "policy",
         "address",
         "review",

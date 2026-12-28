@@ -1,4 +1,5 @@
 import Base
+import ../preimage.bend as Tree
 import ../address.bend as Hex
 import ./address.bend as Address
 import ./intent.bend as Intent
@@ -35,9 +36,9 @@ def checked(+text: String, size_ok: Bool) -> destination.ok(text, Hex.hex.decode
       canonical(text, Hex.hex.decode(text))
 
 # The EIP-712 destination is a string, so the signed hash input is its ASCII text.
-def signed_destination(p: Intent.Preimage) -> Maybe<&2, Hex.Octets>:
+def signed_destination(p: Tree.Preimage) -> Maybe<&2, Hex.Octets>:
   match p:
-    case Intent.Raw{_, Intent.Hashed{_, Intent.Hashed{Intent.Hashed{_, Intent.Hashed{_, Intent.Hashed{Intent.Raw{bytes, Intent.End{}}, _}}}, Intent.End{}}}}:
+    case Tree.Raw{_, Tree.Hashed{_, Tree.Hashed{Tree.Hashed{_, Tree.Hashed{_, Tree.Hashed{Tree.Raw{bytes, Tree.End{}}, _}}}, Tree.End{}}}}:
       Some{bytes}
     case _:
       None{}

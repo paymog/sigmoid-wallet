@@ -1,4 +1,5 @@
 import Base
+import ../preimage.bend as Tree
 import ./intent.bend as I
 import ./amount.bend as A
 import ./address.bend as Address
@@ -58,7 +59,7 @@ def admission(+mainnet: Bool, text: String) -> Result<&2, &2, String, Fields>:
     return Fields{dest, amount, time}
 
 type Accepted is Data:
-  Accepted{action: I.Action, facts: F.Facts, parts: I.Preimage}
+  Accepted{action: I.Action, facts: F.Facts, parts: Tree.Preimage}
 
 def Decision() -> Data:
   Result<&2, &2, String, Accepted>
@@ -80,6 +81,6 @@ def decide(+net: Bool, signer: String, text: String) -> Decision:
   parse(admission(net, text), net, signer)
 
 def route(-T: Type, accepted: Accepted, gate: I.Action -> F.Facts -> (Unit -> T) -> T,
-    provider: I.Preimage -> (String -> String -> Nat -> T) -> T, emit: String -> T) -> T:
+    provider: Tree.Preimage -> (String -> String -> Nat -> T) -> T, emit: String -> T) -> T:
   Accepted{+a, facts, parts} = accepted
   gate(a)(facts)(_ => I.exchange(T, a, parts, provider, emit))

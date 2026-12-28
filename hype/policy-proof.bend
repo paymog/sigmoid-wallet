@@ -1,4 +1,5 @@
 import Base
+import ../preimage.bend as Tree
 import ./intent.bend as I
 import ./amount.bend as A
 import ./budget-proof.bend as Budget
@@ -108,9 +109,9 @@ law spot_policy:
   for -T: Type
   for +a: I.Action
   for +facts: F.Facts
-  for +parts: I.Preimage
+  for +parts: Tree.Preimage
   for -gate: I.Action -> F.Facts -> (Unit -> T) -> T
-  for -provider: I.Preimage -> (String -> String -> Nat -> T) -> T
+  for -provider: Tree.Preimage -> (String -> String -> Nat -> T) -> T
   for -emit: String -> T
   {P.route(T, P.Accepted{a, facts, parts}, gate, provider, emit) ==
     gate(a)(facts)(_ => provider(parts, r => s => v => emit(I.request(a, r, s, v)))) : T}
@@ -138,9 +139,9 @@ def observe(net: Bool, signer: String, dest: String, text: String) -> Maybe<&2, 
   P.payment(Maybe<&2, F.Facts>, A.decode(text), net, signer, dest, _ => None{}, f => Some{f})
 
 # This projection only needs to invert preimages emitted by I.signing.
-def recover(input: I.Preimage, signer: String) -> Maybe<&2, F.Facts>:
+def recover(input: Tree.Preimage, signer: String) -> Maybe<&2, F.Facts>:
   match input:
-    case I.Raw{_, I.Hashed{_, I.Hashed{I.Hashed{_, I.Hashed{I.Raw{c <> _, _}, I.Hashed{I.Raw{dest, _}, I.Hashed{_, I.Hashed{I.Raw{text, _}, _}}}}}, _}}}:
+    case Tree.Raw{_, Tree.Hashed{_, Tree.Hashed{Tree.Hashed{_, Tree.Hashed{Tree.Raw{c <> _, _}, Tree.Hashed{Tree.Raw{dest, _}, Tree.Hashed{_, Tree.Hashed{Tree.Raw{text, _}, _}}}}}, _}}}:
       observe(Nat.is_eq(c, 77n), signer, chars(dest), chars(text))
     case _:
       None{}

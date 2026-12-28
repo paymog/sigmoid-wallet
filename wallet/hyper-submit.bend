@@ -7,7 +7,7 @@ import ./store.bend as Store
 import ./core.bend as Core
 import ./recover.bend as Recover
 import ./evm.bend as E
-import ../hype/preimage.bend as Typed
+import ../preimage.bend as Typed
 import ../hype/intent.bend as I
 import ../hype/attempt.bend as Attempt
 import ../hype/amount.bend as Amount
@@ -53,7 +53,7 @@ def checked(+mode: A.Mode, +db: U32, +id: String, main: Bool, sender: String, +r
     A.check(mode, String.eq(raw, I.request(a, String.drop(r, 2n), String.drop(s, 2n), v)), "Unexpected exchange envelope")
     x : D.Octets <- E.parse_quantity(mode, r)
     y : D.Octets <- E.parse_quantity(mode, s)
-    hash : D.Octets <- Typed.digest(~keccak, a)
+    hash : D.Octets <- Typed.digest_parts(~keccak, I.signing(a))
     sig : D.Octets = List.append(&2, Nat, Recover.pad(x, 32n), List.append(&2, Nat, Recover.pad(y, 32n), [Nat.sub(v, 27n)]))
     recovered : String <- Recover.address(mode, Tx.to_bytes(List.append(&2, Nat, hash, sig)))
     A.check(mode, String.eq(sender, recovered), "Wrong HyperCore signer")

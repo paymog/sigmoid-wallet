@@ -1,4 +1,5 @@
 import Base
+import ../preimage.bend as Tree
 import bend-kit-int@0.2.0.0/int.bend as Int
 
 type Action is Data:
@@ -91,23 +92,17 @@ def uint_bytes(+n: Nat, +v: Int.U64) -> List<&2, Nat>:
 def uint_word(v: Int.U64) -> List<&2, Nat>:
   List.append(&2, Nat, List.replicate(Nat, 24n, 0n), uint_bytes(8n, v))
 
-# Each Hashed segment supplies the Keccak-256 of its input to the enclosing preimage.
-type Preimage is Data:
-  End{}
-  Raw{bytes: List<&2, Nat>, rest: Preimage}
-  Hashed{input: Preimage, rest: Preimage}
+def text_hash(s: String, rest: Tree.Preimage) -> Tree.Preimage:
+  Tree.Hashed{Tree.Raw{ascii(s), Tree.End{}}, rest}
 
-def text_hash(s: String, rest: Preimage) -> Preimage:
-  Hashed{Raw{ascii(s), End{}}, rest}
-
-def domain() -> Preimage:
+def domain() -> Tree.Preimage:
   text_hash("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)",
     text_hash("HyperliquidSignTransaction",
       text_hash("1",
-        Raw{uint_word(signature_chain()),
-          Raw{List.replicate(Nat, 32n, 0n), End{}}})))
+        Tree.Raw{uint_word(signature_chain()),
+          Tree.Raw{List.replicate(Nat, 32n, 0n), Tree.End{}}})))
 
-def message(a: Action) -> Preimage:
+def message(a: Action) -> Tree.Preimage:
   match a:
     case SpotSend{+mainnet, dest, amount, time}:
       text_hash("HyperliquidTransaction:SpotSend(string hyperliquidChain,string destination,string token,string amount,uint64 time)",
@@ -115,10 +110,10 @@ def message(a: Action) -> Preimage:
           text_hash(dest,
             text_hash(token(mainnet),
               text_hash(amount,
-                Raw{uint_word(time), End{}})))))
+                Tree.Raw{uint_word(time), Tree.End{}})))))
 
-def signing(a: Action) -> Preimage:
-  Raw{[25n, 1n], Hashed{domain(), Hashed{message(a), End{}}}}
+def signing(a: Action) -> Tree.Preimage:
+  Tree.Raw{[25n, 1n], Tree.Hashed{domain(), Tree.Hashed{message(a), Tree.End{}}}}
 
-def exchange(-A: Type, a: Action, parts: Preimage, provider: Preimage -> (String -> String -> Nat -> A) -> A, emit: String -> A) -> A:
+def exchange(-A: Type, a: Action, parts: Tree.Preimage, provider: Tree.Preimage -> (String -> String -> Nat -> A) -> A, emit: String -> A) -> A:
   provider(parts, r => s => v => emit(request(a, r, s, v)))

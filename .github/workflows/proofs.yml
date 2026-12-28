@@ -107,6 +107,7 @@ jobs:
           "$RUNNER_TEMP/entropy-check"
           timeout 300 bend usage-check.bend -o "$RUNNER_TEMP/usage-check"
           timeout 300 bend gate-check.bend -o "$RUNNER_TEMP/gate-check"
+          timeout 300 bend typed-check.bend -o "$RUNNER_TEMP/typed-check"
       - uses: actions/upload-artifact@v7
         if: matrix.binary == 'sigmoid'
         with:
@@ -114,6 +115,7 @@ jobs:
           path: |
             ${{ runner.temp }}/usage-check
             ${{ runner.temp }}/gate-check
+            ${{ runner.temp }}/typed-check
           if-no-files-found: error
           retention-days: 1
       - name: Check native secret cleanup
@@ -217,7 +219,7 @@ jobs:
         name: Install verified builds and offline dependencies
         run: |
           cd "$RUNNER_TEMP/tests"
-          install sigmoid sigmoid-wallet sigmoid-view sigmoid-mcp usage-check gate-check "$GITHUB_WORKSPACE/"
+          install sigmoid sigmoid-wallet sigmoid-view sigmoid-mcp usage-check gate-check typed-check "$GITHUB_WORKSPACE/"
           python3 -m venv "$RUNNER_TEMP/references"
           "$RUNNER_TEMP/references/bin/pip" install --no-index --find-links=wheels -r "$GITHUB_WORKSPACE/requirements-test.txt"
           echo "$RUNNER_TEMP/references/bin" >> "$GITHUB_PATH"

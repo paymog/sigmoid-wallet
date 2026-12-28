@@ -6,6 +6,6 @@ tar cf - mcp.bend wallet/mcp.c wallet/{mcp-args,mcp-preview,mcp-request,mcp-scop
   wallet/{multi,multifund,multikeys,origin,prepare,preview-binding,preview-read,preview-store,profile,psbt,public,quote,receipt,reserve,review,review-btc,rpc,scale,select,snapshot}.bend \
   wallet/{sol-budget,sol-history,sol-net,sol-nonce,sol-pay,sol-preview,sol-sync,spl,spl-pay,store,token-pay,tracking,units,watch}.bend \
   bitcoin/{address,bip32,psbt,sighash,tx}.bend btc/{address,descriptor,funding,intent,path,policy,spend}.bend \
-  evm/{address,asset,deposit,encode,grant,intent,path,policy,review,token,wire}.bend hype/{address,amount,asset,intent,policy}.bend \
+  evm/{address,asset,deposit,encode,grant,intent,path,policy,review,token,wire}.bend preimage.bend hype/{address,amount,asset,intent,policy}.bend \
   sol/{address,asset,ata,build,checked,durable,durable-prepare,intent,message,nonce,policy,shape,token,wire}.bend sol/curve.{c,js} spend/{allow,ceiling,decision,facts,ledger,quote,rules,second}.bend \
   address.bend amount{,-word,-ratio}.bend decoding{,-json}.bend input.bend policy.bend | tar xf - -C "$1"
