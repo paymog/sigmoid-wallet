@@ -79,6 +79,7 @@ def operations(chain, kind):
             ops['saved-allowances'] = 'evm-allowances'
             if chain == 'ethereum':
                 ops['mainnet-swap-quote'] = 'evm-swap-quote'
+                ops['mainnet-swap-prepare'] = 'evm-swap-prepare'
         ops['preview'] = 'evm-preview'
         ops['replace'] = 'evm-speed-up'
         ops['cancel'] = 'evm-cancel'
@@ -117,9 +118,12 @@ def safety(mode, chain, kind, claims):
     if mode == 'ethereum-erc20':
         proofs.update({'mainnet-swap-admission': 'evm/swap-proof.bend:exact',
                        'mainnet-swap-review': 'evm/swap-review-proof.bend:reviewed',
+                       'mainnet-swap-classification': 'wallet/swap-settlement-proof.bend:exact',
                        'mainnet-swap-budget': 'evm/swap-budget-proof.bend:swap_ceiling'})
         levels.update(dict.fromkeys(proofs, 'proved'))
         levels['mainnet-swap-signature'] = 'tested'
+        levels['mainnet-swap-simulation'] = 'tested'
+        levels['mainnet-swap-settlement'] = 'tested'
     keys(claims, levels, mode + '.safety')
     for prop, expected in levels.items():
         where = mode + '.' + prop

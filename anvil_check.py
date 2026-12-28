@@ -311,6 +311,281 @@ class Anvil(Node):
             self.assertEqual(pool.balance(a), before[0] - amount)
             self.assertEqual(pool.balance(b), before[1] + expected)
 
+    def prepare_swap(self, plan='rent', quote='offer', port=None):
+        return ('evm-swap-prepare', 'alice', port or self.port, plan, quote, hex(TIP), hex(CAP), hex(CAP * 500000))
+
+    def sign_mainnet(self, payload):
+        signed = invoke(['eth', 'sign', '--network', 'mainnet'], payload)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.assertEqual(Account.recover_transaction(signed.stdout.strip().decode()), ETH)
+        return signed.stdout
+
+    def swap_pool(self):
+        self.start('eth', 'mainnet', 1)
+        pool = uni.Pool(self.rpc, ETH)
+        self.rpc('anvil_stopImpersonatingAccount', ETH)
+        self.sync()
+        return pool
+
+    def swap_approval(self, token, amount, plan='grant'):
+        asset = 'first' if token == uni.A else 'second'
+        self.ok('evm-token', 'alice', self.port, asset, token, '6' if token == uni.A else '18')
+        args = list(self.approve(plan, amount, token, uni.ROUTER))
+        args[4] = asset
+        payload = json.loads(self.ok(*args))['result']['payload']
+        sent = self.submit(self.sign_mainnet(payload.encode()), plan=plan)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        self.rpc('evm_mine')
+        self.assertIn(b'allowance set', self.ok('evm-status', plan, self.port))
+        self.sync()
+
+    def test_swap_settlement(self):
+        pool = self.swap_pool()
+        for a, b, amount, name in [(uni.A, uni.B, 1234567, 'first'), (uni.B, uni.A, 10**18, 'second')]:
+            self.ok(*self.swap_args(name, a, b, amount=amount, bps=0))
+            row = self.quotes()[name]
+            expected = int(row['minimum'])
+            self.swap_approval(a, amount, 'grant-' + name)
+            before = pool.balance(a), pool.balance(b)
+            plan = 'trade-' + name
+            calls = []
+            head = self.rpc('eth_getBlockByNumber', 'latest', False)['hash']
+
+            def observe(method, *params):
+                if method in ('eth_getBalance', 'eth_call', 'eth_estimateGas'):
+                    calls.append((method, *params))
+                return self.rpc(method, *params)
+
+            with proxy(lambda method, *params: dict(result=observe(method, *params))) as port:
+                payload = self.ok(*self.prepare_swap(plan, name, port))
+            self.assertTrue(payload.startswith(b'swap:0x02'))
+            self.assertEqual(payload.strip(), self.plan(plan)['payload'].encode())
+            self.assertIn(b'already used', self.refused(*self.prepare_swap('again', name)))
+            fields = rlp.decode(bytes.fromhex(payload[9:].decode()))
+            data = pool.swap(a, b, amount, expected, int(row['deadline']))
+            self.assertEqual('0x' + fields[7].hex(), data)
+            simulation = {'from': ETH.lower(), 'to': uni.ROUTER, 'data': data,
+                          'gas': hex(int.from_bytes(fields[4])), 'maxPriorityFeePerGas': hex(TIP),
+                          'maxFeePerGas': hex(CAP)}
+            tag = dict(blockHash=head, requireCanonical=True)
+            self.assertIn(('eth_call', simulation, tag), calls)
+            self.assertTrue(all(state == tag for _, _, state in calls))
+            self.assertFalse(any(isinstance(tx, dict) and tx['to'] == uni.QUOTER for _, tx, _ in calls))
+            calls.clear()
+            review = json.loads(view(*self.args, 'review', plan).stdout)['result']
+            self.assertIn(f'Minimum output (base units): {expected}', review['swap'])
+            preview = self.report(plan, self.port)
+            self.assertEqual([int(c['delta']) for c in preview['changes'][1:]], [-amount, expected], preview)
+            signed = self.sign_mainnet(payload)
+            _, nonce, tip, cap, gas, router, _, call, _ = fields
+            other = Account.from_key((2).to_bytes(32)).sign_transaction(dict(type=2, chainId=1, nonce=int.from_bytes(nonce),
+                maxPriorityFeePerGas=int.from_bytes(tip), maxFeePerGas=int.from_bytes(cap),
+                gas=int.from_bytes(gas), to=router, value=0, data=call, accessList=[]))
+            self.assertIn(b'Wrong signer', self.submit(b'0x' + other.raw_transaction.hex().encode(), plan=plan).stderr)
+            for word in (3, 6):
+                altered = bytearray.fromhex(signed.decode().strip()[2:])
+                altered[altered.index(fields[7]) + 4 + word * 32 + 31] ^= 1
+                self.assertNotEqual(self.submit(('0x' + altered.hex()).encode(), plan=plan).returncode, 0)
+
+            posts = []
+
+            def ambiguous(method, *params):
+                if method == 'eth_sendRawTransaction':
+                    with sqlite3.connect(self.args[1]) as db:
+                        posts.append(db.execute('SELECT signed FROM evm_attempts WHERE plan=?', (plan,)).fetchone())
+                    self.rpc(method, *params)
+                    return None
+                return dict(result=observe(method, *params))
+
+            with proxy(ambiguous) as port:
+                sent = self.submit(signed, port, plan)
+            self.assertIn(('eth_call', simulation, tag), calls)
+            self.assertTrue(all(state == tag for _, _, state in calls))
+            self.assertIn(b'submission unknown', sent.stdout, sent.stderr)
+            self.assertEqual(posts, [(signed.strip().decode(),)])
+            self.assertEqual(self.plan(plan)['state'], 'attempting')
+            self.assertIn(b'pending', self.submit(signed, plan=plan).stdout)
+            self.rpc('evm_mine')
+            status = self.ok('evm-status', plan, self.port).decode()
+            for value in ['confirmed at', 'swap complete', f'input spent {amount}', f'output received {expected}', 'Not final']:
+                self.assertIn(value, status)
+            self.assertEqual(status.count('block balances agree'), 2)
+            self.assertEqual((pool.balance(a), pool.balance(b)), (before[0] - amount, before[1] + expected))
+            self.assertIn('swap complete', json.dumps(self.approval_result(plan)))
+            self.sync()
+
+    def test_swap_gate(self):
+        self.swap_pool()
+        amount = 10**12
+        self.ok(*self.swap_args())
+        self.assertIn(b'evm-approve', self.refused(*self.prepare_swap()))
+        self.swap_approval(uni.A, amount - 1)
+        self.assertIn(b'evm-approve', self.refused(*self.prepare_swap()))
+        self.swap_approval(uni.A, 0, 'revoke')
+        self.swap_approval(uni.A, amount, 'exact')
+        minimum = int(self.quotes()['offer']['minimum'])
+        with sqlite3.connect(self.args[1]) as db:
+            db.execute("UPDATE swap_quotes SET block_time=unixepoch()-301")
+        self.assertIn(b'Stale', self.refused(*self.prepare_swap()))
+        self.ok(*self.swap_args('fresh'))
+        args = self.prepare_swap(quote='fresh')
+        self.assertIn(b'budget', self.refused(*args[:-1], '0x1'))
+        self.assertIn(b'priority fee', self.refused(*args[:-3], hex(CAP + 1), *args[-2:]))
+        with proxy(lambda method, *args: dict(result='0xff' if method == 'eth_getTransactionCount'
+                                                else self.rpc(method, *args))) as port:
+            self.assertIn(b'Stale nonce', self.refused(*self.prepare_swap(quote='fresh', port=port)))
+
+        def ahead(method, *args):
+            value = self.rpc(method, *args)
+            if method == 'eth_getBlockByHash':
+                value['timestamp'] = hex(int(value['timestamp'], 16) + seconds)
+            return dict(result=value)
+
+        for seconds, reason in [(301, b'Stale quote'), (901, b'deadline passed')]:
+            with proxy(ahead) as port:
+                self.assertIn(reason, self.refused(*self.prepare_swap(quote='fresh', port=port)))
+        posts = []
+
+        def interfere(method, *args):
+            if method == 'eth_sendRawTransaction':
+                posts.append(args)
+            if method == 'eth_call':
+                data = args[0]['data']
+                if data.startswith(selector):
+                    return dict(result=f'0x{value:064x}')
+            if method == 'eth_getBalance' and selector == 'eth':
+                return dict(result='0x0')
+            return dict(result=self.rpc(method, *args))
+
+        failures = [('0x70a08231', amount - 1, b'input token balance'),
+                    ('0xdd62ed3e', amount - 1, b'evm-approve'), ('0x414bf389', minimum - 1, b'below the minimum'),
+                    ('eth', 0, b'Insufficient ETH')]
+        for selector, value, message in failures:
+            with proxy(interfere) as port:
+                self.assertIn(message, self.refused(*self.prepare_swap(quote='fresh', port=port)))
+        signed = self.sign_mainnet(self.ok(*self.prepare_swap(quote='fresh')))
+        for selector, value, message in failures:
+            with proxy(interfere) as port:
+                result = self.submit(signed, port)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+        self.assertFalse(posts)
+        self.rpc('evm_setNextBlockTimestamp', int(self.quotes()['fresh']['deadline']) + 1)
+        self.rpc('evm_mine')
+        self.assertIn(b'deadline passed', self.submit(signed).stderr)
+
+    def test_swap_evidence(self):
+        self.swap_pool()
+        self.swap_approval(uni.A, 10**12)
+        self.ok(*self.swap_args())
+        signed = self.sign_mainnet(self.ok(*self.prepare_swap()))
+        self.assertIn(b'submitted', self.submit(signed).stdout)
+        self.rpc('evm_mine')
+        minimum = int(self.quotes()['offer']['minimum'])
+
+        def altered(method, *args):
+            if method == 'eth_call' and hide:
+                return dict(error={'code': -32000, 'message': 'state pruned'})
+            value = self.rpc(method, *args)
+            if method == 'eth_getTransactionReceipt':
+                logs = value['logs']
+                debit, credit = (next(log for log in logs if log['address'] == t) for t in (uni.A, uni.B))
+                change(logs, debit, credit)
+            return dict(result=value)
+
+        hide = False
+        for change, reason in [
+                (lambda logs, d, c: logs.clear(), 'missing'),
+                (lambda logs, d, c: logs.append(dict(c, data='0x' + 'ff' * 32)), 'duplicate'),
+                (lambda logs, d, c: c.update(address=TO), 'missing'),
+                (lambda logs, d, c: c['topics'].__setitem__(2, '0x' + '00' * 12 + TO[2:]), 'missing'),
+                (lambda logs, d, c: d['topics'].__setitem__(2, d['topics'][1]), 'missing'),
+                (lambda logs, d, c: d.update(data=f'0x{10**12 + 1:064x}'), 'not the exact input'),
+                (lambda logs, d, c: c.update(data=f'0x{minimum-1:064x}'), 'below the minimum'),
+                (lambda logs, d, c: c.update(data='0x' + 'ff' * 32), 'balances disagree')]:
+            with proxy(altered) as port:
+                status = self.ok('evm-status', 'rent', port).decode()
+            self.assertIn('swap unknown', status)
+            self.assertIn(reason, status)
+            self.assertNotIn('swap complete', json.dumps(self.approval_result('rent')))
+        hide = True
+        for amount, expected in [(minimum, 'swap complete'), (minimum - 1, 'swap differs')]:
+            def change(logs, d, c):
+                c.update(data=f'0x{amount:064x}')
+            with proxy(altered) as port:
+                status = self.ok('evm-status', 'rent', port).decode()
+            self.assertIn(expected, status)
+            self.assertIn('balances unavailable', status)
+
+    def test_swap_replaced(self):
+        self.swap_pool()
+        self.swap_approval(uni.A, 10**12)
+        self.ok(*self.swap_args())
+        original = self.ok(*self.prepare_swap())
+        self.assertIn(b'submitted', self.submit(self.sign_mainnet(original)).stdout)
+        faster = self.ok('evm-speed-up', 'rent', self.port, 'fast', hex(2 * TIP), hex(2 * CAP), hex(CAP * 1000000))
+        self.assertEqual(rlp.decode(bytes.fromhex(faster[9:].decode()))[4:], rlp.decode(bytes.fromhex(original[9:].decode()))[4:])
+        sent = self.submit(self.sign_mainnet(faster), plan='fast')
+        self.assertIn(b'submitted', sent.stdout, sent.stderr)
+        self.rpc('evm_mine')
+        status = self.status()
+        self.assertIn('swap replaced by plan fast', status)
+        self.assertIn('swap complete', status)
+
+    def test_swap_cancellation(self):
+        self.swap_pool()
+        self.swap_approval(uni.A, 10**12)
+        self.ok(*self.swap_args())
+        original = self.ok(*self.prepare_swap())
+        self.assertIn(b'submitted', self.submit(self.sign_mainnet(original)).stdout)
+        cancel = self.ok('evm-cancel', 'rent', self.port, 'stop', hex(TIP * 2), hex(CAP * 2), hex(CAP * 42000))
+        sent = self.submit(self.sign_mainnet(cancel), plan='stop')
+        self.assertIn(b'submitted', sent.stdout, sent.stderr)
+        self.rpc('evm_mine')
+        status = self.status()
+        self.assertIn('swap replaced by plan stop', status)
+        self.assertNotIn('swap complete', status)
+        self.assertEqual(self.approval_result('rent')['outcome'], 'replaced')
+
+    def test_swap_reverts(self):
+        pool = self.swap_pool()
+        self.swap_approval(uni.A, 10**12)
+        self.ok(*self.swap_args(bps=0))
+        signed = self.sign_mainnet(self.ok(*self.prepare_swap()))
+        expiry = int(self.quotes()['offer']['deadline'])
+        snapshot = self.rpc('evm_snapshot')
+        for expire in [True, False]:
+            sent = self.submit(signed)
+            self.assertIn(b'submitted', sent.stdout, sent.stderr)
+            if expire:
+                self.rpc('evm_setNextBlockTimestamp', expiry + 1)
+            else:
+                # A higher-tip trader moves the price in front of the submitted swap.
+                trader = TO
+                self.rpc('anvil_impersonateAccount', trader)
+                self.rpc('anvil_setBalance', trader, hex(VALUE))
+                amount = 10**20
+                self.rpc('anvil_setStorageAt', uni.A, hex(int(trader, 16)), f'0x{amount:064x}')
+                allowance = keccak(encode(['address', 'address'], [trader, uni.ROUTER]))
+                self.rpc('anvil_setStorageAt', uni.A, hex(int.from_bytes(allowance, 'big')), f'0x{amount:064x}')
+                move = self.rpc('eth_sendTransaction', {'from': trader, 'to': uni.ROUTER, 'gas': hex(500000),
+                                'gasPrice': hex(2 * CAP), 'data': pool.swap(uni.A, uni.B, amount, 1, expiry)})
+            self.rpc('evm_mine')
+            if not expire:
+                self.assertEqual(self.rpc('eth_getTransactionReceipt', move)['status'], '0x1')
+            txid = sent.stdout.split()[0].decode()
+            receipt = self.rpc('eth_getTransactionReceipt', txid)
+            self.assertEqual(receipt['status'], '0x0', (expire, receipt['transactionIndex']))
+            trace = self.rpc('debug_traceTransaction', txid, {'tracer': 'callTracer'})
+            self.assertEqual(trace['revertReason'], 'Transaction too old' if expire else 'Too little received')
+            fee = int(receipt['gasUsed'], 16) * int(receipt['effectiveGasPrice'], 16)
+            status = self.status()
+            self.assertIn('swap reverted', status)
+            self.assertIn(f'gas paid {fee} wei', status)
+            self.assertNotIn('output received', status)
+            if expire:
+                self.assertTrue(self.rpc('evm_revert', snapshot))
+
     def test_swap_quote(self):
         self.start('eth', 'mainnet', 1)
         pool = uni.Pool(self.rpc, ETH)

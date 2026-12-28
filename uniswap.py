@@ -27,6 +27,10 @@ def token(decimals):
     transfer = '60243533' + debit + '602435600435540160043555'
     spend = '600435600052336020526044356040600020' + debit
     move = '604435600435' + debit + '604435602435540160243555'
+    topic = '7f' + keccak(text='Transfer(address,address,uint256)').hex()
+    log = topic + '60206000a3'
+    transfer += '60243560005260043533' + log
+    move += '604435600052602435600435' + log
     methods = {
         'decimals()': f'60{decimals:02x}60005260206000f3',
         'balanceOf(address)': '6004355460005260206000f3',

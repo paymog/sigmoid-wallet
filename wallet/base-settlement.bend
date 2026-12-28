@@ -15,6 +15,8 @@ import ./store.bend as Store
 import ./watch.bend as W
 import ../evm/intent.bend as I
 import ../evm/token.bend as T
+import ../evm/swap.bend as X
+import ../evm/uniswap.bend as U
 import ../evm/grant.bend as Grant
 import ../decoding.bend as D
 import ../input.bend as Input
@@ -43,6 +45,8 @@ def recheck(base: Bool, +net: I.Network, +db: U32, +node: Core.Node, +sender: St
 
 def expected(p: S.Payment) -> R.Fields:
   match p:
+    case S.Swap{sender,owner,X.Terms{n,_,_,_,a,b,f,d,x,y}}:
+      [sender,Pay.quantity(n),U.router(),"0x0","0x" ++ D.hex_encode(X.call(owner,a,b,f,d,x,y))]
     case S.Native{sender,I.Transfer{_,nonce,_,_,_,to,value}}:
       [sender,Pay.quantity(nonce),"0x" ++ D.hex_encode(to),Pay.quantity(value),"0x"]
     case S.Token{sender,T.Payment{_,nonce,_,_,_,contract,+to,+units},grant}:
@@ -66,11 +70,11 @@ def verify(+mode: A.Mode, +db: U32, +node: Core.Node, +net: I.Network, +p: S.Pay
     value : String <- field(db,tx,"value")
     data : String <- field(db,tx,"input")
     destination : String <- field(db,doc,"to")
-    A.check(mode,R.matches([hash,Domain.quantity(I.chain(net)),block,height,D.hex_text(to)],[id,chain,mined,number,D.hex_text(destination)]) && R.matches(expected(p),[D.hex_text(from),nonce,D.hex_text(to),value,D.hex_text(data)]),"Base transaction does not match the payment or receipt")
+    A.check(mode,R.matches([hash,Domain.quantity(I.chain(net)),block,height,D.hex_text(to)],[id,chain,mined,number,D.hex_text(destination)]) && R.matches(expected(p),[D.hex_text(from),nonce,D.hex_text(to),value,D.hex_text(data)]),"EVM transaction does not match the payment or receipt")
     header : Json.Val <- Rpc.get(node,"eth_getBlockByNumber",[W.string(height),Json.Flag{False{}}])
     +canonical : String = Rpc.json(header)
     member : String <- Store.scalar(db,"SELECT CAST(count(*) AS TEXT) FROM json_each(?1,'$.transactions') WHERE ?1->>'hash'=?2 AND ?1->>'number'=?3 AND value=?4",[canonical,block,height,hash])
-    A.check(mode,String.eq(member,"1"),"Base transaction is not in the canonical block")
+    A.check(mode,String.eq(member,"1"),"EVM transaction is not in the canonical block")
     field(db,canonical,"timestamp")
 
 def settle(base: Bool, mode: A.Mode, +db: U32, node: Core.Node, +net: I.Network, text: String, state: String, receipt: O.Receipt) -> IO(String):
