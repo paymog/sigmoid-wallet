@@ -24,10 +24,11 @@ import test_spl as spl
 
 # Include the wrappers: calling an approved helper from a new command is also a bypass.
 SITES = {
-    'keys:for_sign': ['btc/cli:authorize', 'evm/cli:transfer.signer', 'sol/cli:review.request'],
-    'keys:unlock': ['btc/cli:authorize', 'evm/transaction:sign_approved',
+    'keys:for_sign': ['btc/cli:authorize', 'evm/cli:transfer.signer', 'evm/vote-cli:prepare', 'sol/cli:review.request'],
+    'keys:unlock': ['btc/cli:authorize', 'evm/transaction:sign_approved', 'evm/vote-cli:sign',
                     'hype/spot:sign_parts', 'sol/cli:sign'],
-    'keys:recoverable': ['evm/transaction:sign_approved', 'hype/spot:sign_parts'],
+    'keys:recoverable': ['evm/transaction:sign_approved', 'evm/vote-cli:sign', 'hype/spot:sign_parts'],
+    'evm/vote-cli:sign': ['evm/vote-cli:prepare'],
     'keys:edsign': ['sol/cli:sign'],
     'keys:apply': ['keys:point', 'keys:recoverable', 'keys:edpub', 'keys:edsign'],
     'keys:wallet.words': ['keys:apply'],
@@ -46,7 +47,7 @@ SITES = {
     'evm/transaction:approve': ['evm/transaction:sign', 'evm/transaction:token', 'evm/transaction:grant'],
     'sol/cli:sign': ['sol/cli:approve'],
     'hype/spot:sign_parts': ['hype/spot:sign'],
-    'approval:authorize': ['btc/cli:authorize', 'evm/transaction:approve',
+    'approval:authorize': ['btc/cli:authorize', 'evm/transaction:approve', 'evm/vote-cli:prepare',
                            'sol/cli:approve', 'hype/spot:authorize'],
 }
 
@@ -83,6 +84,7 @@ class Guard(unittest.TestCase):
                     callback = {
                         'btc/cli:authorize': 'u => IO.bind(Bip.Ext, Unit, Keys.unlock(Bip.Ext, signing), key => Sign.send(p, jobs, key))',
                         'evm/transaction:approve': '_ => sign_approved(key, preimage, signed(plan))',
+                        'evm/vote-cli:prepare': '_ => sign(locked, s, doc)',
                         'sol/cli:approve': 'u => sign(secret, preimage)',
                         'hype/spot:authorize': 'send',
                     }[caller]

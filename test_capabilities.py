@@ -16,6 +16,11 @@ class Capabilities(unittest.TestCase):
     def test_released_inventory(self):
         check(self.data)
 
+    def test_vote_is_required(self):
+        self.data['interfaces']['cli-signer']['commands'].remove('vote')
+        with self.assertRaisesRegex(SystemExit, 'wrong signer commands'):
+            check(self.data)
+
     def test_unknown_mode(self):
         self.modes['solana-token2022'] = self.modes['solana-spl']
         with self.assertRaisesRegex(SystemExit, 'solana-token2022'):

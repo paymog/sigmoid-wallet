@@ -9,9 +9,7 @@ import ../decoding.bend as D
 import bend-kit-crypto@0.2.3.0/crypto.bend as Crypto
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
 
-def recover.words(n: U32, data: Array<U32>) -> IO(Result<&1, &1, U32 & String, U32 & Array<U32>>):
-  import "./recover.c"
-  import "./recover.js"
+import ./recover-words.bend as Recover
 
 def digest(data: Bytes.Bytes) -> IO(I.Octets):
   Bytes.Bytes{n, a} = data
@@ -22,7 +20,7 @@ def digest(data: Bytes.Bytes) -> IO(I.Octets):
 def address(+mode: A.Mode, data: Bytes.Bytes) -> IO(String):
   Bytes.Bytes{n, a} = data
   do IO<String>:
-    pair : U32 & Array<U32> <- A.checked(U32 & Array<U32>, mode, recover.words(n, a))
+    pair : U32 & Array<U32> <- A.checked(U32 & Array<U32>, mode, Recover.recover.words(n, a))
     hash : I.Octets <- digest(Tx.to_bytes(Public.octets(pair)))
     return "0x" ++ D.hex_encode(List.drop(&2, Nat, hash, 12n))
 
