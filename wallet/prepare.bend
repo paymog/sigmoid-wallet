@@ -79,16 +79,26 @@ def payment_rows(pair: Batch.Rows & String, rate: Nat, cap: String) -> IO(Paymen
     payment : Payment.Payment <- Input.require(Payment.Payment, Payment.build(Some{Batch.outputs(rows)}, Some{rate}, cap, 0n, 1n), "Invalid payment total, weight or fee cap")
     return (payment, csv)
 
+def direct(pairs: List<String>, network: String, rate: Nat, cap: String) -> IO(Payment.Payment & String):
+  do IO<Payment.Payment & String>:
+    payment : Payment.Payment <- Input.require(Payment.Payment, Payment.parse(pairs, network, Nat.show(rate), cap, 0n, 1n), "Invalid payment intent")
+    return (payment, "")
+
+def pair(batch: Bool, first: String, second: String, network: String, rate: Nat, cap: String) -> IO(Payment.Payment & String):
+  match batch:
+    case True{}:
+      do IO<Payment.Payment & String>:
+        rows : Batch.Rows & String <- Csv.load(second, Batch.Bitcoin{}, network)
+        payment_rows(rows, rate, cap)
+    case False{}:
+      direct([first, second], network, rate, cap)
+
 def request(args: List<String>, network: String, rate: Nat, cap: String) -> IO(Payment.Payment & String):
   match args:
-    case ["--batch", +path]:
-      do IO<Payment.Payment & String>:
-        pair : Batch.Rows & String <- Csv.load(path, Batch.Bitcoin{}, network)
-        payment_rows(pair, rate, cap)
+    case [+first, second]:
+      pair(String.eq(first, "--batch"), first, second, network, rate, cap)
     case pairs:
-      do IO<Payment.Payment & String>:
-        payment : Payment.Payment <- Input.require(Payment.Payment, Payment.parse(pairs, network, Nat.show(rate), cap, 0n, 1n), "Invalid payment intent")
-        return (payment, "")
+      direct(pairs, network, rate, cap)
 
 def save(csv: String, +db: U32, id: String, tx: Tx.Tx, payment: Payment.Payment, encoded: String) -> IO(Unit):
   match csv:
