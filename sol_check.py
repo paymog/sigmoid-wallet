@@ -23,7 +23,7 @@ from evm_check import Replay
 from test_profiles import SOL
 from test_results import check_bad_caps, check_fee_cap, check_payment_time, check_refresh, stored_preview, view, without_previews
 from test_wallet import wallet
-from test_mcp import agent, compare_preview
+from test_mcp import agent, compare_preview, prepared
 
 DEV = 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG'
 MAIN = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d'
@@ -401,8 +401,10 @@ class Solana(unittest.TestCase):
         self.server.respond = respond
         payment = dict(kind='sol', to=dest, amount='100', fee_cap='5000')
         preview = agent(self.args[1], 'payer', self.port, **payment)
+        payload = prepared(self.args[1], 'payer', self.port, payment, preview)
         result = self.prepare(100)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), payload.encode())
         report = json.loads(wallet(*self.args, 'sol-preview', 'rent', self.port).stdout)
         self.assertEqual(report['status'], 'complete')
         compare_preview(preview, self.args, 'rent', report)
@@ -443,11 +445,14 @@ class Solana(unittest.TestCase):
         self.server.respond = respond
         track = wallet(*self.args, 'sol-token', 'payer', self.port, 'coin', str(MINT), str(ata(PAYER)))
         self.assertEqual(track.returncode, 0, track.stderr)
-        preview = agent(self.args[1], 'payer', self.port, kind='spl', asset='coin', to=str(OWNER),
-                        amount='1', fee_cap='5002', compute_unit_limit='200000', compute_unit_price='6')
+        payment = dict(kind='spl', asset='coin', to=str(OWNER), amount='1', fee_cap='5002',
+                       compute_unit_limit='200000', compute_unit_price='6')
+        preview = agent(self.args[1], 'payer', self.port, **payment)
+        payload = prepared(self.args[1], 'payer', self.port, payment, preview)
         result = wallet(*self.args, 'sol-token-prepare', 'payer', self.port, 'pay', 'coin', str(OWNER), '1',
                         '5002', BLOCK, '--compute-unit-limit', '200000', '--compute-unit-price', '6')
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), payload.encode())
         report = json.loads(wallet(*self.args, 'sol-preview', 'pay', self.port).stdout)
         self.assertEqual(report['status'], 'complete', report)
         compare_preview(preview, self.args, 'pay', report)

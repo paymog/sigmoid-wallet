@@ -51,17 +51,19 @@ type Decision is Data:
   Invalid{}
   Missing{}
 
+def tool(+s: String) -> ReadTool:
+  Bool.pick(ReadTool,String.eq(s,"profiles"),Profiles{},
+  Bool.pick(ReadTool,String.eq(s,"balance"),Snapshot{Funds{}},
+  Bool.pick(ReadTool,String.eq(s,"history"),Snapshot{Activity{}},
+  Bool.pick(ReadTool,String.eq(s,"addresses"),Snapshot{Receive{}},
+  Bool.pick(ReadTool,String.eq(s,"status"),Status{False{}},
+  Bool.pick(ReadTool,String.eq(s,"simulate_plan"),Status{True{}},
+  Bool.pick(ReadTool,String.eq(s,"preview_payment"),Preview{},Unknown{})))))))
+
 def known(name: Value) -> ReadTool:
   match name:
-    case Str{"profiles"}: Profiles{}
-    case Str{"balance"}: Snapshot{Funds{}}
-    case Str{"history"}: Snapshot{Activity{}}
-    case Str{"addresses"}: Snapshot{Receive{}}
-    case Str{"status"}: Status{False{}}
-    case Str{"simulate_plan"}: Status{True{}}
-    case Str{"preview_payment"}: Preview{}
+    case Str{s}: tool(s)
     case _: Unknown{}
-
 def args(values: Value) -> Shape:
   match values:
     case Absent{}: Empty{}

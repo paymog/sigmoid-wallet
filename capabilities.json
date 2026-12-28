@@ -4,8 +4,8 @@
     "agent": {
       "asset": "sigmoid-mcp",
       "signs": false,
-      "readOnly": true,
-      "tools": ["profiles", "balance", "history", "addresses", "status", "preview_payment", "simulate_plan"]
+      "readOnly": false,
+      "tools": ["profiles", "balance", "history", "addresses", "status", "preview_payment", "simulate_plan", "prepare_payment"]
     },
     "cli-view": {
       "asset": "sigmoid-view",

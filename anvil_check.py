@@ -19,7 +19,7 @@ from check import BINARY, PHRASE, check_substitution, invoke
 from test_profiles import ETH, PATH
 from test_results import check_payment_time, stored_preview, view
 from test_wallet import wallet
-from test_mcp import agent, compare_preview
+from test_mcp import agent, compare_preview, offline, prepared
 
 TO = '0x' + '12' * 20
 CAP = 30_000_000_000
@@ -1663,13 +1663,16 @@ class Anvil(Node):
                     self.refused(*prepare)
                     error = agent(self.args[1], 'alice', self.port, refused=True, **request)
                     self.assertEqual(error['code'], 'simulation_refused')
+                    agent(self.args[1], 'alice', self.port, refused=True, request='revert', **request)
         db = Path(self.args[1])
         copy = db.with_name('cli.db')
         copy.write_bytes(db.read_bytes())
         preview = agent(db, 'alice', self.port, **request)
+        payload = prepared(db, 'alice', self.port, request, preview)
         expected = wallet('--db', str(copy), *prepare)
         self.assertEqual(expected.returncode, 0, expected.stderr)
         self.assertEqual(self.ok(*prepare), expected.stdout)
+        self.assertEqual(self.plan('rent')['payload'], payload)
         report = wallet('--db', str(copy), 'evm-preview', 'rent', self.port)
         self.assertEqual(report.returncode, 0, report.stderr)
         compare_preview(preview, ('--db', str(copy)), 'rent', json.loads(report.stdout))
@@ -1684,7 +1687,36 @@ class Anvil(Node):
         self.refused(*self.prepare(value=VALUE + 1))
         error = agent(self.args[1], 'alice', self.port, refused=True, **request)
         self.assertEqual(error['code'], 'insufficient_funds')
+        failed = agent(self.args[1], 'alice', self.port, refused=True, request='failed', **request)
+        self.assertEqual(failed['code'], 'insufficient_funds')
         self.mcp_payment()
+        original = self.args
+        self.args = ['--db', str(Path(original[1]).with_name('agent.db'))]
+        request.update(profile='alice', request='A' * 64, amount=str(VALUE))
+        result, = offline(self.args[1], 'alice', request)
+        plan = result['result']['plan']
+        agent(self.args[1], port=self.port, refused=True, **dict(request, request='duplicate_nonce'))
+        manual = str(Path(original[1]).with_name('manual.db'))
+        with sqlite3.connect(manual) as conn, sqlite3.connect(original[1]) as source:
+            source.backup(conn)
+            conn.execute('DELETE FROM evm_plans')
+        created = wallet('--db', manual, *self.prepare(plan=plan))
+        self.assertEqual(created.returncode, 0, created.stderr)
+        before = Path(manual).read_bytes()
+        conflict, = offline(manual, 'alice', request)
+        self.assertEqual(conflict['error']['code'], 'preparation_refused')
+        self.assertEqual(Path(manual).read_bytes(), before)
+        signed = self.sign_item(plan)
+        self.assertEqual(self.submit(signed, plan=plan).returncode, 0)
+        for mine in (False, True):
+            if mine:
+                self.rpc('evm_mine')
+                self.ok('evm-status', plan, self.port)
+            replay, = offline(self.args[1], 'alice', request)
+            self.assertEqual(replay['result']['plan'], plan)
+            self.assertEqual(replay['result']['state'], self.plan(plan)['state'])
+            self.assertTrue(replay['result']['submitted'])
+            self.assertEqual(replay['result']['confirmed'], mine)
 
     def test_mcp_erc20(self):
         self.start('eth', 'sepolia', 11155111)

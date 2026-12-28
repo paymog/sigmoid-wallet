@@ -207,6 +207,9 @@ if [ "$mode" = regtest ]; then
     done
     TMPDIR="$node_dir" python3 restore_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie"
     python3 batch_check.py "$node_dir/public.db" "$port" "$node_dir/$network/.cookie" "$miner"
+    wallet_rpc sigmoid-miner -named sendtoaddress address="$wpkh_address" amount=0.001 fee_rate=2 >/dev/null
+    mine 1 "$miner"
+    python3 prepare_check.py race "$node_dir/public.db" "$port" "$node_dir/$network/.cookie" "$miner"
     python3 multisig_check.py spend "$node_dir/public.db" "$network" "$port" "$node_dir/$network/.cookie" "$miner" || die "Multisig funding check failed"
 
     public=(./sigmoid-wallet --db "$node_dir/pruned.db")

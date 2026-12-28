@@ -41,7 +41,7 @@ static Term mcp_uri(Env e, Term *f, IoWork *w) {
       pos += 3;
     } else uri[pos++] = c;
   }
-  memcpy(uri + pos, "?mode=ro", 9);
+  memcpy(uri + pos, f[1] ? "?mode=rw" : "?mode=ro", 9);
   Term result = io_done(e, io_str(e, uri, pos + 8));
   free(path);
   free(uri);
@@ -72,6 +72,8 @@ static int mcp_refusal(FILE *errors) {
   char text[4096];
   rewind(errors);
   text[fread(text, 1, sizeof text - 1, errors)] = 0;
+  if (strstr(text,"Request intent conflict")) return 11;
+  if (strstr(text,"Missing granted profile")) return 12;
   if (strstr(text,"Insufficient") || strstr(text,"insufficient") || strstr(text,"Cannot fund payment")) return 3;
   if (strstr(text,"genesis") || strstr(text,"chain ID") || strstr(text,"anchor is not canonical")) return 4;
   if (strstr(text,"Gas budget") || strstr(text,"fee cap") || strstr(text,"Rate below")) return 5;
@@ -86,9 +88,9 @@ static int mcp_refusal(FILE *errors) {
 static Term mcp_worker(Env e, Term *f, IoWork *w) {
   int fd[2];
   if (pipe(fd)) return io_done(e, 2);
-  int preview = f[0] != 0;
+  int live = f[0] != 0, preview = f[0] == 1;
   FILE *errors = NULL;
-  if (preview && (!(errors = tmpfile()) || !mkdtemp(mcp_dir))) {
+  if (live && (!(errors = tmpfile()) || (preview && !mkdtemp(mcp_dir)))) {
     if (errors) fclose(errors);
     close(fd[0]);
     close(fd[1]);
@@ -126,6 +128,8 @@ static Term mcp_worker(Env e, Term *f, IoWork *w) {
   if (preview) {
     mcp_cleanup();
     strcpy(mcp_dir, "/tmp/sigmoid-mcp-XXXXXX");
+  }
+  if (live) {
     failure = WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM ? 7 : mcp_refusal(errors);
     fclose(errors);
   }

@@ -1,6 +1,7 @@
 import Base
 import ./mcp-args.bend as A
 import ./mcp-scope.bend as M
+import ./identifier.bend as N
 
 def field(k: String,v: String) -> M.Value: M.Field{k,M.Str{v}}
 
@@ -47,3 +48,21 @@ def validated(+xs: List<&2,M.Value>, ok: {A.fields(xs) == True{} : Bool}) ->
 def intent(profile,i,valid):
   +xs = arguments(profile,i)
   Equal.trans(Maybe<&2,M.Intent>,A.parse(M.Obj{xs}),A.checked(True{},xs),Some{i},validated(xs,valid),decode(profile,i))
+
+# An explicit request ID is not a payment field. Stripping it must not discard a fee or recipient.
+law requested:
+  for +key: String
+  for +profile: String
+  for +i: M.Intent
+  for public: {N.public(key,64n) == True{} : Bool}
+  for valid: {A.fields(arguments(profile,i)) == True{} : Bool}
+  {A.payment(M.Str{key},M.Obj{field("request",key) <> arguments(profile,i)}) == Some{(key,i)} : Maybe<&2,+Sigma<String,_ => M.Intent>>}
+
+def accepted(+key: String, +i: M.Intent, +v: Maybe<&2,M.Intent>, public: {N.public(key,64n) == True{} : Bool}, h: {v == Some{i} : Maybe<&2,M.Intent>}) ->
+    {Maybe.bind(&2,M.Intent,+Sigma<String,_ => M.Intent>,v,x => Bool.pick(Maybe<&2,+Sigma<String,_ => M.Intent>>,N.public(key,64n),Some{(key,x)},None{})) == Some{(key,i)} : Maybe<&2,+Sigma<String,_ => M.Intent>>}:
+  %Equal.sym(Maybe<&2,M.Intent>,v,Some{i},h) : {Maybe.bind(&2,M.Intent,+Sigma<String,_ => M.Intent>,_,x => Bool.pick(Maybe<&2,+Sigma<String,_ => M.Intent>>,N.public(key,64n),Some{(key,x)},None{})) == Some{(key,i)} : Maybe<&2,+Sigma<String,_ => M.Intent>>}
+  %Equal.sym(Bool,N.public(key,64n),True{},public) : {Bool.pick(Maybe<&2,+Sigma<String,_ => M.Intent>>,_,Some{(key,i)},None{}) == Some{(key,i)} : Maybe<&2,+Sigma<String,_ => M.Intent>>}
+  {==}
+
+def requested(key,profile,i,public,valid):
+  accepted(key,i,A.parse(M.Obj{arguments(profile,i)}),public,intent(profile,i,valid))

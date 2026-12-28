@@ -142,9 +142,9 @@ def check(data):
     keys(interfaces, ('agent', 'cli-wallet', 'cli-signer', 'cli-view'), 'interfaces')
     agent = interfaces['agent']
     keys(agent, ('asset', 'signs', 'readOnly', 'tools'), 'agent')
-    require(agent['signs'] is False and agent['readOnly'] is True, 'agent', 'expected read-only wallet')
+    require(agent['signs'] is False and agent['readOnly'] is False, 'agent', 'expected unsigned preparation only')
     require(strings(agent['tools'], 'agent') == {'profiles', 'balance', 'history', 'addresses', 'status',
-                                                 'preview_payment', 'simulate_plan'},
+                                                 'preview_payment', 'simulate_plan', 'prepare_payment'},
             'agent', 'unexpected tool set')
     targets = runpy.run_path(ROOT / 'release/build.py')['TARGETS']
     binaries = runpy.run_path(ROOT / 'release/verify.py')['BINARIES']

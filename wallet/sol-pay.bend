@@ -89,14 +89,13 @@ def simulate(db: U32, node: Core.Node, raw: String) -> IO(Unit):
     ok : String <- Store.scalar(db, "SELECT CASE WHEN json_type(?1,'$.value.err')='null' AND coalesce(json_type(?1,'$.value.replacementBlockhash'),'null')='null' THEN 'ok' ELSE 'failed' END", [Rpc.json(reply)])
     Input.check(String.eq(ok, "ok"), "Solana simulation failed or replaced the blockhash")
 
-def save(+db: U32, id: String, name: String, +network: String, address: String, +hash: String, expiry: String, encoded: String, raw: String, cap: String) -> IO(Unit):
+def save(target: Store.Target, +db: U32, id: String, name: String, +network: String, address: String, +hash: String, expiry: String, encoded: String, raw: String, cap: String) -> IO(Unit):
   do IO<Unit>:
     Store.execute(db, "CREATE TABLE IF NOT EXISTS sol_plans(id TEXT PRIMARY KEY,name TEXT,network TEXT,payer TEXT,hash TEXT,expiry TEXT,message TEXT,UNIQUE(network,message))", [])
     Store.add_column(db, "sol_plans", "fee_cap", "TEXT")
     Store.execute(db, "INSERT INTO sol_plans(id,name,network,payer,hash,expiry,message,fee_cap) VALUES(?,?,?,?,?,?,?,?)", [id, name, network, address, hash, expiry, encoded, cap])
-    Store.finish(db)
     IO.print_err("Review on " ++ network ++ " with --blockhash " ++ hash)
-    IO.print(raw)
+    Store.publish(target, db, raw)
 
 def transfer_rows(pair: Batch.Rows & String) -> IO(B.Rows & String):
   (rows, csv) = pair
@@ -119,7 +118,7 @@ def save_batch(csv: String, db: U32, id: String) -> IO(Unit):
     case "": IO.pure(Unit, Unit{})
     case text: Csv.save(db, id, text, "")
 
-def prepare(pair: B.Rows & String, +db: U32, +id: String, name: String, +network: String, +address: String,
+def prepare(target: Store.Target, pair: B.Rows & String, +db: U32, +id: String, name: String, +network: String, +address: String,
     +hash: String, +expiry: String, +cap: String, +b: H.Budget, port: String) -> IO(Unit):
   (+rows, csv) = pair
   do IO<Unit>:
@@ -134,19 +133,22 @@ def prepare(pair: B.Rows & String, +db: U32, +id: String, name: String, +network
     simulate(db, node, raw)
     live(node, hash, expiry)
     save_batch(csv, db, id)
-    save(db, id, name, network, address, hash, expiry, encoded, raw, cap)
+    save(target, db, id, name, network, address, hash, expiry, encoded, raw, cap)
 
-def run(args: List<String>, file: String) -> IO(Unit):
+def stage(args: List<String>, +target: Store.Target) -> IO(Unit):
   match args:
     case +name <> port <> +id <> recipient <> value <> +cap <> +hash <> rest:
       do IO<Unit>:
         +b : H.Budget <- options(rest)
         Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
-        +db : U32 <- Store.snapshot(file, name, "sol-sync")
+        +db : U32 <- Store.payment(target, name, "sol-sync")
         +network : String <- Store.scalar(db, "SELECT network FROM profiles WHERE name=? AND chain='sol'", [name])
         +address : String <- Store.scalar(db, "SELECT address FROM profiles WHERE name=?", [name])
         +expiry : String <- Store.scalar(db, "SELECT expiry FROM sol_accounts WHERE name=? AND hash=?", [name, hash])
         pair : B.Rows & String <- request(recipient, value, network)
-        prepare(pair, db, id, name, network, address, hash, expiry, cap, b, port)
+        prepare(target, pair, db, id, name, network, address, hash, expiry, cap, b, port)
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")
+
+def run(args: List<String>, file: String) -> IO(Unit):
+  stage(args, Store.Standalone{file})

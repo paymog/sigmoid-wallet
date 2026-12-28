@@ -42,16 +42,19 @@ def ledger(frozen: Bool) -> String:
   lock = Bool.pick(String, frozen, "WHEN EXISTS(SELECT 1 FROM frozen f WHERE f.name=l.name AND f.point=l.txid||':'||l.vout) THEN 'frozen' ", "")
   "WITH snapshot AS (SELECT l.*,CASE WHEN status<>'confirmed' THEN status " ++ lock ++ "WHEN r.plan IS NOT NULL THEN 'reserved' ELSE status END AS kind FROM ledger l JOIN profiles p USING(name) LEFT JOIN reservations r ON r.network=p.network AND r.txid=l.txid AND r.vout=l.vout WHERE l.name=?1) "
 
-def btc(command: String) -> String:
-  match command:
-    case "balance":
+def snapshot(balance: Bool, +other: String) -> String:
+  match balance:
+    case True{}:
       "SELECT CASE WHEN total BETWEEN 0 AND 2100000000000000 THEN json_object(" ++ bitcoin() ++ "'spendable',CAST(total AS TEXT)) ELSE 'overflow' END FROM profiles JOIN " ++ saved("checkpoints") ++ " USING(name) CROSS JOIN (SELECT coalesce(sum(sats),0) total FROM snapshot WHERE kind='confirmed') WHERE name=?1 AND chain='btc'"
-    case +other:
+    case False{}:
       filter = Bool.pick(String, String.eq(other, "utxos"), " WHERE spender IS NULL", "")
       pending = Bool.pick(String, String.eq(other, "history"), "'unsettled',(SELECT json_group_array(json_object(" ++ tracking() ++ ")) FROM (SELECT * FROM tracked WHERE name=?1 AND depth<=0 ORDER BY txid)),", "")
       "SELECT json_object(" ++ bitcoin() ++ pending ++ "'outputs',(SELECT json_group_array(json_object('txid',txid,'vout',CAST(vout AS TEXT)," ++
       "'sats',CAST(sats AS TEXT),'address',address,'depth',CAST(depth AS TEXT),'state',kind,'spender',spender)) FROM (SELECT * FROM snapshot" ++
       filter ++ " ORDER BY depth DESC,txid,vout))) FROM profiles JOIN " ++ saved("checkpoints") ++ " USING(name) WHERE name=?1 AND chain='btc'"
+
+def btc(+command: String) -> String:
+  snapshot(String.eq(command,"balance"), command)
 
 def coverage(reason: String) -> String:
   "'complete',json(CASE coverage WHEN 'complete' THEN 'true' ELSE 'false' END),'reason',CASE WHEN coverage IS NOT 'complete' THEN '" ++ reason ++ "' END,"

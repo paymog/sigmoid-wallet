@@ -196,7 +196,7 @@ class Results(unittest.TestCase):
                         'hype/asset.bend', 'sol/checked.bend'})
         for module in ('approval base-oracle batch-file build change coins control core cursor delta descriptors '
                        'discover erc20 evm evm-family evm-pay evm-preview evm-reserve evm-speed evm-speed-up '
-                       'funding gap hyper hyper-pay mcp-args mcp-preview mcp-scope multi multifund multikeys origin prepare '
+                       'funding gap hyper hyper-pay mcp-args mcp-preview mcp-request mcp-scope multi multifund multikeys origin prepare '
                        'preview-store profile psbt public quote receipt reserve rpc select snapshot sol-budget '
                        'sol-history sol-net sol-pay sol-preview sol-sync spl spl-pay store token-pay tracking units watch').split():
             allowed.add(f'wallet/{module}.bend')

@@ -61,24 +61,40 @@ def schema(version: String, +db: U32) -> IO(Unit):
     case _:
       IO.die(Unit, 1, "Unsupported wallet database version")
 
-def open(+file: String) -> IO(U32):
+def acquire(+file: String, wait_ms: U32) -> IO(U32):
   do IO<U32>:
     Input.check(Bool.not(String.eq(file, "") || String.eq(file, ":memory:")), "Specify a persistent wallet database")
     +db : U32 <- IO.try(U32, SQL.db.open(file))
-    execute(db, "PRAGMA busy_timeout=5000", [])
+    execute(db, "PRAGMA busy_timeout=" ++ U32.show(wait_ms), [])
     execute(db, "BEGIN IMMEDIATE", [])
     version : String <- scalar(db, "SELECT CAST(user_version AS TEXT) FROM pragma_user_version", [])
     schema(version, db)
     return db
 
+def open(file: String) -> IO(U32):
+  acquire(file,5000)
+
 def get(db: U32, command: String, sql: String, values: List<&2, String>) -> IO(String):
   scalar(db, sql, values)
 
-def snapshot(file: String, name: String, sync: String) -> IO(U32):
+# A caller that owns the transaction must commit the plan and its request binding together.
+type Target is Data:
+  Standalone{file: String}
+  Transaction{db: U32}
+
+def begin(target: Target) -> IO(U32):
+  match target:
+    case Standalone{file}: open(file)
+    case Transaction{db}: IO.pure(U32,db)
+
+def payment(target: Target, name: String, sync: String) -> IO(U32):
   do IO<U32>:
-    +db : U32 <- open(file)
-    R.snapshot(~get, db, "", name, sync)
+    +db : U32 <- begin(target)
+    R.snapshot(~get,db,"",name,sync)
     return db
+
+def snapshot(file: String, name: String, sync: String) -> IO(U32):
+  payment(Standalone{file},name,sync)
 
 def token(db: U32, +name: String, id: String, table: String, command: String) -> IO(Unit):
   do IO<Unit>:
@@ -96,3 +112,11 @@ def finish(+db: U32) -> IO(Unit):
   do IO<Unit>:
     execute(db, "COMMIT", [])
     IO.try(Unit, SQL.db.close(db))
+
+def publish(target: Target, db: U32, output: String) -> IO(Unit):
+  match target:
+    case Transaction{_}: IO.pure(Unit,Unit{})
+    case Standalone{_}:
+      do IO<Unit>:
+        finish(db)
+        IO.print(output)
