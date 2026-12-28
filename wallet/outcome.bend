@@ -12,6 +12,7 @@ import ./review.bend as Review
 import ../bitcoin/psbt.bend as Psbt
 import ../evm/intent.bend as Eth
 import ../evm/token.bend as Token
+import ../evm/grant.bend as Grant
 import ../hype/policy.bend as Spot
 import ../sol/policy.bend as Sol
 import ../sol/address.bend as Address
@@ -171,9 +172,14 @@ def btc(state: Tag, empty: Bool, tracked: List<&2, String>, text: String, id: St
     case _ False{} parts: tracked_btc(parts, text, id, options)
     case _ _ _: invalid()
 
-def lookup(family: String, +state: String, +txid: String, kind: String, info: String, options: String) -> Decision:
+def describe_evm(note: String, result: Decision) -> Decision:
+  match result:
+    case Fail{why}: Fail{why}
+    case Done{S.Row{outcome,detail,hash,actions}}: Done{S.Row{outcome,detail ++ note,hash,actions}}
+
+def lookup(family: String, +state: String, +txid: String, kind: String, info: String, +options: String) -> Decision:
   match family:
-    case "evm": evm(tag(state), String.is_empty(txid), state, txid, Bool.pick(String, String.eq(kind, "original"), "\"speed_up\",\"cancel\"", ""), info)
+    case "evm": describe_evm(options,evm(tag(state), String.is_empty(txid), state, txid, Bool.pick(String, String.eq(kind, "original") && String.is_empty(options), "\"speed_up\",\"cancel\"", ""), info))
     case "solana": sol(tag(state), String.is_empty(txid), txid)
     case "hypercore": core(tag(state))
     case _: btc(tag(state), String.is_empty(txid), String.split(info, ':'), state, txid, options)
@@ -210,7 +216,8 @@ def query(family: String, +t: String, +modern: Bool) -> String:
       +attempts = P.has(t, "evm_attempts")
       Bool.pick(String, modern, ",winners AS (SELECT original,id,min(rowid) FROM evm_plans WHERE state GLOB 'confirmed at *' OR state GLOB 'failed at *' GROUP BY original)", "") ++
       " SELECT x.id,x.at,e.id,e.state," ++ Bool.pick(String, attempts, "CASE WHEN a.plan IS NULL THEN '' ELSE nullif(a.txid,'') END", "''") ++ "," ++
-      Bool.pick(String, modern, "e.kind,coalesce(w.id,'')", "'',''") ++ ", '' FROM targets x " ++
+      Bool.pick(String, modern, "e.kind,coalesce(w.id,'')", "'',''") ++
+      Bool.pick(String,P.has(t,"approval_plans"),", CASE WHEN e.raw GLOB 'approve:*' THEN ' Allowance change.'||coalesce((SELECT ' Allowance '||verdict||': requested '||target||', observed '||observed||' at '||block FROM approval_plans WHERE plan=e.id AND (e.state GLOB 'confirmed at *' OR e.state GLOB 'failed at *')),'') ELSE '' END",", ''") ++ " FROM targets x " ++
       Bool.pick(String, modern, "JOIN evm_plans p ON p.id=x.id JOIN evm_plans e ON e.original IS p.original LEFT JOIN winners w ON w.original=e.original", "JOIN evm_plans e ON e.id=x.id") ++
       Bool.pick(String, attempts, " LEFT JOIN evm_attempts a ON a.plan=e.id", "") ++ " ORDER BY x.id,e.rowid"
 
@@ -252,20 +259,30 @@ def group(+family: String, +table: String, +tables: String, modern: Bool, all: B
   "SELECT *,'" ++ family ++ "',CAST(count(*) OVER (PARTITION BY id) AS TEXT) FROM (WITH targets(id,at) AS (SELECT id,json_quote(CAST(refreshed_at AS TEXT)) FROM " ++ Q.saved(table) ++ scope ++ ")" ++
     query(family, tables, modern) ++ ") AS members"
 
-def report(saved: P.Saved, at: String, value: String) -> String:
+def allowance(saved: P.Read, db: U32, command: String, id: String) -> IO(String):
+  match saved:
+    case P.Loaded{P.Saved{"evm",_,_,I.Plan{_,_,_,_,text},_,_,_}}:
+      Bool.pick(Unit -> IO(String),String.starts_with(text,"approve:0x"),_ => R.scalar(db,command,
+        "SELECT ',\"allowance\":'||json_object('asset',asset,'spender',spender,'prior',prior,'target',target," ++
+        "'status',CASE WHEN mined THEN verdict END,'observed',CASE WHEN mined THEN observed END,'block',CASE WHEN mined THEN block END) " ++
+        "FROM approval_plans JOIN (SELECT id,(state GLOB 'confirmed at *' OR state GLOB 'failed at *') AS mined FROM evm_plans) ON plan=id WHERE plan=?",[id]),_ => IO.pure(String,""))(Unit{})
+    case _: IO.pure(String,"")
+
+def report(saved: P.Saved, at: String, value: String, extra: String) -> String:
   P.Saved{_, profile, _, I.Plan{chain, network, _, name, _}, _, _, identity} = saved
-  "{\"identity\":" ++ R.quote(identity) ++ ",\"name\":" ++ R.quote(name) ++ ",\"profile\":" ++ R.quote(profile) ++ ",\"chain\":" ++ R.quote(chain) ++ ",\"network\":" ++ R.quote(network) ++ ",\"checked_at\":" ++ at ++ ",\"outcome\":" ++ value
+  "{\"identity\":" ++ R.quote(identity) ++ ",\"name\":" ++ R.quote(name) ++ ",\"profile\":" ++ R.quote(profile) ++ ",\"chain\":" ++ R.quote(chain) ++ ",\"network\":" ++ R.quote(network) ++ ",\"checked_at\":" ++ at ++ extra ++ ",\"outcome\":" ++ value
 
 def parsed(-A: Data, result: Result<&2, &2, String, A>) -> Bool:
   match result:
     case Done{_}: True{}
     case Fail{_}: False{}
 
-def transaction(raw: Maybe<&2, D.Octets>, token: Bool, net: Eth.Network) -> Bool:
-  match raw token:
-    case None{} _: False{}
-    case Some{bytes} True{}: parsed(Token.Payment, Token.prepare(bytes, net))
-    case Some{bytes} False{}: parsed(Eth.Plan, Eth.prepare(bytes, net))
+def transaction(raw: Maybe<&2, D.Octets>, grant: Bool, token: Bool, net: Eth.Network) -> Bool:
+  match raw grant token:
+    case None{} _ _: False{}
+    case Some{bytes} True{} _: parsed(Token.Payment, Grant.prepare(bytes, net))
+    case Some{bytes} False{} True{}: parsed(Token.Payment, Token.prepare(bytes, net))
+    case Some{bytes} False{} False{}: parsed(Eth.Plan, Eth.prepare(bytes, net))
 
 def solana(packet: Result<&2, &2, String, Sol.Input>, payer: Maybe<&2, D.Octets>) -> Bool:
   match packet payer:
@@ -289,17 +306,19 @@ def readable(family: String, plan: I.Plan) -> Bool:
     case _:
       I.Plan{chain, network, _, _, +text} = plan
       +token = String.starts_with(text, "erc20:0x")
-      ok = (token || String.starts_with(text, "0x")) && Nat.is_le(String.length(text), Bool.pick(Nat, token, 390n, 354n))
-      Bool.pick(Unit -> Bool, ok, _ => transaction(D.hex(String.drop(text, Bool.pick(Nat, token, 8n, 2n))), token, Review.evm_network(chain, network)), _ => False{})(Unit{})
+      +grant = String.starts_with(text,"approve:0x")
+      ok = (grant || token || String.starts_with(text, "0x")) && Nat.is_le(String.length(text), Bool.pick(Nat, grant, 392n, Bool.pick(Nat, token, 390n, 354n)))
+      offset = Bool.pick(Nat,grant,10n,Bool.pick(Nat,token,8n,2n))
+      Bool.pick(Unit -> Bool, ok, _ => transaction(D.hex(String.drop(text,offset)), grant, token, Review.evm_network(chain, network)), _ => False{})(Unit{})
 
 def failed(name: String) -> String:
   "{\"name\":" ++ R.quote(name) ++ ",\"error\":\"Cannot read this payment.\"}"
 
-def listed(result: P.Read, value: Result<&2, &2, String, String>, id: String, at: String) -> String:
+def listed(result: P.Read, value: Result<&2, &2, String, String>, id: String, at: String, extra: String) -> String:
   match result value:
     case P.Loaded{P.Saved{+family, profile, state, +plan, path, hash, identity}} Done{text}:
       saved : P.Saved = P.Saved{family, profile, state, plan, path, hash, identity}
-      Bool.pick(Unit -> String, readable(family, plan), _ => report(saved, at, text), _ => failed(id))(Unit{})
+      Bool.pick(Unit -> String, readable(family, plan), _ => report(saved, at, text, extra), _ => failed(id))(Unit{})
     case _ _: failed(id)
 
 def size(value: Maybe<&2, Nat>, cmd: String) -> IO(Nat):
@@ -325,8 +344,9 @@ def collect(fuel: Nat, found: Bool, +db: U32, +stmt: U32, +tables: String, names
         value : Result<&2, &2, String, String> <- read_group(stmt, "payments", family, id)
         more : Bool <- R.sql(Bool, "payments", SQL.stmt.step(stmt))
         match_name : String <- R.scalar(db, "payments", P.families(tables), [id])
-        result : P.Read <- Bool.pick(Unit -> IO(P.Read), String.eq(match_name, family), _ => P.read(db, "payments", id, family, tables), _ => IO.pure(P.Read, P.Invalid{"usage", "Ambiguous plan name"}))(Unit{})
-        item : String = listed(result, value, id, at)
+        +result : P.Read <- Bool.pick(Unit -> IO(P.Read), String.eq(match_name, family), _ => P.read(db, "payments", id, family, tables), _ => IO.pure(P.Read, P.Invalid{"usage", "Ambiguous plan name"}))(Unit{})
+        extra : String <- allowance(result,db,"payments",id)
+        item : String = listed(result, value, id, at, extra)
         collect(k, more, db, stmt, tables, R.quote(id) ++ sep ++ names, item ++ sep ++ reports, ",")
 
 def include(+tables: String, +table: String, family: String, modern: Bool) -> String:
@@ -356,9 +376,9 @@ def payments(+db: U32, +account: String) -> IO(String):
     R.sql(Unit, "payments", SQL.stmt.finalize(stmt))
     return text
 
-def single(value: Result<&2, &2, String, String>, saved: P.Saved, at: String) -> IO(String):
+def single(value: Result<&2, &2, String, String>, saved: P.Saved, at: String, extra: String) -> IO(String):
   match value:
-    case Done{text}: IO.pure(String, report(saved, at, text))
+    case Done{text}: IO.pure(String, report(saved, at, text, extra))
     case Fail{error}: R.fail(String, "outcome", "storage", error)
 
 def table(family: String) -> String:
@@ -380,7 +400,8 @@ def outcome(+db: U32, +id: String, +saved: P.Saved) -> IO(String):
     at : String <- column(stmt, 1, "outcome")
     value : Result<&2, &2, String, String> <- read_group(stmt, "outcome", family, id)
     R.sql(Unit, "outcome", SQL.stmt.finalize(stmt))
-    single(value, saved, at)
+    extra : String <- allowance(P.Loaded{saved},db,"outcome",id)
+    single(value, saved, at, extra)
 
 def run(+db: U32, +id: String) -> IO(String):
   do IO<String>:

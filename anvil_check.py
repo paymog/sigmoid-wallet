@@ -712,6 +712,197 @@ class Anvil(Node):
         self.assertIn('Only spenders', data['reason'])
         return data['allowances']
 
+    def approval_token(self, behavior='write'):
+        # allowance(owner, spender) reads storage[keccak(owner || spender)].
+        read = '6040600460003760406000205460005260206000f3'
+        write = '60243533600052600435602052604060002055'
+        yes = '600160005260206000f3'
+        approve = {'write': write + yes, 'noop': yes, 'false': '600060005260206000f3', 'empty': '00'}[behavior]
+        jump = 0x35 + 15 + len(read) // 2
+        self.rpc('anvil_setCode', TO, token_code(transfer=f'60003560e01c63095ea7b31460{jump:02x}57{read}5b{approve}'))
+        self.rpc('evm_mine')
+        self.sync()
+        self.ok('evm-token', 'alice', self.port, 'usd', TO, '6')
+
+    def approve(self, plan, units, contract=TO, spender='0x' + 'ab' * 20):
+        return ('evm-approve', 'alice', self.port, plan, 'usd', contract, spender,
+                str(units), hex(TIP), hex(CAP), hex(100000 * CAP))
+
+    def approval_result(self, plan):
+        result = json.loads(view(*self.args, 'outcome', plan).stdout)['result']
+        rows = json.loads(view(*self.args, 'payments', 'alice').stdout)['result']['rows']
+        self.assertIn(result, rows)
+        self.assertNotIn('speed_up', result['actions'])
+        self.assertNotIn('cancel', result['actions'])
+        return result
+
+    def sign_change(self, plan, units, chain='eth', net='sepolia'):
+        obj = json.loads(self.ok(*self.approve(plan, units)))['result']
+        saved = self.plan(plan)
+        self.assertEqual(obj, {'plan': plan, 'payload': saved['payload']})
+        payload = obj['payload']
+        self.assertTrue(payload.startswith('approve:0x02'))
+        fields = rlp.decode(bytes.fromhex(payload[12:]))
+        spender = self.approve(plan, units)[6]
+        self.assertEqual(fields[5:8], [bytes.fromhex(TO[2:]), b'', keccak(text='approve(address,uint256)')[:4]
+                                      + encode(['address', 'uint256'], [spender, units])])
+        review = json.loads(view(*self.args, 'review', plan).stdout)['result']
+        self.assertEqual(review['allowance']['spender'], spender)
+        self.assertEqual(review['allowance']['target'], str(units))
+        self.assertEqual(review['allowance']['asset']['id'], TO)
+        self.assertEqual(review['outputs'], [])
+        signed = invoke([chain, 'sign', '--network', net], payload.encode())
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        checked = subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, 'validate-return', '1', plan,
+                                  saved['identity'], 'alice', net], input=signed.stdout, capture_output=True, timeout=20)
+        self.assertEqual(checked.returncode, 0, checked)
+        self.assertFalse(json.loads(checked.stdout)['result']['submitted'])
+        return signed.stdout
+
+    def confirm_change(self, plan, signed, target, expected):
+        sent = self.submit(signed, plan=plan)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        txid = '0x' + keccak(bytes.fromhex(signed.decode().strip()[2:])).hex()
+        self.assertIn(txid.encode(), sent.stdout)
+        self.assertIsNone(self.approval_result(plan)['allowance']['status'])
+        self.rpc('evm_mine')
+        receipt = self.rpc('eth_getTransactionReceipt', txid)
+        self.assertEqual(receipt['status'], '0x1')
+        status = self.ok('evm-status', plan, self.port)
+        verdict = 'set' if expected == target else 'different'
+        self.assertIn(b'confirmed at', status)
+        self.assertIn(f'allowance {verdict}: requested {target}, observed {expected}'.encode(), status)
+        result = self.approval_result(plan)
+        self.assertEqual(result['outcome'], 'confirmed')
+        self.assertEqual(result['allowance']['status'], verdict)
+        self.assertEqual(result['allowance']['observed'], str(expected))
+        self.assertEqual(result['allowance']['block'], receipt['blockHash'])
+        data = keccak(text='allowance(address,address)')[:4] + encode(['address', 'address'], [ETH, self.approve(plan, target)[6]])
+        actual = int(self.rpc('eth_call', {'to': TO, 'data': '0x' + data.hex()}, 'latest'), 16)
+        self.assertEqual(actual, expected)
+        self.assertEqual(self.allowances()[0]['amount'], str(actual))
+
+    def test_approval_changes(self):
+        self.start('eth', 'sepolia', 11155111)
+        for behavior in ('false', 'empty'):
+            self.approval_token(behavior)
+            self.assertIn(b'did not return true', self.refused(*self.approve('grant', VALUE)))
+        self.approval_token()
+        for units in (0, 2**256 - 1, 2**256, '01', '-1'):
+            self.refused(*self.approve('grant', units))
+        self.refused(*self.approve('grant', VALUE, spender='0x' + '00' * 20))
+        self.refused(*self.approve('grant', VALUE, contract=ETH))
+        self.rpc('evm_mine')
+        self.assertIn(b'Stale', self.refused(*self.approve('grant', VALUE)))
+        self.approval_token()
+        signed = self.sign_change('grant', VALUE)
+        self.assertIn(b'reserved', self.refused(*self.approve('other', 1)))
+        self.refused('evm-preview', 'grant', self.port)
+        for action in ('evm-cancel', 'evm-speed-up'):
+            self.assertIn(b'allowance', self.refused(action, 'grant', self.port, 'new', hex(TIP*2), hex(CAP*2), hex(CAP*200000)))
+        altered = signed.replace(f'{VALUE:064x}'.encode(), f'{VALUE+1:064x}'.encode())
+        self.assertNotEqual(self.submit(altered, plan='grant').returncode, 0)
+        self.approval_token('false')
+        self.assertIn(b'did not return true', self.submit(signed, plan='grant').stderr)
+        self.approval_token()
+        self.confirm_change('grant', signed, VALUE, VALUE)
+        self.approval_token()
+        self.assertIn(b'Revoke', self.refused(*self.approve('next', 1)))
+        self.assertIn(b'already', self.refused(*self.approve('next', VALUE)))
+        revoke = self.sign_change('revoke', 0)
+        slot = '0x' + keccak(encode(['address', 'address'], [ETH, self.approve('revoke', 0)[6]])).hex()
+        self.rpc('anvil_setStorageAt', TO, slot, f'0x{VALUE-1:064x}')
+        self.rpc('evm_mine')
+        self.assertIn(b'allowance changed', self.submit(revoke, plan='revoke').stderr)
+        self.rpc('anvil_setStorageAt', TO, slot, f'0x{VALUE:064x}')
+        self.rpc('evm_mine')
+        self.confirm_change('revoke', revoke, 0, 0)
+        self.approval_token()
+        target = 2**256 - 2
+        replacement = self.sign_change('next', target)
+        snapshot = self.rpc('evm_snapshot')
+        self.confirm_change('next', replacement, target, target)
+
+        def replaced(method, *params):
+            result = self.rpc(method, *params)
+            if method == 'eth_getTransactionReceipt':
+                result['blockHash'] = '0x' + 'ff' * 32
+            return {'result': result}
+
+        with proxy(replaced) as port:
+            self.assertIn(b'not canonical', self.refused('evm-status', 'next', port))
+        self.assertIsNone(self.approval_result('next')['allowance']['status'])
+        self.assertIn(b'allowance set', self.ok('evm-status', 'next', self.port))
+        self.assertTrue(self.rpc('evm_revert', snapshot))
+        self.rpc('anvil_dropAllTransactions')
+        self.rpc('evm_mine')
+        self.assertNotIn(b'allowance set', self.ok('evm-status', 'next', self.port))
+        self.assertIsNone(self.approval_result('next')['allowance']['status'])
+
+    def test_approval_evidence(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.approval_token()
+        self.confirm_change('grant', self.sign_change('grant', 5), 5, 5)
+        height = self.rpc('eth_blockNumber')
+        self.rpc('evm_mine')
+        head = self.rpc('eth_blockNumber')
+        saved = self.allowances()
+
+        for changed in ('head', 'receipt', 'behind'):
+            observed = False
+
+            def inconsistent(method, *params):
+                nonlocal observed
+                result = self.rpc(method, *params)
+                if method == 'eth_call':
+                    observed = True
+                    result = f'0x{9:064x}'
+                elif changed == 'behind' and method == 'eth_blockNumber':
+                    result = hex(int(height, 16) - 1)
+                elif observed and method == 'eth_getBlockByNumber' and (
+                    (changed == 'head' and params[0] == head)
+                    or (changed == 'receipt' and params[0] == height)
+                ):
+                    result['hash'] = '0x' + 'ff' * 32
+                return {'result': result}
+
+            with self.subTest(changed=changed), proxy(inconsistent) as port:
+                self.assertIn(b'not canonical', self.refused('evm-status', 'grant', port))
+                self.assertTrue(observed)
+                self.assertIsNone(self.approval_result('grant')['allowance']['status'])
+                self.assertEqual(self.allowances(), saved)
+
+        def failed(method, *params):
+            result = self.rpc(method, *params)
+            if method == 'eth_getTransactionReceipt':
+                result['status'] = '0x0'
+            return {'result': result}
+
+        with proxy(failed) as port:
+            self.assertIn(b'allowance failed', self.ok('evm-status', 'grant', port))
+        result = self.approval_result('grant')['allowance']
+        self.assertEqual((result['status'], result['observed']), ('failed', '5'))
+
+    def test_approval_noop(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.approval_token('noop')
+        self.confirm_change('noop', self.sign_change('noop', 5), 5, 0)
+
+        def missing(method, *params):
+            return {'result': '0x' if method == 'eth_call' else self.rpc(method, *params)}
+
+        with proxy(missing) as port:
+            self.assertIn(b'could not verify', self.ok('evm-status', 'noop', port))
+        result = self.approval_result('noop')
+        self.assertEqual(result['outcome'], 'confirmed')
+        self.assertEqual(result['allowance']['status'], 'unknown')
+        self.assertIsNone(result['allowance']['observed'])
+
+    def test_hyper_approval(self):
+        self.start('hype', 'testnet', 998)
+        self.approval_token()
+        self.confirm_change('hyper', self.sign_change('hyper', 7, 'hype', 'testnet'), 7, 7)
+
     def test_allowances(self):
         self.start('eth', 'sepolia', 11155111)
         other = '0x' + '34' * 20

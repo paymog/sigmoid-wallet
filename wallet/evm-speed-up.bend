@@ -136,6 +136,7 @@ def run(+cancel: Bool, args: List<String>, file: String) -> IO(Unit):
         state : String <- Store.scalar(db, "SELECT state FROM evm_plans WHERE id=?", [parent])
         Input.check(Bool.not(String.starts_with(state, "confirmed")), "The original payment is already confirmed")
         +raw : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [parent])
+        Input.check(Bool.not(String.starts_with(raw,"approve:")), "Cannot speed up or cancel an allowance change")
         +p : S.Payment <- decode(String.starts_with(raw, "erc20:"), net, sender, raw)
         +originalGas : Nat <- gas(p, nonce)
         rows : String <- Store.scalar(db, "SELECT group_concat(raw,',') FROM evm_plans WHERE original=?", [parent])

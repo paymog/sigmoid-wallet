@@ -33,7 +33,11 @@ def check(+mode: A.Mode, sender: String, +saved: String, +signed: String) -> IO(
   do IO<String>:
     A.check(mode, String.starts_with(signed, "0x") && Nat.is_le(String.length(signed), 518n), "Invalid signed envelope")
     +raw : I.Octets <- A.require(I.Octets, mode, D.hex(String.drop(signed, 2n)), "Invalid hex")
-    +unsigned : I.Octets <- A.require(I.Octets, mode, D.hex(String.drop(saved, Bool.pick(Nat, String.starts_with(saved, "erc20:"), 8n, 2n))), "Invalid saved plan")
+    +grant : Bool = String.starts_with(saved, "approve:0x")
+    +token : Bool = String.starts_with(saved, "erc20:0x")
+    A.check(mode, grant || token || String.starts_with(saved,"0x"), "Invalid saved EVM plan")
+    offset : Nat = Bool.pick(Nat, grant, 10n, Bool.pick(Nat, token, 8n, 2n))
+    +unsigned : I.Octets <- A.require(I.Octets, mode, D.hex(String.drop(saved, offset)), "Invalid saved plan")
     +payload : I.Octets <- A.accepted(I.Octets, mode, I.body(unsigned))
     body : I.Octets <- A.accepted(I.Octets, mode, I.body(raw))
     +sig : I.Octets = List.drop(&2, Nat, body, List.length(&2, Nat, payload))

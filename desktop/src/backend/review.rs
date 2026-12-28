@@ -61,6 +61,7 @@ pub struct Facts {
     #[serde(flatten)]
     pub plan: Plan,
     pub outputs: Vec<Destination>,
+    allowance: Option<serde::de::IgnoredAny>,
     pub checks: Vec<Check>,
     pub fee: Fee,
 }
@@ -200,6 +201,11 @@ impl Backend {
             )
         };
         let facts: Facts = self.query(db, Query::Review, Some(name))?;
+        if facts.allowance.is_some() {
+            return Err(Error::Contract(
+                "Use the command line to review and sign allowance changes.".into(),
+            ));
+        }
         let plan = &facts.plan;
         if plan.profile != profile.name
             || plan.chain != profile.chain

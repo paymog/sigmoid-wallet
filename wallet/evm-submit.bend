@@ -22,10 +22,10 @@ def validate(+mode: A.Mode, +db: U32, +id: String, sender: String, +signed: Stri
     saved : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
     Recover.check(mode, sender, saved, signed)
 
-def record(+db: U32, +id: String, +hash: String, signed: String) -> IO(String):
+def record(+db: U32, +id: String, +hash: String, +signed: String) -> IO(String):
   do IO<String>:
     Store.execute(db, "INSERT OR IGNORE INTO evm_attempts(plan,txid,signed) VALUES(?,?,?)", [id, hash, signed])
-    Store.scalar(db, "SELECT txid FROM evm_attempts WHERE plan=? AND txid=?", [id, hash])
+    Store.scalar(db, "SELECT txid FROM evm_attempts WHERE plan=? AND txid=? AND lower(signed)=lower(?)", [id, hash, signed])
 
 def attempt(checked: Maybe<&1, String & String>, submit: Bool, +db: U32, +id: String, sender: String) -> IO(String):
   match checked submit:
@@ -51,8 +51,8 @@ def send(decision: R.Decision, +db: U32, +id: String, +node: Core.Node) -> IO(St
         Store.execute(db, "BEGIN IMMEDIATE", [])
         current : String <- Store.scalar(db, "SELECT CAST(data_version AS TEXT) FROM pragma_data_version", [])
         Input.check(String.eq(version, current), "Wallet changed. Check the payment status again")
-        saved : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
-        Token.recheck(String.starts_with(saved, "erc20:"), db, id, node)
+        +saved : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
+        Token.recheck(String.starts_with(saved, "erc20:") || String.starts_with(saved,"approve:"), saved, db, id, node)
         ack : Json.Val <- Rpc.get(node, "eth_sendRawTransaction", [W.string(raw)])
         Input.check(Core.equals(ack, hash), "Unexpected submission hash")
         return "submitted"
@@ -62,16 +62,25 @@ def finish_winner(own: Bool, mode: A.Mode, hash: String, state: String, message:
     case False{} A.Submit{identity}: A.fail(Unit, A.Submit{identity}, message)
     case _ other: A.done(other, hash, state, message)
 
-def winner(+mode: A.Mode, +db: U32, node: Core.Node, id: String, receipt: O.Receipt) -> IO(Unit):
-  O.Receipt{+plan, +hash, success, +height, +block} = receipt
+def canonical(ok: Bool, grant: Bool, mode: A.Mode, +db: U32, id: String) -> IO(Unit):
+  match ok grant:
+    case True{} _: IO.pure(Unit,Unit{})
+    case False{} True{}: Token.moved(Unit,mode,db,id)
+    case False{} False{}: A.fail(Unit,mode,"Family status is unknown. The receipt is not canonical")
+
+def winner(+mode: A.Mode, +db: U32, +node: Core.Node, id: String, receipt: O.Receipt) -> IO(Unit):
+  O.Receipt{+plan, +hash, +success, +height, +block} = receipt
   do IO<Unit>:
     decimal : String <- E.decimal(height)
-    canonical : String <- E.block(node, height)
-    A.check(mode, String.eq(canonical, block), "Family status is unknown. The receipt is not canonical")
+    current : String <- E.block(node, height)
+    +text : String <- Store.scalar(db,"SELECT raw FROM evm_plans WHERE id=?",[plan])
+    +grant : Bool = String.starts_with(text,"approve:")
+    canonical(String.eq(current,block),grant,mode,db,plan)
+    extra : String <- Token.settlement(grant,mode,db,node,plan,text,success,height,block)
     +state : String = Bool.pick(String, success, "confirmed at ", "failed at ") ++ decimal ++ " " ++ block
     Store.execute(db, "UPDATE evm_plans SET state=CASE WHEN id=?1 THEN ?2 ELSE 'nonce conflict' END WHERE id IN (SELECT id FROM family WHERE txid IS NOT NULL)", [plan, state])
     Store.finish(db)
-    +message : String = hash ++ " " ++ state ++ " plan " ++ plan
+    +message : String = hash ++ " " ++ state ++ " plan " ++ plan ++ extra
     finish_winner(String.eq(id, plan), mode, hash, state, message)
 
 def settle(mode: A.Mode, +db: U32, node: Core.Node, id: String, hash: String, result: O.Outcome) -> IO(Unit):

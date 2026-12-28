@@ -68,6 +68,7 @@ def operations(chain, kind):
     if prefix == 'evm':
         if kind == 'erc20':
             ops['allowance'] = 'evm-allowance'
+            ops['approve'] = 'evm-approve'
             ops['saved-allowances'] = 'evm-allowances'
         ops['preview'] = 'evm-preview'
         ops['replace'] = 'evm-speed-up'
