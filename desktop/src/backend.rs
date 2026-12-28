@@ -294,7 +294,7 @@ impl Backend {
     pub fn profiles(&self, db: &Path) -> Result<Vec<Profile>, Error> {
         self.query::<Profiles>(db, Query::Profiles, None)
             .map(|mut r| {
-                r.profiles.retain(Profile::can_sync);
+                r.profiles.retain(Profile::can_send);
                 r.profiles
             })
     }

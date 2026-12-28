@@ -51,14 +51,14 @@ impl Profile {
         }
     }
 
-    pub(super) fn can_sync(&self) -> bool {
+    pub(super) fn can_send(&self) -> bool {
         let Some(chain) = self.catalog_chain(self.family()) else {
             return false;
         };
         CATALOG.modes.values().any(|m| {
             m.chain == chain
                 && m.networks.contains(&self.network)
-                && m.operations.contains_key("sync")
+                && m.operations.contains_key("submit")
         })
     }
 }
