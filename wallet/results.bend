@@ -4,6 +4,7 @@ import ./outcome.bend as Outcome
 import ./preview-read.bend as Preview
 import ./review.bend as Review
 import ./queries.bend as Q
+import ./allowances.bend as Allowances
 import ./result.bend as R
 import bend-kit-sqlite@0.1.0.2/sqlite.bend as SQL
 
@@ -59,7 +60,7 @@ def plan_command(+command: String) -> Bool:
   String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") || String.eq(command, "outcome")
 
 def account_command(+command: String) -> Bool:
-  String.eq(command, "addresses") || String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments")
+  String.eq(command, "addresses") || String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments") || String.eq(command, "evm-allowances")
 
 def payment(review: Bool, plan: Bool, outcome: Bool, db: U32, id: String) -> IO(String):
   match review plan outcome:
@@ -68,10 +69,13 @@ def payment(review: Bool, plan: Bool, outcome: Bool, db: U32, id: String) -> IO(
     case _ _ True{}: Outcome.run(db, id)
     case _ _ _: Preview.run(db, id)
 
-def account(+db: U32, +name: String, +command: String) -> IO(String):
-  Bool.pick(Unit -> IO(String), String.eq(command, "addresses"), _ => addresses(db, name), _ =>
-    Bool.pick(Unit -> IO(String), String.eq(command, "tokens"), _ => tokens(db, name), _ =>
-      Bool.pick(Unit -> IO(String), String.eq(command, "payments"), _ => Outcome.payments(db, name), _ => Review.plans(db, name))(Unit{}))(Unit{}))(Unit{})
+def account(db: U32, name: String, command: String) -> IO(String):
+  match command:
+    case "addresses": addresses(db, name)
+    case "tokens": tokens(db, name)
+    case "evm-allowances": Allowances.list(db, name)
+    case "payments": Outcome.payments(db, name)
+    case _: Review.plans(db, name)
 
 def select(plan: Bool, token: Bool, frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match plan token values:
@@ -115,11 +119,7 @@ def emit(value: String, command: String) -> IO(Unit):
 
 def read(+file: String, +command: String, values: List<&2, String>) -> IO(Unit):
   do IO<Unit>:
-    f : File <- R.sql(File, command, File.open(file, "r"))
-    File.close(f)
-    +db : U32 <- R.sql(U32, command, SQL.db.open(file))
-    R.execute(db, command, "PRAGMA query_only=ON")
-    R.execute(db, command, "BEGIN")
+    +db : U32 <- R.open(file, command)
     version : String <- R.scalar(db, command, "SELECT user_version||CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='frozen') THEN 'f' ELSE '' END FROM pragma_user_version", [])
     value : String <- snapshot(version, db, command, values)
     R.sql(Unit, command, SQL.db.close(db))
@@ -137,7 +137,7 @@ def valid(args: List<&2, String>, arity: U32) -> Bool:
       False{}
 
 def arity(+command: String) -> U32:
-  account = String.eq(command, "addresses") || String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments")
+  account = String.eq(command, "addresses") || String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments") || String.eq(command, "evm-allowances")
   single = account || String.eq(command, "outcome") || String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") ||
            String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
            String.eq(command, "evm-show") || String.eq(command, "sol-show") || String.eq(command, "hyper-show")

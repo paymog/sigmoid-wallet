@@ -136,3 +136,12 @@ def execute(+db: U32, +command: String, statement: String) -> IO(Unit):
     +stmt : U32 <- sql(U32, command, SQL.stmt.prepare(db, statement))
     _ : Bool <- sql(Bool, command, SQL.stmt.step(stmt))
     sql(Unit, command, SQL.stmt.finalize(stmt))
+
+def open(+file: String, +command: String) -> IO(U32):
+  do IO<U32>:
+    f : File <- sql(File, command, File.open(file, "r"))
+    File.close(f)
+    +db : U32 <- sql(U32, command, SQL.db.open(file))
+    execute(db, command, "PRAGMA query_only=ON")
+    execute(db, command, "BEGIN")
+    return db

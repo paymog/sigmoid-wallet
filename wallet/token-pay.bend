@@ -1,5 +1,7 @@
 import Base
 import ./erc20.bend as Asset
+import ./abi.bend as ABI
+import bend-kit-bytes@0.3.3.3/bytes.bend as Bytes
 import ./evm-pay.bend as Pay
 import ./evm-budget.bend as Budget
 import ./evm.bend as E
@@ -24,10 +26,15 @@ def transfer(node: Core.Node, state: Domain.Tag, +sender: String, scale: String,
     Input.check(Budget.covers(0n, [], units, available), "Insufficient token balance")
     return Pay.Call{sender, address, "data", "0x" ++ D.hex_encode(T.calldata(to, units)), Pay.quantity(tip), Pay.quantity(cap)}
 
+def returned_true(result: Json.Val) -> Bool:
+  match result:
+    case Json.Str{b}: Maybe.default(&2, Bool, ABI.boolean(ABI.reply(Bytes.to_string(b))), False{})
+    case _: False{}
+
 def simulate(db: U32, +node: Core.Node, +net: I.Network, +block: String, call: Pay.Call, +gas: I.Octets) -> IO(Unit):
   do IO<Unit>:
     result : Json.Val <- Pay.simulate(node, Domain.state_tag(net, Some{block}), call, gas)
-    Input.check(Core.equals(result, "0x" ++ String.repeat("0", 63n) ++ "1"), "ERC-20 simulation did not return true at gas limit " ++ Amount.decimal(gas))
+    Input.check(returned_true(result), "ERC-20 simulation did not return true at gas limit " ++ Amount.decimal(gas))
     E.check_tip(Domain.hyper(net), db, node, block, "Stale token simulation. Sync again")
 
 def schema(db: U32) -> IO(Unit):

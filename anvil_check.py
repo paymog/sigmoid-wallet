@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 
+from eth_abi import encode
 from eth_account import Account
 import rlp
 
@@ -623,7 +624,9 @@ class Anvil(Node):
             self.rpc('evm_mine')
 
         self.rpc('anvil_setStorageAt', TO, '0x' + ETH[2:].zfill(64), '0x' + f'{VALUE+5:064x}')
-        for bad in ('60006000fd', '600060005260206000f3'):
+        # Revert, false, non-boolean, then one encoded in 31 or 33 bytes.
+        for bad in ('60006000fd', '600060005260206000f3', '600260005260206000f3',
+                    '6001600052601f6001f3', '600160015260216000f3'):
             install(transfer=bad)
             self.sync()
             self.ok(*track)
@@ -678,6 +681,10 @@ class Anvil(Node):
         unsigned = self.ok('evm-token-prepare', 'alice', self.port, 'rent', 'coin', recipient,
                            hex(VALUE), hex(TIP), hex(CAP), hex(CAP * 100000))
         self.assertEqual([row['delta'] for row in self.preview(gas=100000)], ['0', '0', '0'])
+        for value, status in ((0, 'failed'), (2, 'unavailable')):
+            self.rpc('anvil_setCode', TO, code + f'60{value:02x}60005260206000f3')
+            self.rpc('evm_mine')
+            self.assertEqual(self.report('rent', self.port)['status'], status)
         # Debit the whole amount, but retain one unit.
         transfer = '602435335403335560016024350360043555'
         self.rpc('anvil_setCode', TO, code + transfer + success)
@@ -692,6 +699,113 @@ class Anvil(Node):
         self.rpc('evm_mine')
         receipt = self.rpc('eth_getTransactionReceipt', sent.stdout.decode().split()[0])
         self.compare(preview, receipt, before, recipient, True)
+
+    def allowances(self, name='alice'):
+        before = Path(self.args[1]).read_bytes()
+        args = ('evm-allowances', name)
+        result = view(*self.args, *args)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.ok(*args), result.stdout)
+        self.assertEqual(Path(self.args[1]).read_bytes(), before)
+        data = json.loads(result.stdout)['result']
+        self.assertIs(data['complete'], False)
+        self.assertIn('Only spenders', data['reason'])
+        return data['allowances']
+
+    def test_allowances(self):
+        self.start('eth', 'sepolia', 11155111)
+        other = '0x' + '34' * 20
+        spenders = ['0x' + byte * 20 for byte in ('56', '78', 'ab')]
+        maximum = 2**256 - 1
+        # Return storage[keccak256(calldata)], so either wrong argument changes the answer.
+        for token in (TO, other):
+            self.rpc('anvil_setCode', token, '0x366000600037366000205460005260206000f3')
+        selector = keccak(text='allowance(address,address)')[:4]
+        calls = [selector + encode(['address', 'address'], [ETH, s]) for s in spenders]
+        for data, amount in zip(calls, (0, VALUE, maximum)):
+            self.rpc('anvil_setStorageAt', TO, '0x' + keccak(data).hex(), f'0x{amount:064x}')
+        self.rpc('evm_mine')
+        self.sync()
+        tip = self.rpc('eth_getBlockByNumber', 'latest', False)['hash']
+        pin = {'blockHash': tip, 'requireCanonical': True}
+        self.ok('evm-token', 'alice', self.port, 'usd', TO, '-')
+        self.ok('evm-token', 'alice', self.port, 'second', other, '-')
+        query = ('evm-allowance', 'alice', self.port)
+        self.refused(*query, 'missing', TO, spenders[0])
+        self.refused(*query, 'usd', other, spenders[0])
+        for bad in ('', '0x' + '00' * 20, '0x' + '00' * 19, '0x' + 'zz' * 20, '0x' + '11' * 21):
+            self.refused(*query, 'usd', TO, bad)
+        self.assertEqual(self.allowances(), [])
+        for spender, data, expected in zip(spenders, calls, (0, VALUE, maximum)):
+            independent = self.rpc('eth_call', {'to': TO, 'data': '0x' + data.hex()}, pin)
+            self.assertEqual(int(independent, 16), expected)
+            start = int(time.time())
+            self.ok(*query, 'usd', TO, spender)
+            row = self.allowances()[-1]
+            self.assertEqual(row['amount'], str(expected))
+            self.assertIs(row['unlimited'], expected == maximum)
+            self.assertEqual(row['owner'], ETH.lower())
+            self.assertEqual(row['spender'], spender)
+            self.assertEqual(row['contract'], TO)
+            self.assertEqual(row['domain'], 'eth:sepolia')
+            self.assertEqual(row['genesis'], self.root)
+            self.assertEqual(row['observation'], {'hash': tip, 'lower_bound': False})
+            self.assertIs(row['stale'], False)
+            self.assertTrue(start <= int(row['refreshed_at']) <= int(time.time()))
+        self.ok('create', 'bob', 'eth', '--network', 'sepolia', ETH, '--path', PATH)
+        self.ok('evm-sync', 'bob', self.port, self.root, '5')
+        self.ok('evm-token', 'bob', self.port, 'usd', other, '-')
+        self.ok('evm-allowance', 'bob', self.port, 'usd', other, spenders[-1])
+        bob, = self.allowances('bob')
+        self.assertEqual((bob['contract'], bob['amount']), (other, '0'))
+        original = self.allowances()
+        for wrong in ('0x', '0x' + '00'*31, '0x' + '00'*33, '0x' + 'g'*64, '0X' + '0'*64, '0x' + '0'*63,
+                      'eth_chainId', 'genesis'):
+            def reply(method, *params):
+                if method == 'eth_call':
+                    return dict(result='0x' + '0'*64 if wrong in ('eth_chainId', 'genesis') else wrong)
+                if method == wrong:
+                    return dict(result='0x1')
+                if wrong == 'genesis' and method == 'eth_getBlockByNumber' and params[0] == '0x0':
+                    return dict(result={'hash': tip})
+                return dict(result=self.rpc(method, *params))
+
+            with proxy(reply) as port:
+                self.refused('evm-allowance', 'alice', port, 'usd', TO, spenders[-1])
+            self.assertEqual(self.allowances(), original)
+        self.rpc('evm_mine')
+        self.sync()
+        stale = self.allowances()
+        self.assertEqual(stale, [dict(row, stale=True) for row in original])
+        seen = []
+
+        def record(method, *params):
+            if method == 'eth_call':
+                seen.append(params)
+                return dict(result='0x' + 'AF'*32)
+            return dict(result=self.rpc(method, *params))
+
+        with proxy(record) as port:
+            self.ok('evm-allowance', 'alice', port, 'usd', TO, spenders[-1].replace('ab', 'AB'))
+        new_tip = self.rpc('eth_getBlockByNumber', 'latest', False)['hash']
+        self.assertEqual(seen, [({'to': TO, 'data': '0x' + calls[-1].hex()}, dict(pin, blockHash=new_tip))])
+        self.assertEqual(json.loads(view(*self.args, 'evm-allowance', 'alice').stdout)['error']['code'], 'unsupported')
+        refreshed = self.allowances()
+        self.assertEqual(refreshed[:-1], stale[:-1])
+        self.assertIs(refreshed[-1]['stale'], False)
+        self.assertEqual(refreshed[-1]['amount'], str(int('af'*32, 16)))
+        self.assertEqual(self.allowances('bob'), [bob])
+
+    def test_hyper_allowance(self):
+        self.start('hype', 'testnet', 998)
+        anchor = self.rpc('eth_getBlockByNumber', 'latest', False)['hash']
+        self.rpc('anvil_setCode', TO, '0x600160005260206000f3')
+        self.rpc('evm_mine')
+        self.ok('evm-token', 'alice', self.port, 'usd', TO, '-')
+        self.ok('evm-allowance', 'alice', self.port, 'usd', TO, ETH)
+        row, = self.allowances()
+        self.assertEqual(row['observation'], {'hash': anchor, 'lower_bound': True})
+        self.assertEqual(row['amount'], '1')
 
     def test_token_balances(self):
         self.start('eth', 'sepolia', 11155111)
@@ -716,11 +830,23 @@ class Anvil(Node):
         first = self.ok(*track, 'usd', TO, '0')
         self.assertIn(f'eth:sepolia {TO} decimals: 0 base units: {2**256-1} '.encode(), first)
         self.refused(*track, 'usd', other, '0')
+        self.sync()
+        self.refused('evm-allowance', 'alice', self.port, 'usd', other, ETH)
         self.refused(*track, 'second', other, '256')
         self.assertIn(b'decimals: 255 base units: 0 ', self.ok(*track, 'second', other, '255'))
         install(TO, 1, 17)
         self.refused(*track, 'usd', TO, '0')
         self.assertEqual(self.ok('evm-token-show', 'alice', 'usd'), first)
+        for target in ('0x313ce567', '0x70a08231'):
+            def short(method, *params):
+                if method == 'eth_call':
+                    size = 31 if params[0]['data'].startswith(target) else 32
+                    return dict(result='0x' + '00' * size)
+                return dict(result=self.rpc(method, *params))
+
+            with proxy(short) as port:
+                self.assertIn(b'Expected one ABI word', self.refused('evm-token', 'alice', port, 'usd', TO, '0'))
+            self.assertEqual(self.ok('evm-token-show', 'alice', 'usd'), first)
         unknown = '0x' + '56' * 20
         install(unknown, None, 17)
         self.refused(*track, 'unknown', unknown, '0')

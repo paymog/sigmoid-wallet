@@ -27,6 +27,7 @@ import ./wallet/bump.bend as Bump
 import ./wallet/evm.bend as Evm
 import ./wallet/evm-sync.bend as EvmSync
 import ./wallet/erc20.bend as ERC
+import ./wallet/allowances.bend as Allowances
 import ./wallet/token-pay.bend as TokenPay
 import ./wallet/evm-pay.bend as EvmPay
 import ./wallet/evm-preview.bend as EvmPreview
@@ -45,7 +46,8 @@ import ./input.bend as Input
 import ./decoding.bend as Decode
 
 def usage() -> String:
-  "Usage: sigmoid-wallet inspect <btc|eth|sol|hype> --network NETWORK ADDRESS\nsigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage()
+  "Usage: sigmoid-wallet inspect <btc|eth|sol|hype> --network NETWORK ADDRESS\nsigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage() ++
+  "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason()
 
 def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
   match result:
@@ -159,6 +161,10 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
           SolSync.local(file, name)
         case ["evm-token", name, port, id, contract, scale]:
           ERC.run(file, name, port, id, contract, scale)
+        case ["evm-allowance", name, port, id, contract, spender]:
+          ERC.allowance(file, name, port, id, contract, spender)
+        case ["evm-allowances", name]:
+          Allowances.local(file, name)
         case ["evm-token-show", name, id]:
           ERC.local(file, name, id)
         case ["evm-sync", name, port, genesis, count]:

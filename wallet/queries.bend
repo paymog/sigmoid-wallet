@@ -69,6 +69,15 @@ def token() -> String:
 def erc20() -> String:
   "SELECT json_object(" ++ fields() ++ evm_id() ++ "||':erc20:'||lower(substr(contract,3))," ++ token() ++ "'contract',contract,'genesis',genesis,'observation',json_object('hash',block)) AS item FROM profiles JOIN " ++ saved("erc20") ++ " USING(name) JOIN evm_accounts USING(name,genesis) WHERE name=?1 AND domain=chain||':'||network"
 
+def allowances() -> String:
+  "SELECT a.domain,a.genesis,a.contract,a.owner,a.block,chain||':'||network,e.genesis,t.contract,lower(p.address),e.tip," ++
+  "json_object('name',a.name,'chain',chain,'network',network,'domain',a.domain,'genesis',a.genesis,'id',a.id," ++
+  "'asset'," ++ evm_id() ++ "||':erc20:'||lower(substr(a.contract,3)),'contract',a.contract,'owner',a.owner,'spender',a.spender," ++
+  "'amount',a.units,'unlimited',json(CASE WHEN a.units='115792089237316195423570985008687907853269984665640564039457584007913129639935' THEN 'true' ELSE 'false' END)," ++
+  "'observation',json_object('hash',a.block,'lower_bound',json(CASE chain WHEN 'hype' THEN 'true' ELSE 'false' END))," ++
+  "'refreshed_at',CAST(a.refreshed_at AS TEXT)) FROM erc20_allowances a JOIN profiles p USING(name) JOIN evm_accounts e USING(name) " ++
+  "JOIN erc20 t USING(name,id) WHERE a.name=? AND t.domain=a.domain AND t.genesis=a.genesis ORDER BY a.id DESC,a.spender DESC"
+
 def sol() -> String:
   "SELECT json_object(" ++ fields() ++ "'sol:'||network||':native','slot',saved.slot,'observation',json_object('blockhash',hash,'last_valid_height',expiry),'balance',balance," ++
   coverage("Pruned ledger or signature limit reached") ++

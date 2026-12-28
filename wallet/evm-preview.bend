@@ -5,6 +5,7 @@ import ./evm-pay.bend as Pay
 import ./evm-speed.bend as S
 import ./evm-speed-up.bend as Speed
 import ./erc20.bend as ERC
+import ./abi.bend as ABI
 import ./delta.bend as Delta
 import ./store.bend as Store
 import ./preview-store.bend as PreviewStore
@@ -144,13 +145,9 @@ def fetch(node: Core.Node, method: String, tag: String) -> IO(Block):
     reply : Core.Reply <- Core.request(node, method, [W.string(tag), Json.Flag{False{}}], 10)
     return block(reply)
 
-def word(+text: String) -> Maybe<&2, I.Octets>:
-  ok = String.starts_with(text, "0x") && Nat.is_eq(String.length(text), 66n)
-  Bool.pick(Unit -> Maybe<&2, I.Octets>, ok, _ => D.hex(String.drop(text, 2n)), _ => None{})(Unit{})
-
 def observed(call: Call) -> Maybe<&2, I.Octets>:
   match call:
-    case Call{"0x1", data, False{}}: word(data)
+    case Call{"0x1", data, False{}}: ABI.decode(data)
     case _: None{}
 
 def amount(xs: I.Octets) -> Word(256n):
@@ -188,19 +185,18 @@ def success(point: String, result: Rows) -> String:
   status = Bool.pick(String, Nat.is_eq(List.length(&2, String, missing), 0n), "complete", "partial")
   report(status, "null", point, changes, missing)
 
-def accepted(ok: Bool, refused: Bool, point: String, xs: List<&2, Watch>, before: List<&2, Call>, after: List<&2, Call>) -> String:
-  match ok refused:
-    case True{} _: success(point, rows(xs, before, after))
-    case False{} True{}: report("failed", R.quote("The token refused the transfer."), point, [], [])
-    case False{} False{}: unavailable("The payment returned unexpected data.")
+def accepted(result: Maybe<&2, Bool>, point: String, xs: List<&2, Watch>, before: List<&2, Call>, after: List<&2, Call>) -> String:
+  match result:
+    case Some{True{}}: success(point, rows(xs, before, after))
+    case Some{False{}}: report("failed", R.quote("The token refused the transfer."), point, [], [])
+    case None{}: unavailable("The payment returned unexpected data.")
 
-def outcome(call: Call, +token: Bool, +point: String, xs: List<&2, Watch>, before: List<&2, Call>, after: List<&2, Call>) -> String:
-  match call:
-    case Call{"0x0", _, _}: report("failed", R.quote("The payment failed in simulation."), point, [], [])
-    case Call{"0x1", +data, False{}}:
-      expected = Bool.pick(String, token, "0x" ++ String.repeat("0", 63n) ++ "1", "0x")
-      accepted(String.eq(data, expected), token && String.eq(data, "0x" ++ String.repeat("0", 64n)), point, xs, before, after)
-    case _: unavailable("The node did not return a consistent payment result.")
+def outcome(call: Call, token: Bool, point: String, xs: List<&2, Watch>, before: List<&2, Call>, after: List<&2, Call>) -> String:
+  match call token:
+    case Call{"0x0", _, _} _: report("failed", R.quote("The payment failed in simulation."), point, [], [])
+    case Call{"0x1", data, False{}} True{}: accepted(ABI.boolean(ABI.reply(data)), point, xs, before, after)
+    case Call{"0x1", data, False{}} False{}: accepted(Bool.pick(Maybe<&2, Bool>, String.eq(data,"0x"), Some{True{}}, None{}), point, xs, before, after)
+    case _ _: unavailable("The node did not return a consistent payment result.")
 
 def split(rest: List<&2, Call>, token: Bool, point: String, xs: List<&2, Watch>, before: List<&2, Call>) -> String:
   match rest:
@@ -270,7 +266,7 @@ def parent(block: Block, +preview: Preview) -> IO(String):
   # Anvil 1.5.1 returns a zero parent and the base height. Require a stable head in this case.
   +zero_parent = String.eq(parent, "0x" ++ String.repeat("0", 64n))
   +hash = Bool.pick(String, zero_parent, tip, parent)
-  ok = Maybe.is_some(&2, I.Octets, word(hash)) && (hyper || String.eq(hash, tip))
+  ok = Maybe.is_some(&2, I.Octets, ABI.decode(hash)) && (hyper || String.eq(hash, tip))
   identify(ok, node, preview, hash, zero_parent, sim, calls)
 
 def simulation(reply: Core.Reply, preview: Preview) -> IO(String):
@@ -299,7 +295,7 @@ def start(ok: Bool, h: Maybe<&2, I.Octets>, +node: Core.Node, +net: I.Network, +
 
 def preview(head: Block, node: Core.Node, net: I.Network, xs: List<&2, Watch>, token: Bool, p: S.Payment) -> IO(String):
   Block{+tip, number, _} = head
-  start(Maybe.is_some(&2, I.Octets, word(tip)), height(number), node, net, tip, xs, token, p)
+  start(Maybe.is_some(&2, I.Octets, ABI.decode(tip)), height(number), node, net, tip, xs, token, p)
 
 def fee(fees: S.Fees, gas: Nat) -> String:
   S.Fees{_, price} = fees
