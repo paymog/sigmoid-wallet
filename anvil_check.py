@@ -19,6 +19,7 @@ from check import BINARY, PHRASE, check_substitution, invoke
 from test_profiles import ETH, PATH
 from test_results import check_payment_time, stored_preview, view
 from test_wallet import wallet
+from test_mcp import agent, compare_preview
 
 TO = '0x' + '12' * 20
 CAP = 30_000_000_000
@@ -1643,6 +1644,78 @@ class Anvil(Node):
         self.assertEqual(json.loads(faster.splitlines()[-1])['operatorEstimateWei'], '17')
         self.confirm_change('fast', self.sign_item('fast', 'base', 'sepolia'), 0, 0)
         self.assertEqual(self.approval_result('revoke')['outcome'], 'replaced')
+
+    def mcp_payment(self, token=False, revert=False):
+        request = dict(kind='evm', to=TO, amount=str(VALUE), priority=str(TIP),
+                       max_fee_per_gas=str(CAP), gas_budget=str(CAP * 21000))
+        prepare = self.prepare()
+        if token:
+            request.update(kind='erc20', asset='coin', to='0x' + '34' * 20, gas_budget=str(CAP * 100000))
+            prepare = ('evm-token-prepare', 'alice', self.port, 'rent', 'coin', request['to'],
+                       hex(VALUE), hex(TIP), hex(CAP), hex(CAP * 100000))
+            self.rpc('anvil_setStorageAt', TO, '0x' + ETH[2:].zfill(64), '0x' + f'{VALUE+5:064x}')
+            for code in (('60006000fd', TRANSFER) if revert else (TRANSFER,)):
+                self.rpc('anvil_setCode', TO, token_code(6, code))
+                self.rpc('evm_mine')
+                self.sync()
+                self.ok('evm-token', 'alice', self.port, 'coin', TO, '6')
+                if code != TRANSFER:
+                    self.refused(*prepare)
+                    error = agent(self.args[1], 'alice', self.port, refused=True, **request)
+                    self.assertEqual(error['code'], 'simulation_refused')
+        db = Path(self.args[1])
+        copy = db.with_name('cli.db')
+        copy.write_bytes(db.read_bytes())
+        preview = agent(db, 'alice', self.port, **request)
+        expected = wallet('--db', str(copy), *prepare)
+        self.assertEqual(expected.returncode, 0, expected.stderr)
+        self.assertEqual(self.ok(*prepare), expected.stdout)
+        report = wallet('--db', str(copy), 'evm-preview', 'rent', self.port)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        compare_preview(preview, ('--db', str(copy)), 'rent', json.loads(report.stdout))
+        self.assertEqual(agent(db, 'alice', self.port, plan='rent'), preview)
+        self.assertNotIn(expected.stdout.decode().strip(), str(preview))
+        return preview
+
+    def test_mcp_ethereum(self):
+        self.start('eth', 'sepolia', 11155111)
+        request = dict(kind='evm', to=TO, amount=str(VALUE + 1), priority=str(TIP),
+                       max_fee_per_gas=str(CAP), gas_budget=str(CAP * 21000))
+        self.refused(*self.prepare(value=VALUE + 1))
+        error = agent(self.args[1], 'alice', self.port, refused=True, **request)
+        self.assertEqual(error['code'], 'insufficient_funds')
+        self.mcp_payment()
+
+    def test_mcp_erc20(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.mcp_payment(token=True, revert=True)
+
+    def test_mcp_hyper_token(self):
+        self.start('hype', 'testnet', 998)
+        self.mcp_payment(token=True)
+
+    def test_mcp_base_token(self):
+        self.base(sepolia=True)
+        self.install_oracle()
+        self.mcp_payment(token=True)
+        self.assertFalse(self.posts)
+
+    def test_mcp_hyperevm(self):
+        self.start('hype', 'testnet', 998)
+        self.mcp_payment()
+
+    def test_mcp_base(self):
+        self.base()
+        self.install_oracle()
+        self.wrong_genesis = True
+        error = agent(self.args[1], 'alice', self.port, refused=True, kind='evm', to=TO,
+                      amount=str(VALUE), priority=str(TIP), max_fee_per_gas=str(CAP), gas_budget=str(CAP * 21000))
+        self.assertEqual(error['code'], 'wrong_network')
+        self.wrong_genesis = False
+        preview = self.mcp_payment()
+        self.assertEqual(preview['review']['fee']['kind'], 'execution_maximum')
+        self.assertEqual(preview['simulation']['fee']['dataEstimateWei'], '21888000081')
+        self.assertFalse(self.posts)
 
     def test_ethereum(self):
         self.lifecycle('eth', 'sepolia', 11155111)

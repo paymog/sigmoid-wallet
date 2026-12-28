@@ -1,6 +1,12 @@
 import asyncio
 import hashlib
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
 import json
+import os
+import signal
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -17,6 +23,78 @@ from test_wallet import wallet
 
 
 SERVER = BINARY.with_name('sigmoid-mcp')
+LIBS = {k: v for k, v in os.environ.items() if k.startswith('BEND_LIB')}
+
+
+def agent(db, profile, port, *, cookie=None, refused=False, **args):
+    """Record and forward the exact RPC requests, including errors, to a local fixture."""
+    methods = []
+
+    class Relay(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            data = self.rfile.read(int(self.headers['Content-Length']))
+            request = json.loads(data)
+            methods.append(request.get('method', request.get('type')))
+            conn = HTTPConnection('127.0.0.1', int(port), timeout=10)
+            try:
+                conn.request('POST', self.path, data, dict(self.headers))
+                response = conn.getresponse()
+                body = response.read()
+                self.send_response(response.status)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            finally:
+                conn.close()
+
+    async def call():
+        grant = ['--node', profile, str(relay.server_port)]
+        if cookie:
+            grant = ['--bitcoin-node', profile, str(relay.server_port), str(cookie)]
+        config = StdioServerParameters(command=str(SERVER), env=LIBS, args=[
+            str(db), '--profile', profile, *grant, '--profile', 'decoy', '--node', 'decoy', '1'])
+        async with stdio_client(config) as pipes, ClientSession(*pipes) as session:
+            await session.initialize()
+            tool = 'simulate_plan' if 'plan' in args else 'preview_payment'
+            return await session.call_tool(tool, dict(profile=profile, **args))
+
+    before = Path(db).read_bytes()
+    dirs = set(Path('/tmp').glob('sigmoid-mcp-*'))
+    with HTTPServer(('127.0.0.1', 0), Relay) as relay:
+        Thread(target=relay.serve_forever, args=(0.01,), daemon=True).start()
+        try:
+            result = asyncio.run(asyncio.wait_for(call(), 40))
+        finally:
+            relay.shutdown()
+    assert not set(Path('/tmp').glob('sigmoid-mcp-*')) - dirs
+    assert Path(db).read_bytes() == before
+    assert not any('send' in m.lower() or 'submit' in m.lower() for m in methods), methods
+    assert result.isError == refused, (result, methods)
+    data = result.structuredContent
+    assert data == json.loads(result.content[0].text)
+    if refused:
+        assert str(db) not in str(data)
+        return data['error']
+    assert methods
+    body = data['result']
+    assert body['saved'] is body['reserved'] is False
+    for key in ('payload', 'psbt', 'raw', 'message', 'identity', 'action'):
+        assert f'"{key}":' not in result.content[0].text
+    return body
+
+
+def compare_preview(body, args, plan, report=None):
+    review = json.loads(view(*args, 'review', plan).stdout)['result']
+    for field in ('identity', 'name', 'state'):
+        del review[field]
+    assert body['review'] == review, (body, review)
+    if report is not None:
+        report = {k: v for k, v in report.items() if k != 'plan'}
+    assert body['simulation'] == report, body
+    assert body['not_covered']
 
 
 class MCP(unittest.TestCase):
@@ -57,7 +135,7 @@ class MCP(unittest.TestCase):
             db.execute("INSERT INTO ledger VALUES('alice','hash',0,15,?,4,'confirmed',NULL)", (ODD,))
 
     async def client(self):
-        config = StdioServerParameters(command=str(SERVER), args=self.server)
+        config = StdioServerParameters(command=str(SERVER), args=self.server, env=LIBS)
         async with stdio_client(config) as pipes, ClientSession(*pipes) as session:
             init = await session.initialize()
             self.assertEqual(init.protocolVersion, '2025-11-25')
@@ -67,6 +145,7 @@ class MCP(unittest.TestCase):
             self.assertCountEqual([t.name for t in tools], offered['tools'])
             for t in tools:
                 self.assertTrue(t.annotations.readOnlyHint)
+                self.assertEqual(t.annotations.openWorldHint, t.name in ('preview_payment', 'simulate_plan'))
                 self.assertFalse(t.inputSchema['additionalProperties'])
             for name in ('profiles', 'balance', 'history', 'addresses', 'status'):
                 args = {} if name == 'profiles' else {'profile': 'alice'}
@@ -124,6 +203,63 @@ class MCP(unittest.TestCase):
         self.assertEqual(denied, absent)
         self.assertTrue(denied['result']['isError'])
         self.assertEqual(allowed['result']['structuredContent'], json.loads(view(*self.args, 'balance', 'alice').stdout))
+
+    def test_preview_scope(self):
+        def call(**args):
+            return json.dumps(dict(jsonrpc='2.0', id=1, method='tools/call',
+                                   params=dict(name='preview_payment', arguments=args))).encode()
+
+        payment = dict(kind='bitcoin', profile='alice', to='dest', amount='1', rate='2', fee_cap='500')
+        extra = ('--profile', 'missing', '--node', 'bob', '1')
+        denied, absent, no_node = self.exchange(call(**dict(payment, profile='bob')),
+                                                call(**dict(payment, profile='missing')), call(**payment), extra=extra)
+        self.assertEqual(denied, absent)
+        self.assertEqual(no_node['result']['structuredContent']['error']['code'], 'unsupported')
+        invalid = [dict(payment, amount=n) for n in (0, 1.2, '', '01', '-1', '1e5', '1.0', '0x1', '9' * 79)]
+        invalid += [dict(payment, **{key: '1'}) for key in ('port', 'cookie', 'genesis', 'host', 'asset', 'priority')]
+        invalid += [{k: v for k, v in payment.items() if k != field} for field in ('amount', 'rate', 'fee_cap', 'kind', 'to')]
+        for reply in self.exchange(*(call(**args) for args in invalid)):
+            self.assertEqual(reply['result']['structuredContent']['error']['code'], 'usage')
+        duplicate = call(**payment).replace(b'"amount":', b'"amount":"3","amount":')
+        self.assertEqual(self.exchange(duplicate)[0]['error']['code'], -32602)
+        for args in (['--node', 'alice', '65536'], ['--node', 'alice', '1', '--node', 'alice', '2']):
+            self.assertNotEqual(subprocess.run([SERVER, *self.server, *args], input=b'', capture_output=True).returncode, 0)
+
+    def test_worker_cleanup(self):
+        cookie = self.db.with_name('cookie')
+        cookie.write_text('__cookie__:' + 'a' * 64)
+        request = dict(jsonrpc='2.0', id=1, method='tools/call', params=dict(name='preview_payment',
+                       arguments=dict(profile='alice', kind='bitcoin', to='dest', amount='1', rate='2', fee_cap='500')))
+        line = json.dumps(request).encode() + b'\n'
+        before = self.db.read_bytes()
+        dirs = set(Path('/tmp').glob('sigmoid-mcp-*'))
+        with socket.socket() as node:
+            node.bind(('127.0.0.1', 0))
+            extra = ('--bitcoin-node', 'alice', str(node.getsockname()[1]), str(cookie))
+            down = self.exchange(line.strip(), extra=extra)[0]
+            self.assertEqual(down['result']['structuredContent']['error']['code'], 'unavailable')
+            self.assertEqual(self.db.read_bytes(), before)
+            self.assertFalse(set(Path('/tmp').glob('sigmoid-mcp-*')) - dirs)
+            node.listen()
+            node.settimeout(5)
+            for sig in (signal.SIGALRM, signal.SIGKILL):
+                with subprocess.Popen([SERVER, *self.server, *extra], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE) as server:
+                    server.stdin.write(line)
+                    server.stdin.flush()
+                    conn, _ = node.accept()
+                    with conn:
+                        private, = set(Path('/tmp').glob('sigmoid-mcp-*')) - dirs
+                        self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+                        self.assertTrue((private / 'wallet').exists())
+                        children = subprocess.check_output(['ps', '-eo', 'pid=,ppid='], text=True).splitlines()
+                        worker, = [int(pid) for pid, parent in map(str.split, children) if int(parent) == server.pid]
+                        os.kill(worker, sig)
+                        output, errors = server.communicate(timeout=5)
+                        self.assertFalse(errors)
+                        self.assertTrue(json.loads(output)['result']['isError'])
+                        self.assertFalse(private.exists())
+                        self.assertEqual(self.db.read_bytes(), before)
 
     def test_account_snapshot(self):
         with sqlite3.connect(self.db) as db:

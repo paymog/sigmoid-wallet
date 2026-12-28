@@ -143,7 +143,8 @@ def check(data):
     agent = interfaces['agent']
     keys(agent, ('asset', 'signs', 'readOnly', 'tools'), 'agent')
     require(agent['signs'] is False and agent['readOnly'] is True, 'agent', 'expected read-only wallet')
-    require(strings(agent['tools'], 'agent') == {'profiles', 'balance', 'history', 'addresses', 'status'},
+    require(strings(agent['tools'], 'agent') == {'profiles', 'balance', 'history', 'addresses', 'status',
+                                                 'preview_payment', 'simulate_plan'},
             'agent', 'unexpected tool set')
     targets = runpy.run_path(ROOT / 'release/build.py')['TARGETS']
     binaries = runpy.run_path(ROOT / 'release/verify.py')['BINARIES']
