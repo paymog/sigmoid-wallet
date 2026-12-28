@@ -102,7 +102,7 @@ jobs:
         if: matrix.binary == 'sigmoid'
         run: |
           ulimit -s 6144
-          timeout 300 bend sigmoid.bend -o sigmoid
+          timeout 600 bend sigmoid.bend -o sigmoid
           timeout 300 bend entropy-check.bend -o "$RUNNER_TEMP/entropy-check"
           "$RUNNER_TEMP/entropy-check"
           timeout 300 bend usage-check.bend -o "$RUNNER_TEMP/usage-check"
@@ -137,7 +137,7 @@ jobs:
           view="$RUNNER_TEMP/view"
           mkdir -p "$view"
           bash release/view.sh "$view"
-          (cd "$view" && timeout 300 bend view.bend -o sigmoid-view)
+          (cd "$view" && timeout 600 bend view.bend -o sigmoid-view)
           cp "$view/sigmoid-view" .
       - name: Build the agent server without submission or signer commands
         if: matrix.binary == 'sigmoid-mcp'
@@ -329,7 +329,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

@@ -44,7 +44,8 @@ def families(+tables: String) -> String:
   candidate(has(tables, "plans"), "plans", "bitcoin") ++ candidate(has(tables, "evm_plans"), "evm_plans", "evm") ++
   candidate(has(tables, "sol_plans"), "sol_plans", "solana") ++ candidate(has(tables, "hyper_plans"), "hyper_plans", "hypercore") ++ ")"
 
-def query(family: String, +tables: String, command: String, id: String) -> IO(String):
+# Keep the original names separate so Bend doesn't rebuild them at each failed character match.
+def query(family: String, names: String, +tables: String, command: String, id: String) -> IO(String):
   match family:
     case "bitcoin":
       +tracked = has(tables, "submissions") && has(tables, "tracked")
@@ -62,7 +63,7 @@ def query(family: String, +tables: String, command: String, id: String) -> IO(St
       IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path,h.state,h.action,'' FROM hyper_plans h JOIN profiles p USING(network) WHERE h.id=? AND p.chain='hype' AND lower(p.address)=h.sender")
     case "":
       R.no_plan(String, command, id)
-    case names:
+    case _:
       R.fail(String, command, "usage", "Ambiguous plan name: " ++ names)
 
 type Read is Data:
@@ -111,7 +112,7 @@ def fields(found: Bool, +stmt: U32, +command: String, +id: String, +family: Stri
 
 def read(+db: U32, +command: String, +id: String, +family: String, tables: String) -> IO(Read):
   do IO<Read>:
-    sql : String <- query(family, tables, command, id)
+    sql : String <- query(family, family, tables, command, id)
     +stmt : U32 <- R.sql(U32, command, SQL.stmt.prepare(db, sql))
     R.bind([id], command, stmt, 1)
     found : Bool <- R.sql(Bool, command, SQL.stmt.step(stmt))

@@ -71,19 +71,19 @@ def issue(reservation: C.Reservation, +db: U32, +key: String, node: Core.Node, +
     commit(db, key, next)
     return text
 
-def migrate(tables: String, +db: U32) -> IO(Unit):
-  match tables:
-    case "ready":
+def migrate(ready: Bool, legacy: Bool, +db: U32) -> IO(Unit):
+  match ready:
+    case True{}:
       IO.pure(Unit, Unit{})
-    case state:
+    case False{}:
       do IO<Unit>:
         Store.execute(db, "CREATE TABLE discovered(name TEXT PRIMARY KEY)", [])
-        Bool.pick(Unit -> IO(Unit), String.eq(state, "legacy"), _ => Store.execute(db, "INSERT INTO discovered SELECT d.name FROM descriptors d JOIN scans r ON r.desc=d.receive JOIN scans c ON c.desc=d.change WHERE r.complete=1 AND c.complete=1 AND r.stamp=c.stamp", []), _ => IO.pure(Unit, Unit{}))(Unit{})
+        Bool.pick(Unit -> IO(Unit), legacy, _ => Store.execute(db, "INSERT INTO discovered SELECT d.name FROM descriptors d JOIN scans r ON r.desc=d.receive JOIN scans c ON c.desc=d.change WHERE r.complete=1 AND c.complete=1 AND r.stamp=c.stamp", []), _ => IO.pure(Unit, Unit{}))(Unit{})
 
 def discoveries(+db: U32) -> IO(Unit):
   do IO<Unit>:
-    tables : String <- Store.scalar(db, "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='discovered') THEN 'ready' WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='scans') THEN 'legacy' ELSE 'new' END", [])
-    migrate(tables, db)
+    +tables : String <- Store.scalar(db, "SELECT CASE WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='discovered') THEN 'ready' WHEN EXISTS(SELECT 1 FROM sqlite_master WHERE name='scans') THEN 'legacy' ELSE 'new' END", [])
+    migrate(String.eq(tables, "ready"), String.eq(tables, "legacy"), db)
 
 def warn(change: Bool, +db: U32, +name: String) -> IO(Unit):
   match change:
