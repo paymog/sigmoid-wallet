@@ -39,6 +39,8 @@ Successful and reverted transactions both pay execution, L1 data and operator fe
 
 ## Ethereum and HyperEVM
 
+[WalletConnect](README.md#pair-with-an-application-over-walletconnect) can supply a native send, ERC-20 transfer or exact allowance change. `listen` records the request without reserving a nonce. `prepare` checks the live session and profile again, then applies the same simulation, fee and nonce checks as local preparation. The wallet saves the unverified application name, session and request number with the plan. Session keys stay in the separate private file.
+
 `evm/cli.bend:transfer` distinguishes ERC-20, HyperCore JSON on `hype`, and native EIP-1559 transfers. Same address does not mean same network.
 
 `evm-allowance NAME PORT ID CONTRACT SPENDER` reads a saved token’s allowance for the profile address. It does not create or sign a payment. `evm-allowances NAME` lists only the spenders you checked. Sync does not refresh allowances. Check again when the saved block is stale. The maximum uint256 is labeled unlimited, but the contract controls what the spender can actually do. Balances, decimals and allowances must each return one 32-byte word. Transfer simulations must return exactly one word with the value 1.

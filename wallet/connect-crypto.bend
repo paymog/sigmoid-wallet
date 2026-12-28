@@ -10,6 +10,10 @@ def wc.millis() -> IO(Result<&1,&1,U32 & String,U32>):
 def wc.guard(file: String) -> IO(Result<&1,&1,U32 & String,U32>):
   import "./connect.c"
 
+def wc.ballot(file: String,text: String) -> IO(Result<&1,&1,U32 & String,U32>):
+  import "./connect.c"
+  import "./connect.js"
+
 def wc.uri() -> IO(Result<&1,&1,U32 & String,String>):
   import "./connect.c"
 

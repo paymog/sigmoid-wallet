@@ -27,13 +27,14 @@ async function main() {
   console.log('ready');
   const session = await approval();
   client.on('session_delete', ({topic}) => process.exit(topic === session.topic ? 0 : 1));
-  const sent = new Promise(resolve => client.once('session_request_sent', resolve));
-  const from = session.namespaces.eip155.accounts[0].split(':')[2];
-  client.request({
-    topic: session.topic, chainId: 'eip155:11155111',
-    request: {method: 'eth_sendTransaction', params: [{from, to: from, value: '0x0'}]},
-  }).then(() => process.exit(1), () => {});
-  await sent;
   console.log(JSON.stringify({namespaces: session.namespaces, expiry: session.expiry}));
+  for await (const line of require('node:readline').createInterface({input: process.stdin})) {
+    const sent = new Promise(resolve => client.once('session_request_sent', resolve));
+    client.request({
+      topic: session.topic, chainId: 'eip155:11155111', request: JSON.parse(line),
+    }).then(() => process.exit(1), () => {});
+    await sent;
+    console.log('sent');
+  }
 }
 main().catch(e => { console.error(e.name); process.exit(1); });

@@ -211,15 +211,29 @@ class Results(unittest.TestCase):
 
     def test_isolated_connect(self):
         root = BINARY.parent
-        allowed = {'connect.bend', 'wallet/connect.bend', 'wallet/connect-session.bend',
-                   'wallet/connect-relay.bend', 'wallet/connect-crypto.bend', 'wallet/result.bend',
-                   'wallet/identifier.bend', 'evm/intent.bend', 'evm/wire.bend'}
+        allowed = {'connect.bend', 'address.bend', 'amount.bend', 'amount-word.bend', 'amount-ratio.bend',
+                   'decoding.bend', 'decoding-json.bend', 'input.bend', 'preimage.bend'}
+        for folder, modules in {
+            'wallet': ('connect connect-call connect-crypto connect-plan connect-relay connect-request connect-session '
+                       'abi account allowance allowances approval base-fees base-oracle batch change core erc20 evm '
+                       'evm-batch evm-budget evm-domain evm-family evm-pay evm-reserve fee identifier identity ledger '
+                       'payment plan profile queries result rpc scale snapshot sol-history store token-pay vault-plan watch'),
+            'evm': ('address asset deposit encode envelope grant intent path policy review review-field token '
+                    'typed typed-json typed-schema vault vote wire'),
+            'bitcoin': 'address bip32 sighash tx',
+            'btc': 'intent path',
+            'hype': 'amount intent',
+            'sol': 'address asset build intent message policy shape token wire',
+            'spend': 'facts rules',
+        }.items():
+            allowed.update(f'{folder}/{name}.bend' for name in modules.split())
         native = {'wallet/connect.c', 'wallet/connect.js'}
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(['bash', 'release/connect.sh', tmp], cwd=root, check=True)
             staged = {str(path.relative_to(tmp)) for path in Path(tmp).rglob('*') if path.is_file()}
         self.assertEqual(staged, allowed | native)
-        self.check_imports(root / 'connect.bend', allowed, native, {'bend-kit-websocket'})
+        self.check_imports(root / 'connect.bend', allowed, native,
+                           {'bend-kit-websocket', 'bend-kit-files', 'bend-kit-process'})
 
     def check_imports(self, entry, allowed, native, extra=frozenset()):
         root = entry.parent

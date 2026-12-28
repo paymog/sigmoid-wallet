@@ -238,6 +238,14 @@ jobs:
             echo "BEND_LIBSECP256K1=$PWD/libsecp256k1.so"
             echo "BEND_LIBSODIUM=$PWD/libsodium.so"
           } >> "$GITHUB_ENV"
+      - name: Install Anvil
+        if: matrix.suite == 'evm' || matrix.suite == 'typed'
+        shell: bash
+        run: &install-anvil |
+          curl -fsSL https://registry.npmjs.org/@foundry-rs/anvil-linux-amd64/-/anvil-linux-amd64-1.5.1.tgz -o "$RUNNER_TEMP/anvil.tgz"
+          test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/anvil.tgz" | openssl base64 -A)" = '17AQOAcW1/iLQ9batoTWNMDp6hcCvh5rH0f5fkEzvsiv50Sq6Q4jyyGB30YEdQnHFkkmmQNKsZz/R1RhuyxJkg=='
+          tar -xzf "$RUNNER_TEMP/anvil.tgz" -C "$RUNNER_TEMP" package/bin/anvil
+          echo "$RUNNER_TEMP/package/bin" >> "$GITHUB_PATH"
       - name: Install the pinned WalletConnect peer before network isolation
         if: matrix.suite == 'typed'
         working-directory: connect-test
@@ -258,7 +266,7 @@ jobs:
           sudo unshare --net -- bash -ec 'ip link set lo up; exec "$@"' _ \
             sudo -u "$(id -un)" env BEND_LIBCRYPTO="$BEND_LIBCRYPTO" \
             BEND_LIBSECP256K1="$BEND_LIBSECP256K1" BEND_LIBSODIUM="$BEND_LIBSODIUM" \
-            "$RUNNER_TEMP/references/bin/python" -m unittest "${tests[@]}"
+            PATH="$RUNNER_TEMP/package/bin:$PATH" "$RUNNER_TEMP/references/bin/python" -m unittest "${tests[@]}"
       - name: Install Agave validator
         if: matrix.suite == 'solana'
         shell: bash
@@ -267,14 +275,6 @@ jobs:
           echo "c43539ebdf6942472e8b87635d6ea55f428a51e3d0219f7b6f720fc6b19fade0  $RUNNER_TEMP/agave.tar.bz2" | sha256sum -c -
           tar -xjf "$RUNNER_TEMP/agave.tar.bz2" -C "$RUNNER_TEMP" solana-release/bin/{solana-test-validator,solana}
           echo "$RUNNER_TEMP/solana-release/bin" >> "$GITHUB_PATH"
-      - name: Install Anvil
-        if: matrix.suite == 'evm'
-        shell: bash
-        run: &install-anvil |
-          curl -fsSL https://registry.npmjs.org/@foundry-rs/anvil-linux-amd64/-/anvil-linux-amd64-1.5.1.tgz -o "$RUNNER_TEMP/anvil.tgz"
-          test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/anvil.tgz" | openssl base64 -A)" = '17AQOAcW1/iLQ9batoTWNMDp6hcCvh5rH0f5fkEzvsiv50Sq6Q4jyyGB30YEdQnHFkkmmQNKsZz/R1RhuyxJkg=='
-          tar -xzf "$RUNNER_TEMP/anvil.tgz" -C "$RUNNER_TEMP" package/bin/anvil
-          echo "$RUNNER_TEMP/package/bin" >> "$GITHUB_PATH"
       - name: Install Uniswap v3 test contracts
         if: matrix.suite == 'evm'
         run: bash uniswap-test.sh "$RUNNER_TEMP"
