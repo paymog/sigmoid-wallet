@@ -261,6 +261,9 @@ jobs:
           test "$(openssl dgst -sha512 -binary "$RUNNER_TEMP/anvil.tgz" | openssl base64 -A)" = '17AQOAcW1/iLQ9batoTWNMDp6hcCvh5rH0f5fkEzvsiv50Sq6Q4jyyGB30YEdQnHFkkmmQNKsZz/R1RhuyxJkg=='
           tar -xzf "$RUNNER_TEMP/anvil.tgz" -C "$RUNNER_TEMP" package/bin/anvil
           echo "$RUNNER_TEMP/package/bin" >> "$GITHUB_PATH"
+      - name: Install Uniswap v3 test contracts
+        if: matrix.suite == 'evm'
+        run: bash uniswap-test.sh "$RUNNER_TEMP"
       - name: Install Reth 2.12.1
         if: matrix.suite == 'evm'
         shell: bash
@@ -283,7 +286,7 @@ jobs:
         run: |
           case '${{ matrix.suite }}' in
             solana) cmd=(python -m unittest validator_check) ;;
-            evm) cmd=(python -m unittest anvil_check) ;;
+            evm) cmd=(env RUNNER_TEMP="$RUNNER_TEMP" python -m unittest anvil_check) ;;
             bitcoin) cmd=(bash -ec './core-test.sh regtest && ./core-test.sh private-signet') ;;
             *) exit 1 ;;
           esac

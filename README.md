@@ -906,6 +906,10 @@ Activate a new HyperCore account before you deposit. The first transfer to it fr
 
 After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refresh an ERC-20 balance. The local ID pins the network, trusted block, contract and decimals. Use `-` for base units without a decimals call. `evm-token-show NAME ID` prints the last snapshot. Token names and symbols are not used. Sigmoid accepts balances, decimals and allowances only as [one 32-byte word](wallet/abi-proof.bend).
 
+On Ethereum mainnet, `evm-swap-quote NAME PORT ID TOKEN_IN TOKEN_OUT FEE AMOUNT_IN BPS SECONDS` saves a quote from one Uniswap v3 pool. Use a new quote ID and the two contract addresses in the order you want to trade. Give the pool fee in parts per million (100, 500, 3000 or 10000), the exact input in decimal base units, a slippage limit of 0 to 500 whole basis points and a deadline of 1 to 86400 seconds from the block time.
+
+The wallet rounds the minimum output up to the next whole base unit when needed. It shows the deadline in UTC. The swap would fail after that time, even if you spent the time reviewing it offline. The node supplies the price. Check it against another market yourself. This command does not reserve funds, approve tokens or create a transaction.
+
 Use `evm-allowance NAME PORT ID CONTRACT SPENDER` to check how many base units a spender may use from this profile. Give the saved token ID and full contract address, then a nonzero spender address. Ethereum reads at the synced block. HyperEVM reads at or after that block (`observation.lower_bound` is true). Sync again if the Ethereum head has moved.
 
 `sigmoid-wallet --db FILE evm-allowances NAME` and `sigmoid-view --db FILE evm-allowances NAME` return the same saved JSON without a node. `unlimited` means the amount is 2²⁵⁶ − 1. `stale` means the saved block hash differs from the latest account sync. Repeat the read to refresh that spender. The wallet knows only the spenders you asked about. It does not search past approvals.
@@ -1070,7 +1074,8 @@ tools=$(mktemp -d) && \
   curl -fsSL https://github.com/paradigmxyz/reth/releases/download/v2.12.1/reth-v2.12.1-aarch64-apple-darwin.tar.gz -o "$tools/reth.tar.gz" && \
   echo "d876d37d6f174eb6e93ec759e849bbdbe91fc3e7bacdd88b6e795452f388a975  $tools/reth.tar.gz" | shasum -a 256 -c - && \
   tar -xzf "$tools/reth.tar.gz" -C "$tools" reth && \
-  PATH="$tools:$PATH" /tmp/sigmoid-tests/bin/python -m unittest anvil_check
+  bash uniswap-test.sh "$tools" && \
+  RUNNER_TEMP="$tools" PATH="$tools:$PATH" /tmp/sigmoid-tests/bin/python -m unittest anvil_check
 ```
 
 For an end-to-end Bitcoin test, put Bitcoin Core 30.2 binaries and `jq` on PATH:
