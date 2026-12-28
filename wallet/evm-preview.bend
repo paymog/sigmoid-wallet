@@ -17,6 +17,8 @@ import ./watch.bend as W
 import ./result.bend as R
 import ../evm/intent.bend as I
 import ../evm/token.bend as T
+import ../evm/swap.bend as X
+import ../evm/uniswap.bend as U
 import ../evm/wire.bend as Wire
 import ../input.bend as Input
 import ../amount.bend as Amount
@@ -33,6 +35,8 @@ def targets(+sender: String, +to: String, +contract: String, +scale: String) -> 
 
 def watches(p: S.Payment, db: U32, id: String) -> IO(List<&2, Watch>):
   match p:
+    case S.Swap{+sender, _, X.Terms{_, _, _, _, a, b, _, _, _, _}}:
+      IO.pure(List<&2, Watch>, [Watch{sender,"sender","","18"}, Watch{sender,"sender","0x" ++ D.hex_encode(a),"null"}, Watch{sender,"recipient","0x" ++ D.hex_encode(b),"null"}])
     case S.Native{sender, I.Transfer{_, _, _, _, _, to, _}}:
       IO.pure(List<&2, Watch>, targets(sender, "0x" ++ D.hex_encode(to), "", "18"))
     case S.Token{+sender, T.Payment{_, _, _, _, _, contract, to, _}, _}:
@@ -82,6 +86,7 @@ def call(sender: String, nonce: I.Octets, gas: I.Octets, to: I.Octets, value: I.
 
 def payment(p: S.Payment) -> Json.Val:
   match p:
+    case S.Swap{sender, owner, X.Terms{n, _, _, g, a, b, f, d, x, y}}: call(sender, n, g, U.destination(), [], X.call(owner,a,b,f,d,x,y))
     case S.Native{sender, I.Transfer{_, nonce, _, _, gas, to, value}}: call(sender, nonce, gas, to, value, [])
     case S.Token{sender, T.Payment{_, nonce, _, _, gas, contract, to, units}, _}: call(sender, nonce, gas, contract, [], T.calldata(to, units))
 
@@ -194,19 +199,31 @@ def accepted(result: Maybe<&2, Bool>, point: String, xs: List<&2, Watch>, before
     case Some{False{}}: report("failed", R.quote("The token refused the transfer."), point, [], [])
     case None{}: unavailable("The payment returned unexpected data.")
 
-def outcome(call: Call, token: Bool, point: String, xs: List<&2, Watch>, before: List<&2, Call>, after: List<&2, Call>) -> String:
+type Expected is Data:
+  EmptyData{}
+  Boolean{}
+  Minimum{amount: I.Octets}
+
+def expected(p: S.Payment) -> Expected:
+  match p:
+    case S.Swap{_, _, X.Terms{_, _, _, _, _, _, _, _, _, y}}: Minimum{y}
+    case S.Token{_, _, _}: Boolean{}
+    case S.Native{_, _}: EmptyData{}
+
+def outcome(call: Call, token: Expected, point: String, xs: List<&2, Watch>, before: List<&2, Call>, after: List<&2, Call>) -> String:
   match call token:
     case Call{"0x0", _, _} _: report("failed", R.quote("The payment failed in simulation."), point, [], [])
-    case Call{"0x1", data, False{}} True{}: accepted(ABI.boolean(ABI.reply(data)), point, xs, before, after)
-    case Call{"0x1", data, False{}} False{}: accepted(Bool.pick(Maybe<&2, Bool>, String.eq(data,"0x"), Some{True{}}, None{}), point, xs, before, after)
+    case Call{"0x1", data, False{}} Minimum{y}: accepted(Maybe.map(&2,I.Octets,Bool,out => I.ordered(y,out),ABI.decode(data)), point, xs, before, after)
+    case Call{"0x1", data, False{}} Boolean{}: accepted(ABI.boolean(ABI.reply(data)), point, xs, before, after)
+    case Call{"0x1", data, False{}} EmptyData{}: accepted(Bool.pick(Maybe<&2, Bool>, String.eq(data,"0x"), Some{True{}}, None{}), point, xs, before, after)
     case _ _: unavailable("The node did not return a consistent payment result.")
 
-def split(rest: List<&2, Call>, token: Bool, point: String, xs: List<&2, Watch>, before: List<&2, Call>) -> String:
+def split(rest: List<&2, Call>, token: Expected, point: String, xs: List<&2, Watch>, before: List<&2, Call>) -> String:
   match rest:
     case call <> after: outcome(call, token, point, xs, before, after)
     case Nil{}: unavailable("The payment result is missing.")
 
-def summarize(valid: Bool, +xs: List<&2, Watch>, token: Bool, point: String, +calls: List<&2, Call>) -> String:
+def summarize(valid: Bool, +xs: List<&2, Watch>, token: Expected, point: String, +calls: List<&2, Call>) -> String:
   match valid:
     case False{}: unavailable("The block changed or the simulation results are incomplete.")
     case True{}:
@@ -232,7 +249,7 @@ def unchanged(stable: Bool, node: Core.Node, hash: String, number: String) -> IO
         return same(latest, hash, number)
 
 type Preview is Data:
-  Preview{node: Core.Node, hyper: Bool, tip: String, start: I.Octets, targets: List<&2, Watch>, token: Bool}
+  Preview{node: Core.Node, hyper: Bool, tip: String, start: I.Octets, targets: List<&2, Watch>, token: Expected}
 
 def verify(h: Maybe<&2, I.Octets>, preview: Preview, +hash: String, +number: String, +zero_parent: Bool, sim: String, +calls: List<&2, Call>) -> IO(String):
   match h preview:
@@ -287,7 +304,7 @@ def simulate(ok: Bool, +preview: Preview, state: Domain.Tag, p: S.Payment) -> IO
         reply : Core.Reply <- Core.request(node, "eth_simulateV1", [request(xs, p), E.tag(state)], 10)
         simulation(reply, preview)
 
-def start(ok: Bool, h: Maybe<&2, I.Octets>, +node: Core.Node, +net: I.Network, +tip: String, +xs: List<&2, Watch>, token: Bool, p: S.Payment) -> IO(String):
+def start(ok: Bool, h: Maybe<&2, I.Octets>, +node: Core.Node, +net: I.Network, +tip: String, +xs: List<&2, Watch>, token: Expected, p: S.Payment) -> IO(String):
   match ok h:
     case True{} Some{number}:
       +state = Domain.state_tag(net, Some{tip})
@@ -296,7 +313,7 @@ def start(ok: Bool, h: Maybe<&2, I.Octets>, +node: Core.Node, +net: I.Network, +
         simulate(clear && separate(xs), Preview{node, Domain.hyper(net), tip, number, xs, token}, state, p)
     case _ _: IO.pure(String, unavailable("The node did not identify the latest block."))
 
-def preview(head: Block, node: Core.Node, net: I.Network, xs: List<&2, Watch>, token: Bool, p: S.Payment) -> IO(String):
+def preview(head: Block, node: Core.Node, net: I.Network, xs: List<&2, Watch>, token: Expected, p: S.Payment) -> IO(String):
   Block{+tip, number, _} = head
   start(Maybe.is_some(&2, I.Octets, ABI.decode(tip)), height(number), node, net, tip, xs, token, p)
 
@@ -309,7 +326,7 @@ def fee(base: Bool, +db: U32, +id: String, +node: Core.Node, fees: S.Fees, gas: 
         E.check_tip(False{},db,node,block,"Stale Base fee estimate. Sync and prepare again.")
         SavedFees.saved(db,id,"preview",Fees.product(32n,gas,List.reverse(&2,Nat,price)))
 
-def simulate_plan(grant: Bool, +node: Core.Node, net: I.Network, p: S.Payment, xs: List<&2,Watch>, token: Bool) -> IO(String):
+def simulate_plan(grant: Bool, +node: Core.Node, net: I.Network, p: S.Payment, xs: List<&2,Watch>, token: Expected) -> IO(String):
   match grant:
     case True{}: IO.pure(String,unavailable("Balance previews are unavailable for allowance changes"))
     case False{}:
@@ -328,8 +345,8 @@ def run(file: String, +id: String, port: String) -> IO(Unit):
     +raw : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
     +grant : Bool = String.starts_with(raw,"approve:")
     Input.check(I.rollup(net) || Bool.not(grant), "Balance previews are unavailable for allowance changes")
-    token : Bool = String.starts_with(raw, "erc20:0x")
     +p : S.Payment <- Speed.decode(net, sender, raw)
+    token : Expected = expected(p)
     gas : Nat <- Speed.gas(p, nonce)
     xs : List<&2, Watch> <- Bool.pick(Unit -> IO(List<&2,Watch>),grant,_ => IO.pure(List<&2,Watch>,[]),_ => watches(p,db,id))(Unit{})
     root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [id])

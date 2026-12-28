@@ -184,7 +184,7 @@ class Results(unittest.TestCase):
             'wallet': 'abi account allowance allowances base-fees base-saved batch evidence evm-batch evm-budget evm-domain evm-reconcile fee keypath ledger outcome payment reconcile replacement review review-btc scale settlement status',
             'bitcoin': 'bip32 psbt sighash',
             'btc': 'address funding intent policy spend',
-            'evm': 'address asset deposit encode grant intent policy review token wire',
+            'evm': 'address asset deposit encode grant intent policy review review-field swap token uniswap wire',
             'hype': 'address amount intent policy',
             'sol': 'asset ata durable policy shape token wire',
             'spend': 'allow ceiling decision facts ledger quote rules second',
@@ -198,7 +198,7 @@ class Results(unittest.TestCase):
                        'discover erc20 evm evm-family evm-pay evm-preview evm-reserve evm-speed evm-speed-up '
                        'funding gap hyper hyper-pay mcp-args mcp-preview mcp-request mcp-scope multi multifund multikeys origin prepare '
                        'preview-store profile psbt public quote receipt reserve rpc select snapshot sol-budget '
-                       'sol-history sol-net sol-nonce sol-pay sol-preview sol-sync spl spl-pay store token-pay tracking units watch').split():
+                       'sol-history sol-net sol-nonce sol-pay sol-preview sol-sync spl spl-pay store swap-pay token-pay tracking units watch').split():
             allowed.add(f'wallet/{module}.bend')
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(['bash', 'release/mcp.sh', tmp], cwd=root, check=True)

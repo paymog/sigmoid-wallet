@@ -15,6 +15,7 @@ import ../evm/policy.bend as E
 import ../evm/intent.bend as Eth
 import ../evm/token.bend as T
 import ../evm/grant.bend as Grant
+import ../evm/swap.bend as Swap
 import ../amount.bend as Amount
 import ../evm/deposit.bend as Deposit
 import ../sol/policy.bend as S
@@ -180,6 +181,18 @@ def spot(accepted: Spot.Accepted, main: Bool) -> String:
   asset = "{\"kind\":\"token\",\"name\":\"HYPE\",\"id\":" ++ R.quote(Hyper.token(main)) ++ ",\"decimals\":8}"
   facts(None{}, f, asset, Bitcoin.signed("HyperCore spot transfer and network"))
 
+def swap_details(accepted: Swap.Swap, owner: D.Octets, limit: Maybe<&2,Word(256n)>) -> String:
+  Swap.Swap{terms,fee} = accepted
+  ",\"swap\":" ++ R.quote(String.join(Swap.lines(owner,terms),"\n")) ++ details(False{},limit,fee,"",Bitcoin.signed("Swap terms, recipient and gas price"))
+
+def swap(db: U32, plan: I.Plan) -> IO(String):
+  I.Plan{chain,network,+signer,name,text} = plan
+  do IO<String>:
+    +accepted : Swap.Swap <- Bitcoin.required(Swap.Swap, Swap.saved(chain ++ ":" ++ network,signer,text), "Invalid saved swap")
+    owner : D.Octets <- Bitcoin.required(D.Octets,D.hex(String.drop(signer,2n)),"Invalid recipient")
+    limit : Maybe<&2,Word(256n)> <- saved_cap(db,name,False{})
+    return swap_details(accepted,owner,limit)
+
 def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: String, plan: I.Plan, hash: String, path: String) -> IO(String):
   match spot_send bitcoin evm_payment:
     case True{} _ _:
@@ -206,14 +219,14 @@ def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: 
         packet : S.Input <- accept(S.Input, S.packet(text))
         sol(packet, db, profile, signer, network, hash, name)
 
-def render(saved: Plan.Saved, db: U32) -> IO(String):
+def render(saved: Plan.Saved, +db: U32) -> IO(String):
   Plan.Saved{+family, +profile, +state, +plan, path, hash, identity} = saved
-  I.Plan{+chain, +network, +address, name, payload} = plan
+  I.Plan{+chain, +network, +address, name, +payload} = plan
   valid = Maybe.is_some(&2, A.Account, A.inspect(chain, network, address)) || (String.eq(chain, "btc") && A.script_hash(network, address))
   do IO<String>:
     R.require(Bool.not(String.starts_with(payload,"nonce:")), "review", "unsupported", "Use the command line to review and send durable Solana plans")
     R.require(valid, "review", "storage", "Invalid saved account or network")
-    details : String <- decode(String.eq(family, "hypercore"), String.eq(family, "bitcoin"), String.eq(family, "evm"), db, profile, plan, hash, path)
+    details : String <- Bool.pick(Unit -> IO(String),String.eq(family,"evm") && String.starts_with(payload,"swap:0x"),_ => swap(db,plan),_ => decode(String.eq(family, "hypercore"), String.eq(family, "bitcoin"), String.eq(family, "evm"), db, profile, plan, hash, path))(Unit{})
     repeat : Bool = String.eq(state, "missing") || (String.eq(family, "bitcoin") && String.eq(state, "attempting"))
     status : String = Bool.pick(String, repeat, Bitcoin.check("Only retry the same signed payment", "wallet", "unknown"), Bitcoin.wallet("Plan is still unsigned", String.eq(state, "prepared")))
     return "{\"identity\":" ++ R.quote(identity) ++ ",\"chain\":" ++ R.quote(chain) ++ ",\"network\":" ++ R.quote(network) ++ ",\"profile\":" ++ R.quote(profile) ++ ",\"name\":" ++ R.quote(name) ++ ",\"state\":" ++ R.quote(state) ++ details ++ status ++ "]}"

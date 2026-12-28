@@ -1,5 +1,7 @@
 import Base
 import ./evm-speed.bend as S
+import ./swap-pay.bend as Swap
+import ../evm/swap.bend as X
 import ./base-oracle.bend as Oracle
 import ./base-fees.bend as Fees
 import ./evm-family.bend as F
@@ -48,16 +50,20 @@ def parse(grant: Bool, token: Bool, net: I.Network, sender: String, +text: Strin
         plan : I.Plan <- Input.accepted(I.Plan, I.prepare(bytes, net))
         return native(sender, plan)
 
-def decode(net: I.Network, sender: String, +text: String) -> IO(S.Payment):
-  parse(String.starts_with(text, "approve:0x"), String.starts_with(text, "erc20:0x"), net, sender, text)
+def decode(+net: I.Network, +sender: String, +text: String) -> IO(S.Payment):
+  Bool.pick(Unit -> IO(S.Payment), String.starts_with(text,"swap:0x"), _ => do IO<S.Payment>:
+    owner : I.Octets <- Swap.address(sender)
+    terms : X.Terms <- Swap.decode(net,sender,text)
+    return S.Swap{sender,owner,terms},
+    _ => parse(String.starts_with(text, "approve:0x"), String.starts_with(text, "erc20:0x"), net, sender, text))(Unit{})
 
-def history(rows: List<&2, String>, +net: I.Network) -> IO(List<&2, S.Fees>):
+def history(rows: List<&2, String>, +net: I.Network, +sender: String) -> IO(List<&2, S.Fees>):
   match rows:
     case Nil{}: IO.pure(List<&2, S.Fees>, [])
     case Con{+raw, rest}:
       do IO<List<&2, S.Fees>>:
-        p : S.Payment <- decode(net, "", raw)
-        tail : List<&2, S.Fees> <- history(rest, net)
+        p : S.Payment <- decode(net, sender, raw)
+        tail : List<&2, S.Fees> <- history(rest, net, sender)
         return S.fees(p) <> tail
 
 def require(d: S.Decision) -> IO(Unit):
@@ -68,6 +74,7 @@ def require(d: S.Decision) -> IO(Unit):
 
 def simulate(+db: U32, +parent: String, id: String, +net: I.Network, +node: Core.Node, +block: String, p: S.Payment) -> IO(String):
   match p:
+    case S.Swap{sender, _, terms}: Swap.simulate(db, node, block, sender, terms, None{})
     case S.Token{sender, +payment, True{}}:
       do IO<String>:
         asset : String <- Token.identity(db, parent, payment)
@@ -97,16 +104,18 @@ def validate(nonce: I.Octets, expected: String, encoded: I.Octets) -> IO(Nat):
 
 def gas(p: S.Payment, expected: String) -> IO(Nat):
   match p:
+    case S.Swap{_, _, X.Terms{n, _, _, g, _, _, _, _, _, _}}: validate(n, expected, g)
     case S.Native{_, I.Transfer{_, nonce, _, _, encoded, _, _}}: validate(nonce, expected, encoded)
     case S.Token{_, T.Payment{_, nonce, _, _, encoded, _, _, _}, _}: validate(nonce, expected, encoded)
 
 def value(p: S.Payment) -> I.Octets:
   match p:
     case S.Native{_, I.Transfer{_, _, _, _, _, _, amount}}: amount
-    case S.Token{_, _, _}: []
+    case _: []
 
 def saved_nonce(p: S.Payment) -> I.Octets:
   match p:
+    case S.Swap{_, _, X.Terms{n, _, _, _, _, _, _, _, _, _}}: n
     case S.Native{_, I.Transfer{_, nonce, _, _, _, _, _}}: nonce
     case S.Token{_, T.Payment{_, nonce, _, _, _, _, _, _}, _}: nonce
 
@@ -165,7 +174,7 @@ def run(+cancel: Bool, args: List<String>, file: String) -> IO(Unit):
         +p : S.Payment <- decode(net, sender, raw)
         +originalGas : Nat <- gas(p, nonce)
         rows : String <- Store.scalar(db, "SELECT group_concat(raw,',') FROM evm_plans WHERE original=?", [parent])
-        prior : List<&2, S.Fees> <- history(String.split(rows, ','), net)
+        prior : List<&2, S.Fees> <- history(String.split(rows, ','), net, sender)
         require(S.check(prior, Bool.pick(Nat, cancel, 21000n, originalGas), tip, price, limit))
         root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [parent])
         +node : Core.Node <- E.connect(db, net, port, root)

@@ -1,6 +1,8 @@
 import Base
 import ./approval.bend as A
 import ./token-pay.bend as Token
+import ./swap-pay.bend as Swap
+import ./swap-receipt.bend as Settlement
 import ./evm.bend as E
 import ./evm-domain.bend as Domain
 import ./rpc.bend as Rpc
@@ -41,11 +43,21 @@ def attempt(checked: Maybe<&1, String & String>, submit: Bool, +db: U32, +id: St
         hash : String <- validate(A.Human{}, db, id, sender, signed)
         record(db, id, hash, signed)
 
+def acknowledge(swap: Bool, reply: Core.Reply, hash: String) -> IO(String):
+  match swap reply:
+    case True{} Done{value}: IO.pure(String,Bool.pick(String,Core.equals(value,hash),"submitted","prepared"))
+    case True{} Fail{_}: IO.pure(String,"prepared")
+    case False{} other:
+      do IO<String>:
+        ack : Json.Val <- Rpc.require(other)
+        Input.check(Core.equals(ack, hash), "Unexpected submission hash")
+        return "submitted"
+
 def send(decision: R.Decision, +db: U32, +id: String, +node: Core.Node, +net: I.Network) -> IO(String):
   match decision:
     case R.Report{status}:
       IO.pure(String, status)
-    case R.Post{R.Saved{sender, nonce, hash, raw}}:
+    case R.Post{R.Saved{+sender, nonce, hash, raw}}:
       do IO<String>:
         version : String <- Store.scalar(db, "SELECT CAST(data_version AS TEXT) FROM pragma_data_version", [])
         Store.execute(db, "UPDATE evm_plans SET state='prepared' WHERE id=?", [id])
@@ -56,9 +68,10 @@ def send(decision: R.Decision, +db: U32, +id: String, +node: Core.Node, +net: I.
         +saved : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
         Token.recheck(String.starts_with(saved, "erc20:") || String.starts_with(saved,"approve:"), saved, db, id, node)
         Rollup.recheck(I.rollup(net),net,db,node,sender,nonce,saved)
-        ack : Json.Val <- Rpc.get(node, "eth_sendRawTransaction", [W.string(raw)])
-        Input.check(Core.equals(ack, hash), "Unexpected submission hash")
-        return "submitted"
+        +swap : Bool = String.starts_with(saved,"swap:")
+        Swap.recheck(swap,db,node,net,sender,saved)
+        reply : Core.Reply <- Core.request(node,"eth_sendRawTransaction",[W.string(raw)],10)
+        acknowledge(swap,reply,hash)
 
 def finish_winner(own: Bool, mode: A.Mode, hash: String, state: String, message: String) -> IO(Unit):
   match own mode:
@@ -71,7 +84,7 @@ def canonical(ok: Bool, grant: Bool, mode: A.Mode, +db: U32, id: String) -> IO(U
     case False{} True{}: Token.moved(Unit,mode,db,id)
     case False{} False{}: A.fail(Unit,mode,"Family status is unknown. The receipt is not canonical")
 
-def winner(+mode: A.Mode, +db: U32, +node: Core.Node, id: String, +receipt: O.Receipt, +net: I.Network) -> IO(Unit):
+def winner(+mode: A.Mode, +db: U32, +node: Core.Node, +id: String, +receipt: O.Receipt, +net: I.Network) -> IO(Unit):
   O.Receipt{+plan, +hash, +success, +height, +block, _} = receipt
   do IO<Unit>:
     decimal : String <- E.decimal(height)
@@ -82,9 +95,11 @@ def winner(+mode: A.Mode, +db: U32, +node: Core.Node, id: String, +receipt: O.Re
     extra : String <- Token.settlement(grant,mode,db,node,plan,text,success,height,block)
     +state : String = Bool.pick(String, success, "confirmed at ", "failed at ") ++ decimal ++ " " ++ block
     fee : String <- Rollup.settle(I.rollup(net),mode,db,node,net,text,state,receipt)
+    swap : String <- Settlement.settle(String.starts_with(text,"swap:"),mode,db,node,net,text,state,receipt)
+    replaced : String <- Store.scalar(db,"SELECT CASE WHEN id<>?2 AND raw GLOB 'swap:*' THEN '; swap replaced by plan '||?2 ELSE '' END FROM evm_plans WHERE id=?1",[id,plan])
     Store.execute(db, "UPDATE evm_plans SET state=CASE WHEN id=?1 THEN ?2 ELSE 'nonce conflict' END WHERE id IN (SELECT id FROM family WHERE txid IS NOT NULL)", [plan, state])
     Store.finish(db)
-    +message : String = hash ++ " " ++ state ++ " plan " ++ plan ++ extra ++ fee
+    +message : String = hash ++ " " ++ state ++ " plan " ++ plan ++ extra ++ fee ++ replaced ++ swap
     finish_winner(String.eq(id, plan), mode, hash, state, message)
 
 def settle(mode: A.Mode, +db: U32, node: Core.Node, id: String, hash: String, result: O.Outcome, net: I.Network) -> IO(Unit):
@@ -109,7 +124,9 @@ def active(+mode: A.Mode, +db: U32, node: Core.Node, +id: String, +hash: String,
     Store.finish(db)
     +extra : String = Bool.pick(String, String.eq(state, "submitted") || String.is_empty(pool) || String.eq(pool, " " ++ hash), "", "; pending" ++ pool)
     caveat : String = Bool.pick(String, Domain.hyper(net) && String.eq(state, "missing"), "; pending pool unknown", "")
-    A.done(mode, hash, state, Bool.pick(String, String.is_empty(hash), id ++ " unsigned" ++ Bool.pick(String, String.is_empty(pool), "; family status is unknown", ""), hash ++ " " ++ state) ++ extra ++ caveat)
+    +unknown : Bool = String.eq(state,"prepared")
+    status : String = Bool.pick(String,unknown,"submission unknown. Check evm-status before retrying the same signed bytes",state)
+    A.done(mode, hash, Bool.pick(String,unknown,"attempting",state), Bool.pick(String, String.is_empty(hash), id ++ " unsigned" ++ Bool.pick(String, String.is_empty(pool), "; family status is unknown", ""), hash ++ " " ++ status) ++ extra ++ caveat)
 
 def reconcile(mode: A.Mode, db: U32, node: Core.Node, id: String, hash: String, sender: String, nonce: String, submit: Bool, net: I.Network, view: Observe.View) -> IO(Unit):
   Observe.View{+result, pool, current, latest} = view

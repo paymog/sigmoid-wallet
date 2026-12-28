@@ -116,6 +116,13 @@ def decide(+bytes: I.Octets, net: I.Network, s: I.Octets) -> Decision:
     case I.Ethereum{}: check(bytes, s, candidate(bytes))
     case _: None{}
 
+def saved(domain: String, signer: String, +text: String) -> Decision:
+  do Maybe<&2, Swap>:
+    net : I.Network <- I.lookup(domain)
+    owner : I.Octets <- D.hex(String.drop(signer,2n))
+    bytes : I.Octets <- Bool.pick(Unit -> Maybe<&2,I.Octets>, Nat.is_le(String.length(text),757n) && String.starts_with(text,"swap:0x"), _ => D.hex(String.drop(text,7n)), _ => None{})(Unit{})
+    decide(bytes,net,owner)
+
 def facts(signer: String, swap: Swap) -> Spend.Facts:
   Swap{Terms{_, _, _, _, a, _, _, _, x, _}, fee} = swap
   Spend.Facts{"evm:1", signer, R.Transfer{}, "evm:1:erc20:" ++ D.hex_encode(a), [Spend.Payment{U.router(), Policy.units(x)}], fee}

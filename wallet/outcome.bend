@@ -12,6 +12,7 @@ import ../bitcoin/psbt.bend as Psbt
 import ../evm/intent.bend as Eth
 import ../evm/token.bend as Token
 import ../evm/grant.bend as Grant
+import ../evm/swap.bend as Swap
 import ../hype/policy.bend as Spot
 import ../sol/policy.bend as Sol
 import ../sol/durable.bend as Durable
@@ -225,6 +226,7 @@ def query(family: String, +t: String, +modern: Bool) -> String:
       " SELECT x.id,x.at,e.id,e.state," ++ Bool.pick(String, attempts, "CASE WHEN a.plan IS NULL THEN '' ELSE nullif(a.txid,'') END", "''") ++ "," ++
       Bool.pick(String, modern, "e.kind,coalesce(w.id,'')", "'',''") ++
       Bool.pick(String,P.has(t,"approval_plans"),", CASE WHEN e.raw GLOB 'approve:*' THEN ' Allowance change.'||coalesce((SELECT ' Allowance '||verdict||': requested '||target||', observed '||observed||' at '||block FROM approval_plans WHERE plan=e.id AND (e.state GLOB 'confirmed at *' OR e.state GLOB 'failed at *')),'') ELSE '' END",", ''") ++
+      Bool.pick(String,attempts && P.has(t,"swap_receipts"),"||coalesce((SELECT detail FROM swap_receipts r WHERE r.plan=e.id AND r.txid=a.txid AND r.state=e.state),'')","") ++
       Bool.pick(String,attempts && P.has(t,"base_receipts"),"||coalesce((SELECT detail FROM base_receipts r WHERE r.plan=e.id AND r.txid=a.txid AND r.state=e.state),'')","") ++ " FROM targets x " ++
       Bool.pick(String, modern, "JOIN evm_plans p ON p.id=x.id JOIN evm_plans e ON e.name=p.name AND e.original IS p.original LEFT JOIN winners w ON w.name=e.name AND w.original=e.original", "JOIN evm_plans e ON e.id=x.id") ++
       Bool.pick(String, attempts, " LEFT JOIN evm_attempts a ON a.plan=e.id", "") ++ " ORDER BY x.id,e.rowid"
@@ -319,12 +321,14 @@ def readable(family: String, plan: I.Plan) -> Bool:
       I.Plan{_, network, signer, _, text} = plan
       parsed(Spot.Accepted, Spot.decide(String.eq(network, "mainnet"), signer, text))
     case "evm":
-      I.Plan{chain, network, _, _, +text} = plan
+      I.Plan{+chain, +network, signer, _, +text} = plan
       +token = String.starts_with(text, "erc20:0x")
       +grant = String.starts_with(text,"approve:0x")
       ok = (grant || token || String.starts_with(text, "0x")) && Nat.is_le(String.length(text), Bool.pick(Nat, grant, 392n, Bool.pick(Nat, token, 390n, 354n)))
       offset = Bool.pick(Nat,grant,10n,Bool.pick(Nat,token,8n,2n))
-      Bool.pick(Unit -> Bool, ok, _ => transaction(D.hex(String.drop(text,offset)), grant, token, Eth.lookup(chain ++ ":" ++ network)), _ => False{})(Unit{})
+      Bool.pick(Unit -> Bool, String.starts_with(text,"swap:0x"),
+        _ => Maybe.is_some(&2,Swap.Swap,Swap.saved(chain ++ ":" ++ network,signer,text)),
+        _ => Bool.pick(Unit -> Bool, ok, _ => transaction(D.hex(String.drop(text,offset)), grant, token, Eth.lookup(chain ++ ":" ++ network)), _ => False{})(Unit{}))(Unit{})
     case _: False{}
 
 def failed(name: String) -> String:
