@@ -66,7 +66,7 @@ def text(raw):
     return ('0x' + raw.hex() + '\n').encode()
 
 
-def check_policy(case, args, chain, contract=None):
+def check_policy(case, args, chain, contract=None, approval=False):
     phrase = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
     recipient = bytes.fromhex('00' + 'ab' * 19)
     value = 2**200 + 42
@@ -75,16 +75,18 @@ def check_policy(case, args, chain, contract=None):
     fee = gas * cap
     net = f'evm:{chain}'
     asset = net + (':erc20:' + contract.hex() if contract else ':native')
-    scope = f'{args[0].upper()}:{chain}' + (':erc20' if contract else '')
+    kind = 'approve' if approval else 'erc20'
+    scope = f'{args[0].upper()}:{chain}' + (f':{kind}' if contract else '')
 
     def packet(to=recipient, units=value, nonce=1, limit=gas, price=cap, network=chain,
                target=contract, native=0, checksum=False, tip=2):
-        data = bytes.fromhex('a9059cbb') + bytes(12) + to + units.to_bytes(32) if contract else b''
+        selector = bytes.fromhex('095ea7b3' if approval else 'a9059cbb')
+        data = selector + bytes(12) + to + units.to_bytes(32) if contract else b''
         fields = [network, nonce, tip, price, limit, target if contract else to, native if contract else units, data, []]
         raw = '02' + rlp.encode(fields).hex()
         if checksum:
             raw = raw.replace(to.hex(), to_checksum_address(to)[2:])
-        return (('erc20:0x' if contract else '0x') + raw).encode()
+        return ((f'{kind}:0x' if contract else '0x') + raw).encode()
 
     def ok(result):
         case.assertEqual(result.returncode, 0, result.stderr)
@@ -164,6 +166,16 @@ def check_policy(case, args, chain, contract=None):
         used = next(line.split()[2] for line in usage.splitlines() if line.startswith(asset + ' '))
         case.assertGreaterEqual(int(used), value)
         denied(invoke(args, packet(nonce=2)), b'daily limit exceeded')
+        if approval:
+            revoke = packet(to=TO, units=0, nonce=3)
+            path.write_text(rules.replace(f'payment {value}', 'payment 0'))
+            ok(command([*enroll, '--replace']))
+            revoke_code = ok(command(review, revoke))
+            ok(command([*args, '--approve', revoke_code], revoke))
+            after = ok(command(['policy', 'usage', ETH]))
+            case.assertEqual(next(line for line in after.splitlines() if line.startswith(asset + ' ')),
+                             next(line for line in usage.splitlines() if line.startswith(asset + ' ')))
+            denied(invoke(args, packet(to=TO, units=0, limit=gas + 1)), b'fee exceeds cap')
         path.write_text(rules.replace(f'fee {fee}', f'fee {2 * fee}').replace(f'daily {value + fee}', f'daily {value + 2 * fee}'))
         ok(command([*enroll, '--replace']))
         denied(invoke(args, faster), b'daily limit exceeded')

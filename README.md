@@ -68,7 +68,7 @@ These examples compare specific workflows. They do not rank wallet security. Sig
 | Bitcoin node and wallet RPCs | [Bitcoin Core](https://github.com/bitcoin/bitcoin/blob/master/doc/psbt.md) can fund, process and finalize PSBTs. | Sigmoid uses Core for chain data, finalization and mempool checks. It selects inputs, builds the PSBT and checks the returned payment against its own plan. |
 | Browser and mobile wallet workflows | [MetaMask](https://support.metamask.io/more-web3/wallets/how-to-connect-a-trezor-or-ledger-hardware-wallet) and [Phantom](https://help.phantom.com/articles/use-a-ledger-wallet-with-the-phantom-browser-extension-4406388670483) can connect to hardware wallets. [Rabby](https://support.rabby.io/en/articles/14134009-why-do-i-see-the-simulation-failed-error) simulates transactions before signing. [Exodus](https://www.exodus.com/support/en/articles/8598630-how-do-i-swap-crypto-in-exodus-swap) offers in-app swaps through third parties. | Sigmoid simulates supported EVM and Solana payments online. Offline review checks the request itself. It cannot predict contract behavior or execute swaps. |
 | A dedicated signing device | [Ledger](https://www.ledger.com/blog/clear-sign-your-worries-away) and [Trezor](https://trezor.io/learn/a/send-crypto-in-trezor-suite) let you check transactions on a device screen. [COLDCARD](https://coldcard.com/docs/ready-to-sign) signs Bitcoin PSBTs from an external wallet. | Sigmoid relies on the offline computer for both display and signing. Its proofs do not protect against a compromised computer. |
-| General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) supports durable nonces for offline signing. | Sigmoid limits EVM calldata to the ERC-20 transfer format. Solana plans use a recent blockhash and need fresh approval after expiry. |
+| General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) supports durable nonces for offline signing. | Sigmoid limits EVM calldata to ERC-20 transfers and exact approvals. Solana plans use a recent blockhash and need fresh approval after expiry. |
 
 ## What the proofs cover
 
@@ -423,7 +423,7 @@ Two entries conflict if they spend a common input on the same network. If the ne
 Use the [signing commands](#signing) with the same network, input and options for both steps. No command or flag disables an enrolled policy.
 
 - **Bitcoin:** Use `btc:mainnet`, `btc:signet` or `btc:regtest` for both network and asset. Use the hex master public key and satoshis. Copy addresses exactly from review: lowercase Bech32 or Bech32m, or case-sensitive Base58Check for P2PKH. Supply full previous transactions for all inputs, including Taproot. Only verified change is exempt. For multisig, include `--account FILE` at both steps. The code binds the descriptor.
-- **Ethereum and HyperEVM:** Use the checksummed signer address and `evm:CHAIN` with decimal chain ID 1, 11155111, 999 or 998. Use `evm:CHAIN:native` or `evm:CHAIN:erc20:CONTRACT` with 40 lowercase contract digits without `0x`. List the native destination or the recipient in `transfer(address,uint256)` as `0x` and 40 lowercase hex digits. Use wei or token base units. The maximum fee is the gas limit times the maximum fee per gas in wei. The signer refuses native and ERC-20 transfers if this product exceeds 256 bits, even without a spending policy.
+- **Ethereum and HyperEVM:** Use the checksummed signer address and `evm:CHAIN` with decimal chain ID 1, 11155111, 999 or 998. Use `evm:CHAIN:native` or `evm:CHAIN:erc20:CONTRACT` with 40 lowercase contract digits without `0x`. List the native destination, token recipient or allowance spender as `0x` and 40 lowercase hex digits. Use wei or token base units. The maximum fee is the gas limit times the maximum fee per gas in wei. The signer refuses EVM transactions if this product exceeds 256 bits, even without a spending policy.
 - **Solana:** Use `sol:mainnet` or `sol:devnet` and the fee payer's case-sensitive base58 public key. Supply an independently checked `--blockhash HASH`. For `sol:CLUSTER:native`, list base58 destinations. Repeated transfers all count. For `sol:CLUSTER:spl:MINT`, use the base58 mint and list the **wallet owner**, not the associated token account. Use lamports or token base units. The fee cap and native daily limit include 5,000 lamports for one signature, the priority fee and any account rent bound. Check ownership, mint precision, fees and rent independently.
 - **HyperCore:** Use the checksummed EVM signer address. Use `hype:testnet:spot:7317beb7cceed72ef0b346074cc8e7ab` or `hype:mainnet:spot:0d01dc56dcaaca66ad901c959b4011ec`. List the destination as `0x` and 40 lowercase hex digits. One unit is 0.00000001 HYPE. Use `fee 0`. The signed action has no signer-controlled fee.
 
@@ -493,8 +493,8 @@ Each signer command requires `--network`. Choose `mainnet` explicitly for live t
 | Command | Networks | Accepted signing requests |
 | --- | --- | --- |
 | `btc` | `mainnet`, `signet`, `regtest` | PSBT v0, BIP84, BIP86 or multisig with `--account` |
-| `eth` | `mainnet` (1), `sepolia` (11155111) | EIP-1559 native ETH or `erc20:` transfers |
-| `hype` | `mainnet` (HyperEVM 999), `testnet` (998) | HyperEVM native HYPE or `erc20:` transfers, or HyperCore HYPE `spotSend` |
+| `eth` | `mainnet` (1), `sepolia` (11155111) | EIP-1559 native ETH, `erc20:` transfers or `approve:` allowances |
+| `hype` | `mainnet` (HyperEVM 999), `testnet` (998) | HyperEVM native HYPE, `erc20:` transfers, `approve:` allowances or HyperCore HYPE `spotSend` |
 | `sol` | `mainnet`, `devnet` | Native SOL (legacy or v0) or `spl:` classic checked transfer (legacy) |
 
 ### Ethereum and HyperEVM
@@ -507,7 +507,7 @@ Each signer command requires `--network`. Choose `mainnet` explicitly for live t
 ./sigmoid eth sign --network sepolia --approve CODE < eth.hex > eth.signed.hex
 ```
 
-Use `0x`-prefixed hex for an unsigned EIP-1559 type 2 transaction: `02` followed by the RLP list of chain ID, nonce, priority fee, max fee, gas limit, destination, value, empty data and empty access list. Sigmoid requires the chain ID for the selected network. For plain `0x` requests it rejects contract creation, nonempty calldata and access lists. [ERC-20 transfers](#ethereum-and-hyperevm-payments) use a separate `erc20:0x` format. Even empty calldata can invoke code at the destination.
+Use `0x`-prefixed hex for an unsigned EIP-1559 type 2 transaction: `02` followed by the RLP list of chain ID, nonce, priority fee, max fee, gas limit, destination, value, empty data and empty access list. Sigmoid requires the chain ID for the selected network. For plain `0x` requests it rejects contract creation, nonempty calldata and access lists. [ERC-20 transfers and approvals](#ethereum-and-hyperevm-payments) use `erc20:0x` and `approve:0x` respectively. Even empty calldata can invoke code at the destination.
 
 ### HyperCore
 
@@ -673,7 +673,9 @@ The last two numbers are the next unissued receive and change indices. Use saved
 
 ## Ethereum and HyperEVM payments
 
-For offline ERC-20 review and signing, prefix the unsigned type 2 hex with `erc20:`. Plain `0x` requests still require empty calldata. The signer accepts only `transfer(address,uint256)` with zero native value and an empty access list. Check the chain ID, contract, recipient and integer base units. The signer cannot verify what the contract does.
+For offline ERC-20 review and signing, prefix the unsigned type 2 hex with `erc20:`. Plain `0x` requests still require empty calldata. This format accepts only `transfer(address,uint256)` with zero native value and an empty access list. Check the chain ID, contract, recipient and integer base units. The signer cannot verify what the contract does.
+
+For an offline allowance, use `approve:0x02` followed by the hex RLP list with the token contract as destination, zero native value and an empty access list. Data must be exactly `095ea7b3`, 12 zero bytes, a nonzero 20-byte spender and a 32-byte unsigned big-endian amount. Use the same `eth` or `hype` review and sign commands. Zero revokes access. The signer refuses 2²⁵⁶ − 1. A grant lets the spender move tokens later. Before changing a nonzero allowance, revoke it, wait for confirmation and check the remaining allowance and balance. The spender may use the old allowance before the change confirms. The watch-only wallet does not prepare or submit these requests.
 
 Use a loopback JSON-RPC endpoint. Set `PIN` to a trusted block hash from a source independent of that endpoint. The first sync pins it to the profile. Use the same hash on each sync.
 
