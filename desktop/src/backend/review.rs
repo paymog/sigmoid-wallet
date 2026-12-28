@@ -5,12 +5,15 @@ mod submit;
 pub use submit::*;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Payments {
+    #[serde(rename = "plans")]
+    _plans: serde::de::IgnoredAny,
     rows: Vec<PaymentRow>,
 }
 
 #[derive(Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, deny_unknown_fields)]
 pub enum PaymentRow {
     Unreadable { name: String, error: String },
     Saved(Box<Outcome>),
@@ -27,6 +30,7 @@ pub struct Plan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Asset {
     pub kind: String,
     pub id: Option<String>,
@@ -43,6 +47,7 @@ pub struct Destination {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Fee {
     pub kind: String,
     pub amount: String,
@@ -50,6 +55,7 @@ pub struct Fee {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Check {
     pub name: String,
     pub result: String,
@@ -57,11 +63,26 @@ pub struct Check {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalReview {
+    pub asset: Asset,
+    pub spender: String,
+    pub target: String,
+    #[serde(skip)]
+    pub prior: String,
+    pub nonce: String,
+    pub gas: String,
+    pub priority: String,
+    pub price: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Facts {
     #[serde(flatten)]
     pub plan: Plan,
     pub outputs: Vec<Destination>,
-    allowance: Option<serde::de::IgnoredAny>,
+    pub allowance: Option<ApprovalReview>,
     pub checks: Vec<Check>,
     pub fee: Fee,
 }
@@ -125,7 +146,7 @@ pub struct Preview {
 
 pub struct Review {
     pub facts: Facts,
-    pub preview: Preview,
+    pub preview: Option<Preview>,
     pub simulation_error: Option<String>,
     pub family: Family,
 }
@@ -141,8 +162,14 @@ impl Review {
 
     pub fn allowed(&self, current_identity: &str, retry: bool) -> bool {
         self.identity() == current_identity
-            && self.preview.identity == current_identity
-            && self.preview.binding != "mismatch"
+            && match &self.preview {
+                None => self.facts.allowance.is_some(),
+                Some(preview) => {
+                    preview.identity == current_identity
+                        && preview.binding != "mismatch"
+                        && preview.report.as_ref().is_none_or(|r| r.status != "failed")
+                }
+            }
             && if retry {
                 matches!(self.facts.plan.state.as_str(), "missing" | "attempting")
             } else {
@@ -154,11 +181,6 @@ impl Review {
                 .checks
                 .iter()
                 .all(|c| matches!(c.result.as_str(), "pass" | "unknown"))
-            && self
-                .preview
-                .report
-                .as_ref()
-                .is_none_or(|r| r.status != "failed")
     }
 }
 
@@ -200,12 +222,7 @@ impl Backend {
                 "The plan changed. Return to Payments and review it again. Export blocked.".into(),
             )
         };
-        let facts: Facts = self.query(db, Query::Review, Some(name))?;
-        if facts.allowance.is_some() {
-            return Err(Error::Contract(
-                "Use the command line to review and sign allowance changes.".into(),
-            ));
-        }
+        let mut facts: Facts = self.query(db, Query::Review, Some(name))?;
         let plan = &facts.plan;
         if plan.profile != profile.name
             || plan.chain != profile.chain
@@ -214,7 +231,7 @@ impl Backend {
             || plan.identity.len() != 64
             || !plan.identity.bytes().all(|x| x.is_ascii_hexdigit())
             || expected.is_some_and(|x| x != plan.identity)
-            || facts.outputs.is_empty()
+            || facts.outputs.is_empty() != facts.allowance.is_some()
             || facts
                 .outputs
                 .iter()
@@ -222,7 +239,38 @@ impl Backend {
         {
             return Err(changed());
         }
-        let family = if plan.chain == "hype"
+        let family = if let Some(a) = &mut facts.allowance {
+            let outcome = self.outcome(db, profile, name)?;
+            let saved = outcome.allowance.ok_or_else(changed)?;
+            let token = saved.token.ok_or_else(changed)?;
+            if outcome.identity != plan.identity
+                || saved.spender != a.spender
+                || saved.target != a.target
+                || a.asset.kind != "token"
+                || a.asset.id.as_ref() != Some(&token.contract)
+                || a.asset.name.as_ref().is_some_and(|n| n != &token.id)
+                || a.asset
+                    .decimals
+                    .is_some_and(|d| token.scale != d.to_string())
+                || ![&a.nonce, &a.gas, &a.priority, &a.price, &facts.fee.amount]
+                    .into_iter()
+                    .all(|n| units256(n))
+                || facts.fee.kind != "maximum"
+                || !facts.fee.cap.as_deref().is_some_and(units256)
+                || port.is_some()
+            {
+                return Err(changed());
+            }
+            a.prior = saved.prior;
+            a.asset.decimals = token.scale.parse().ok();
+            self.current(db, plan).map_err(|_| changed())?;
+            return Ok(Review {
+                facts,
+                preview: None,
+                simulation_error: None,
+                family: Family::Evm,
+            });
+        } else if plan.chain == "hype"
             && !facts.outputs[0]
                 .asset
                 .id
@@ -290,7 +338,7 @@ impl Backend {
         }
         Ok(Review {
             facts,
-            preview,
+            preview: Some(preview),
             simulation_error,
             family,
         })

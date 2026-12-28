@@ -61,6 +61,25 @@ impl Status {
                     "Saved status. Last check time unknown.",
                 ),
             ));
+        if let Some(a) = &s.allowance {
+            let status = a.status.as_deref().unwrap_or("not verified");
+            let decimals = a.token.as_ref().and_then(|t| t.scale.parse().ok());
+            let target = allowances::quantity(&a.target, decimals);
+            let observed = a
+                .observed
+                .as_ref()
+                .map_or_else(|| "unknown".into(), |n| allowances::quantity(n, decimals));
+            let text = format!(
+                "Allowance · {status}\n{} · Spender {}\nRequested {target}\nObserved {observed}",
+                a.asset, a.spender
+            );
+            body = body.child(
+                label("allowance-result", text)
+                    .when(matches!(status, "unknown" | "different" | "failed"), |s| {
+                        s.text_color(cx.theme().danger)
+                    }),
+            );
+        }
         if !s.txid.is_empty() {
             body = body.child(label("transaction", format!("Transaction\n{}", s.txid)));
         }

@@ -197,7 +197,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `plans ACCOUNT` | `plans` lists unsigned plan names for this account. |
 | `payments ACCOUNT` | `plans` lists all saved plan names for this account. `rows` gives the corresponding `outcome` results in the same order, from one database snapshot. If a plan cannot be read, its row contains only `name` and `error` (text). An unknown account fails the request. |
 | `outcome PLAN` | `identity`, `name`, `profile`, `chain`, `network`, `outcome`, `detail`, `txid` (empty if unavailable), `related` plans with their `name`, `kind` and `outcome`, and `actions`. `checked_at` is the wallet time of the last successful status check in Unix seconds as a string, or `null` if unknown. The reader does not contact the network. |
-| `review PLAN` | The plan identity, account, network and state. `outputs` gives each recipient or change address, asset and base units. `fee.amount` gives the exact fee or upper bound. `fee.cap` gives the chosen total limit as a decimal string in satoshis, wei or lamports, or `null` if not saved. `checks` gives each result and its basis. |
+| `review PLAN` | The plan identity, account, network and state. `outputs` gives each recipient or change address, asset and base units. An allowance change has no outputs. Its `allowance` gives the asset, spender, target in base units, nonce, gas limit (`gas`), priority fee and maximum price (`priority` and `price` in wei per gas). `fee.amount` gives the exact fee or upper bound. `fee.cap` gives the chosen total limit as a decimal string in satoshis, wei or lamports, or `null` if not saved. `checks` gives each result and its basis. |
 
 `evm-preview` and `sol-preview` print the report and save it in the public database. Each preview replaces the previous report for that plan. If the database changes during simulation or the save fails, the wallet still prints the report. It writes an error to stderr and exits nonzero.
 
@@ -286,6 +286,16 @@ If **Retry** is available, use only the original signed file. Import it again af
 
 **Speed up**, **Cancel payment** and **Bump fee** prepare competing payments. The original can still confirm first. A successful cancellation costs a fee. **Child fee** spends pending Bitcoin change. Each change requires a new name, review, export, signature and confirmation.
 
+#### Check or revoke a token allowance
+
+Under an Ethereum or HyperEVM token, choose **Allowances**. Only spenders you have checked appear. Enter the full spender address and choose **Check spender**. The app uses your sync port. A failed check leaves the saved amount and time visible. **Stale** means the block differs from the last account sync. Sync and check again. **Unlimited** means the maximum 256-bit amount.
+
+Choose **Revoke** on a nonzero row. Enter a plan name and the same fees as for a token payment. Choose **Save plan**. Verify the network, contract, spender, old amount, new amount of zero, nonce and fees. Export the request, check it on the offline signer, then import the signed file and confirm. The spender can still use the old allowance until the change confirms. You can also review a grant prepared on the command line under **Payments**.
+
+Choose **Status**, then **Refresh**. Check the allowance separately from the transaction. **Set** means the observed amount matched the request. **Different** means it did not. **Failed** means the transaction failed. **Unknown** means the allowance could not be verified. A cancellation competes with the pending change. It does not revoke an existing allowance.
+
+#### Exchange files on the command line
+
 For the CLI, use these commands separately. The reader and MCP do not accept signed files.
 
 ```text
@@ -296,7 +306,7 @@ sigmoid-wallet --db FILE submit-plan 1 NAME IDENTITY PROFILE NETWORK PORT [COOKI
 ```
 
 1. Export the plan. Use its profile name, network and identity for each wallet call. A name must identify one plan across all chains. HyperCore requires one profile for the saved address and network. Export includes inactive plans. Offer signing only for `prepared`.
-2. Transfer `payload` unchanged to the offline signer. It is a base64 PSBT, EVM hex, a base64 Solana transaction with an empty signature slot, or a HyperCore action as JSON text. Keep any `erc20:` or `spl:` prefix. Use `signer.review` and `signer.sign` as argument arrays, not shell commands. Supply the payload on stdin for both. Check the review on the offline computer. Replace the literal `CODE` there with the review code. For multisig, replace `FILE` with the local enrolled descriptor file and combine enough signatures before validation.
+2. Transfer `payload` unchanged to the offline signer. It is a base64 PSBT, EVM hex, a base64 Solana transaction with an empty signature slot, or a HyperCore action as JSON text. Keep any `erc20:`, `approve:` or `spl:` prefix. Use `signer.review` and `signer.sign` as argument arrays, not shell commands. Supply the payload on stdin for both. Check the review on the offline computer. Replace the literal `CODE` there with the review code. For multisig, replace `FILE` with the local enrolled descriptor file and combine enough signatures before validation.
 3. Give the signed result on stdin to `validate-return`. It checks the saved fields and signatures, including Bitcoin quorum. It does not contact a node or change the database. Validation is not approval to send.
 4. Only after a person requests submission of this plan, give the same signed result to `submit-plan`. Supply the loopback port. Only Bitcoin requires the extra cookie file path. Submission runs the chain checks, including Bitcoin finalization and mempool preflight. Only prepared plans qualify for a first send. If `outcome` lists `retry`, append `--retry` to both `validate-return` and `submit-plan` for an explicit retry. The wallet requires the same signed transaction and checks eligibility again.
 
@@ -766,7 +776,7 @@ To grant or revoke access, refresh the account and token, then run `sigmoid-wall
 
 Take `result.payload` from the JSON response to the offline signer. Check the contract, spender and amount. Submit the signed bytes with `evm-submit PLAN PORT`. If the allowance has changed or the simulation does not return exactly `true`, the wallet refuses to send. The spender can still use the old allowance before the transaction lands.
 
-Run `evm-status PLAN PORT` and check the allowance separately from the receipt. `sigmoid-view --db FILE outcome PLAN` and `payments NAME` show the last check in `allowance`. Only `status: "set"` means the transaction succeeded and the observed amount matched the target. A later spend can change it again. Use the command line for allowance changes. Balance previews are unavailable.
+Run `evm-status PLAN PORT` and check the allowance separately from the receipt. `sigmoid-view --db FILE outcome PLAN` and `payments NAME` show the last check in `allowance`. Only `status: "set"` means the transaction succeeded and the observed amount matched the target. A later spend can change it again. Balance previews are unavailable.
 
 To speed up a grant or revocation, name the original plan in `evm-speed-up`. The wallet checks that the allowance has not changed and repeats the simulation at the original gas limit. Review and sign the new `approve:0x` request offline. To try to stop the change, use `evm-cancel`. A cancellation sends zero to yourself. It does not revoke an existing allowance. Check `evm-status` to see which plan won.
 

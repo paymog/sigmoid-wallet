@@ -102,11 +102,13 @@ def native(accepted: E.Accepted<Eth.Plan>, limit: Maybe<&2, Word(256n)>) -> Stri
   facts(limit, f, Bitcoin.native("18"), Bitcoin.signed(label))
 
 def allowance(accepted: E.Accepted<T.Payment>, +db: U32, profile: String, +name: String) -> IO(String):
-  E.Accepted{T.Payment{_,_,_,_,_,contract,spender,units},_,_,_,F.Facts{_,_,_,_,_,fee}} = accepted
+  E.Accepted{T.Payment{_,nonce,tip,price,gas,contract,spender,units},_,_,_,F.Facts{_,_,_,_,_,fee}} = accepted
   do IO<String>:
     asset : String <- tracked(db,profile,"0x" ++ D.hex_encode(contract),False{},name)
     limit : Maybe<&2,Word(256n)> <- saved_cap(db,name,False{})
-    grant : String = ",\"allowance\":{\"asset\":" ++ asset ++ ",\"spender\":" ++ R.quote("0x" ++ D.hex_encode(spender)) ++ ",\"target\":" ++ R.quote(Amount.decimal(units)) ++ "}"
+    grant : String = ",\"allowance\":{\"asset\":" ++ asset ++ ",\"spender\":" ++ R.quote("0x" ++ D.hex_encode(spender)) ++
+      ",\"target\":" ++ R.quote(Amount.decimal(units)) ++ ",\"nonce\":" ++ R.quote(Amount.decimal(nonce)) ++
+      ",\"gas\":" ++ R.quote(Amount.decimal(gas)) ++ ",\"priority\":" ++ R.quote(Amount.decimal(tip)) ++ ",\"price\":" ++ R.quote(Amount.decimal(price)) ++ "}"
     return grant ++ details(limit,fee,"",Bitcoin.signed("Allowance, spender, contract and gas price"))
 
 def evm(grant: Bool, token: Bool, +db: U32, profile: String, +name: String, net: Eth.Network, signer: String, raw: D.Octets) -> IO(String):

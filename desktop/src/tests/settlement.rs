@@ -98,6 +98,204 @@ fn sends(wallet: &Wallet) -> usize {
         .count()
 }
 
+fn allowances(cx: &mut TestAppContext, win: WindowHandle<Root>) {
+    frame(cx, win, |w, cx| w.click(("allowances", 0usize), cx));
+}
+
+#[gpui_kit::test]
+#[ignore = "requires requirements-test.txt and Anvil"]
+fn grant_review_and_empty_allowances(cx: &mut TestAppContext) {
+    let wallet = Wallet::new();
+    let _node = Node::new(&wallet, "grant");
+    let (win, _) = show_height(cx, Ok(recorded(&wallet)), Some(wallet.file()), 1024.);
+    open(cx, win, 0);
+    let review = text(cx, win, "approval");
+    assert!(
+        review.contains("Grant allowance")
+            && review.contains("New allowance  1.234567 tokens")
+            && review.contains("1234567 base units"),
+        "{review}"
+    );
+    click(cx, win, "back");
+    allowances(cx, win);
+    assert!(text(cx, win, "no-allowances").contains("not checked"));
+}
+
+#[test]
+#[ignore = "requires requirements-test.txt and Anvil"]
+fn allowance_rows_must_match_the_open_token() {
+    let wallet = Wallet::new();
+    let _node = Node::new(&wallet, "allowances");
+    let backend = recorded(&wallet);
+    let db = wallet.file();
+    let p = backend.profiles(&db).unwrap().remove(0);
+    let mut account = backend
+        .account(&db, &p, crate::backend::Family::Evm)
+        .unwrap();
+    assert_eq!(
+        backend.allowances(&db, &p, &account, 0, None).unwrap()[0].amount,
+        "0"
+    );
+    let mut other = p.clone();
+    other.address = format!("0x{}", "aa".repeat(20));
+    assert!(backend.allowances(&db, &other, &account, 0, None).is_err());
+    std::sync::Arc::get_mut(&mut account).unwrap().tokens[0].contract = other.address;
+    assert!(backend.allowances(&db, &p, &account, 0, None).is_err());
+}
+
+#[gpui_kit::test]
+#[ignore = "requires the offline signer, requirements-test.txt and Anvil"]
+fn allowance_evidence_is_not_a_receipt(cx: &mut TestAppContext) {
+    let wallet = Wallet::new();
+    let mut node = Node::new(&wallet, "noop");
+    let (win, _) = show_height(cx, Ok(recorded(&wallet)), Some(wallet.file()), 1024.);
+    open(cx, win, 0);
+    sign(cx, win, &wallet, "grant");
+    set(cx, win, "port", &node.port);
+    confirm(cx, win);
+    for (action, transaction, verdict) in [
+        ("mine", "confirmed", "different"),
+        ("unknown", "confirmed", "unknown"),
+        ("failed", "failed", "failed"),
+    ] {
+        node.check(action, 1);
+        click(cx, win, "refresh");
+        status(cx, win, transaction);
+        let result = text(cx, win, "allowance-result");
+        assert!(
+            result.starts_with(&format!("Allowance · {verdict}")),
+            "{result}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+#[ignore = "requires the offline signer, requirements-test.txt and Anvil"]
+fn revoke_allowance(cx: &mut TestAppContext) {
+    let wallet = Wallet::new();
+    let mut node = Node::new(&wallet, "allowances");
+    let (win, _) = show_height(cx, Ok(recorded(&wallet)), Some(wallet.file()), 1024.);
+    frame(cx, win, |w, cx| w.click(("profile", 0usize), cx));
+    click(cx, win, "sync");
+    set(cx, win, "port", &node.port);
+    click(cx, win, "cancel");
+    allowances(cx, win);
+    assert!(text(cx, win, "allowance-token").contains("Only spenders you have checked"));
+    frame(cx, win, |w, _| {
+        assert_eq!(w.find("port").value(), Some(node.port.as_str()));
+        assert!(
+            w.find(("allowance", 0usize))
+                .label()
+                .unwrap()
+                .contains("0 base units")
+        );
+        assert!(w.try_find(("revoke", 0usize)).is_none());
+        assert!(
+            w.find(("checked-spender", 0usize))
+                .label()
+                .unwrap()
+                .contains("Stale")
+        );
+    });
+    for bad in ["0x123", "0x0000000000000000000000000000000000000000"] {
+        set(cx, win, "spender", bad);
+        click(cx, win, "check-spender");
+        assert!(text(cx, win, "warning").contains("nonzero spender"));
+    }
+    let spender = format!("0x{}", "ab".repeat(20));
+    set(cx, win, "spender", &format!("0x{}", "cd".repeat(20)));
+    frame(cx, win, |w, cx| {
+        w.press("tab", cx);
+        w.press("enter", cx);
+    });
+    frame(cx, win, |w, _| {
+        let checked = w.find(("checked-spender", 1usize));
+        assert!(
+            checked.label().unwrap().contains("Unlimited")
+                && checked.label().unwrap().contains("UTC")
+        );
+        assert!(
+            w.find(("allowance", 1usize))
+                .label()
+                .unwrap()
+                .contains(crate::backend::UNLIMITED)
+        );
+    });
+    set(cx, win, "spender", &spender);
+    click(cx, win, "check-spender");
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    set(cx, win, "port", &closed.to_string());
+    click(cx, win, "check-spender");
+    let reason = text(cx, win, "warning");
+    assert!(
+        reason.contains("Saved allowances") && reason.contains("node"),
+        "{reason}"
+    );
+    set(cx, win, "port", &node.port);
+    frame(cx, win, |w, cx| {
+        let row = w.find(("allowance", 1usize));
+        let saved = row.label().unwrap();
+        assert!(
+            saved.contains(&spender)
+                && saved.contains("1.234567 tokens")
+                && saved.contains("1234567 base units"),
+            "{saved}"
+        );
+        w.click(("revoke", 1usize), cx);
+    });
+    for (field, value) in [
+        ("plan", "revoke"),
+        ("priority", "2"),
+        ("rate", "30"),
+        ("cap", "0.01"),
+    ] {
+        set(cx, win, field, value);
+    }
+    click(cx, win, "prepare");
+    let review = text(cx, win, "approval");
+    for item in [
+        "Revoke allowance",
+        &spender,
+        "1234567 base units",
+        "New allowance  0 tokens",
+        "Nonce 0",
+        "Gas limit 100000",
+        "2000000000 wei",
+        "30000000000 wei",
+    ] {
+        assert!(review.contains(item), "{review}");
+    }
+    assert!(text(cx, win, "fee").contains("Fee cap  0.01 ETH"));
+    sign(cx, win, &wallet, "revoke");
+    confirm(cx, win);
+    status(cx, win, "submitted");
+    assert!(text(cx, win, "allowance-result").contains("not verified"));
+    node.check("mine", 1);
+    click(cx, win, "refresh");
+    status(cx, win, "confirmed");
+    let result = text(cx, win, "allowance-result");
+    assert!(
+        result.contains("Allowance · set") && result.contains("Observed 0 tokens  ·  0 base units"),
+        "{result}"
+    );
+    click(cx, win, "back");
+    allowances(cx, win);
+    frame(cx, win, |w, _| {
+        let row = w.find(("allowance", 1usize));
+        let saved = row.label().unwrap();
+        assert!(
+            saved.contains(&spender)
+                && saved.contains("0 tokens")
+                && saved.contains("0 base units")
+        );
+        assert!(w.try_find(("revoke", 1usize)).is_none());
+    });
+}
+
 #[gpui_kit::test]
 fn reopened_payment_shows_saved_check_time(cx: &mut TestAppContext) {
     let wallet = Wallet::snapshots(&format!(
@@ -280,12 +478,24 @@ fn replay_payments(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[ignore = "requires the offline signer, requirements-test.txt, Anvil and Bitcoin Core"]
 fn fee_changes_need_new_signatures(cx: &mut TestAppContext) {
-    for scenario in ["speed_up", "cancel", "bump", "child_fee"] {
+    for (scenario, action) in [
+        ("speed_up", "speed_up"),
+        ("cancel", "cancel"),
+        ("bump", "bump"),
+        ("child_fee", "child_fee"),
+        ("grant", "speed_up"),
+        ("grant", "cancel"),
+    ] {
         let wallet = Wallet::new();
         let mut node = Node::new(&wallet, scenario);
         let (win, _) = show_height(cx, Ok(recorded(&wallet)), Some(wallet.file()), 1024.);
         open(cx, win, 0);
-        sign(cx, win, &wallet, "rent");
+        sign(
+            cx,
+            win,
+            &wallet,
+            if scenario == "grant" { "grant" } else { "rent" },
+        );
         set(cx, win, "port", &node.port);
         let btc = matches!(scenario, "bump" | "child_fee");
         if btc {
@@ -302,7 +512,7 @@ fn fee_changes_need_new_signatures(cx: &mut TestAppContext) {
             click(cx, win, "refresh");
             status(cx, win, "submitted");
         }
-        click(cx, win, scenario);
+        click(cx, win, action);
         if scenario == "child_fee" {
             set(cx, win, "vout", "1");
         }
@@ -314,6 +524,11 @@ fn fee_changes_need_new_signatures(cx: &mut TestAppContext) {
         set(cx, win, "cap", if btc { "1200" } else { "0.01" });
         click(cx, win, "change-fee");
         assert!(text(cx, win, "saved").contains("second"));
+        if scenario == "grant" {
+            frame(cx, win, |w, _| {
+                assert_eq!(w.try_find("approval").is_some(), action == "speed_up")
+            });
+        }
         frame(cx, win, |w, _| assert!(w.try_find("send").is_none()));
         sign(cx, win, &wallet, "second");
         confirm(cx, win);
@@ -321,6 +536,9 @@ fn fee_changes_need_new_signatures(cx: &mut TestAppContext) {
         node.check("mine", if btc { 0 } else { 2 });
         click(cx, win, "refresh");
         status(cx, win, "confirmed");
+        if scenario == "grant" && action == "speed_up" {
+            assert!(text(cx, win, "allowance-result").contains("Allowance · set"));
+        }
         reopen(cx, win);
         status(
             cx,

@@ -10,6 +10,7 @@ pub(super) struct View {
     kind: Kind,
     token: Option<usize>,
     account: Arc<Account>,
+    pub(super) revoke: Option<String>,
     plan: Text,
     recipients: Vec<(Text, Text)>,
     cap: Text,
@@ -141,7 +142,12 @@ impl Shell {
             token,
             account: account.clone(),
             plan,
-            recipients: vec![(input(window, cx), input(window, cx))],
+            revoke: None,
+            recipients: if kind == Kind::Revoke {
+                Vec::new()
+            } else {
+                vec![(input(window, cx), input(window, cx))]
+            },
             cap: input(window, cx),
             rate: input(window, cx),
             priority: input(window, cx),
@@ -283,11 +289,14 @@ impl View {
         {
             return Err("Use 1–64 letters, digits, hyphens or underscores for the plan name.");
         }
-        let recipients = self
-            .recipients
-            .iter()
-            .map(|(to, value)| (get(to), get(value)))
-            .collect::<Vec<_>>();
+        let recipients = if let Some(spender) = &self.revoke {
+            vec![(spender.clone(), "0".into())]
+        } else {
+            self.recipients
+                .iter()
+                .map(|(to, value)| (get(to), get(value)))
+                .collect::<Vec<_>>()
+        };
         if recipients
             .iter()
             .any(|(to, v)| v.is_empty() || (self.kind != Kind::Deposit && to.is_empty()))
@@ -298,14 +307,18 @@ impl View {
         if cap.is_empty() {
             return Err("Enter the maximum total fee.");
         }
-        let token = self.token().and_then(Token::identity);
+        let token = if self.kind == Kind::Revoke {
+            self.token().map(Token::saved_id)
+        } else {
+            self.token().and_then(Token::identity)
+        };
         let details = match self.kind {
             Kind::Bitcoin => Details::Bitcoin {
                 cookie: settings.cookie_path()?,
                 rate: get(&self.rate),
                 only: self.only.iter().cloned().collect(),
             },
-            Kind::Native | Kind::Erc20 | Kind::Deposit => Details::Evm {
+            Kind::Native | Kind::Erc20 | Kind::Deposit | Kind::Revoke => Details::Evm {
                 priority: get(&self.priority),
                 price: get(&self.rate),
                 token,
@@ -430,7 +443,9 @@ impl View {
         cx: &mut Context<Shell>,
     ) -> gpui_kit::AnyElement {
         let hype = p.chain == "hype";
-        let title = if self.kind == Kind::Deposit {
+        let title = if self.kind == Kind::Revoke {
+            "Revoke allowance"
+        } else if self.kind == Kind::Deposit {
             "Deposit to your HyperCore account"
         } else {
             "Pay"
@@ -480,17 +495,27 @@ impl View {
             ),
         ));
         if let Some(t) = self.token() {
-            let scale = t.decimals.as_ref().unwrap().parse::<u8>().unwrap();
-            body = body.child(label(
-                "asset",
-                format!(
-                    "{} · {} · {scale} decimals\n{}\n{}",
-                    t.id,
-                    t.record.asset,
-                    amount(&t.balance, scale.into(), "tokens", "units"),
-                    coverage(&t.record)
-                ),
-            ));
+            if let Some(spender) = &self.revoke {
+                body = body.child(label(
+                    "asset",
+                    format!(
+                        "{} · Contract {}\nSpender {spender}\nNew allowance  0 base units",
+                        t.id, t.contract
+                    ),
+                ));
+            } else {
+                let scale = t.decimals.as_ref().unwrap().parse::<u8>().unwrap();
+                body = body.child(label(
+                    "asset",
+                    format!(
+                        "{} · {} · {scale} decimals\n{}\n{}",
+                        t.id,
+                        t.record.asset,
+                        amount(&t.balance, scale.into(), "tokens", "units"),
+                        coverage(&t.record)
+                    ),
+                ));
+            }
             if let Some(error) = settings.token_failures.get(&t.id) {
                 body = body.child(
                     label("old-token", format!("Old balance. Refresh failed. {error}"))

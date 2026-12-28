@@ -16,6 +16,8 @@ use std::{
 
 use serde::{Deserialize, de::DeserializeOwned};
 
+mod allowance;
+pub use allowance::*;
 mod payment;
 pub use payment::*;
 mod review;
@@ -156,6 +158,7 @@ enum Query {
     Sol,
     Hyper,
     Tokens,
+    Allowances,
 }
 
 impl Query {
@@ -175,6 +178,7 @@ impl Query {
             Query::Sol => "sol-show",
             Query::Hyper => "hyper-show",
             Query::Tokens => "tokens",
+            Query::Allowances => "evm-allowances",
         }
     }
 }
@@ -237,6 +241,8 @@ impl fmt::Display for Error {
 
 #[derive(Deserialize)]
 struct Envelope<T> {
+    #[serde(flatten)]
+    extra: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
     version: u64,
     ok: bool,
     command: String,
@@ -485,7 +491,14 @@ fn decode<T: DeserializeOwned>(success: bool, output: &[u8], command: &str) -> R
             reply.version
         )));
     }
-    if reply.command != command || reply.ok != success {
+    if reply.command != command
+        || reply.ok != success
+        || (!reply.extra.is_empty()
+            && matches!(
+                command,
+                "evm-allowances" | "evm-approve" | "review" | "outcome" | "payments"
+            ))
+    {
         return Err(Error::Contract(
             "The reply does not match the request".into(),
         ));
