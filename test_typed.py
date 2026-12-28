@@ -1,10 +1,20 @@
+from copy import deepcopy
 import json
+import os
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
 import random
 import subprocess
 import unittest
 
+from eth_account import Account
 from eth_account.messages import encode_typed_data
 from eth_utils import keccak
+
+from check import command
+from test_eth import ETH_MAINNET_UNSIGNED, text
+from test_profiles import ETH
 
 
 COW = '0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826'
@@ -30,6 +40,133 @@ def single(t, value):
 
 def wire(value):
     return json.dumps(value, separators=(',', ':')).encode()
+
+
+def ballot(chain=1, *, v5=True, support=1):
+    types = dict(proposalId='uint256', support='uint8')
+    message = dict(proposalId=MAX, support=support)
+    if v5:
+        types.update(voter='address', nonce='uint256')
+        message.update(voter=ETH, nonce=0)
+    return doc('Ballot', {'Ballot': fields(**types)}, message, dict(DOMAIN, chainId=chain))
+
+
+def vote(value, code=None, profile='eth:mainnet', contract=CONTRACT, path=None):
+    args = ['vote', 'review' if code is None else 'sign', '--network', profile, '--governor', contract]
+    if path:
+        args.extend(['--path', path])
+    if code is not None:
+        args.extend(['--approve', code])
+    return command(args, value if isinstance(value, bytes) else wire(value))
+
+
+class Votes(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        env = patch.dict(os.environ, SIGMOID_HOME=str(self.home / 'state'))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def review(self, value, **options):
+        result = vote(value, **options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, rb'^[a-f0-9]{64}\n$')
+        return result.stdout.strip().decode(), result.stderr.decode()
+
+    def refused(self, result):
+        self.assertEqual((result.returncode, result.stdout), (1, b''), result.stderr)
+
+    def test_vote_signatures(self):
+        self.assertIn(b'sigmoid vote', subprocess.check_output(['./sigmoid', '--help']))
+        self.assertIn(b'--governor', subprocess.check_output(['./sigmoid', 'vote', '--help']))
+        for profile, chain, name in [('eth:mainnet', 1, 'Ethereum Mainnet'), ('eth:sepolia', 11155111, 'Ethereum Sepolia'),
+                                     ('base:mainnet', 8453, 'Base Mainnet'), ('base:sepolia', 84532, 'Base Sepolia'),
+                                     ('hype:mainnet', 999, 'HyperEVM Mainnet'), ('hype:testnet', 998, 'HyperEVM Testnet')]:
+            for v5 in (False, True):
+                with self.subTest(profile=profile, v5=v5):
+                    support = chain % 3
+                    value = ballot(chain, v5=v5, support=support)
+                    if v5:
+                        value['message']['nonce'] = MAX
+                    code, lines = self.review(value, profile=profile)
+                    choice = ['against', 'for', 'abstain'][support]
+                    for line in ['Action: Governor vote (Ballot)', f'Network: {name} chain ID: {chain}',
+                                 'Governor: ' + CONTRACT.lower(), 'App: "Ether Mail"', 'Version: "1"',
+                                 'Proposal ID: ' + MAX, f'Choice: {choice} ({support})', 'Voter: ' + ETH.lower(),
+                                 'Nonce: ' + MAX if v5 else 'one vote per account', 'does not know what this proposal does',
+                                 'Anyone with this signature can submit your vote', 'Review: vote:' + profile]:
+                        self.assertIn(line, lines)
+                    self.refused(vote(value, '0' * 64, profile))
+                    # Equivalent JSON is the same vote, including address case and decimal spelling.
+                    data = json.dumps(value, indent=2).replace(CONTRACT, CONTRACT.lower()).encode()
+                    result = vote(data, code, profile)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertRegex(result.stdout, rb'^0x[0-9a-f]{128}1[bc]\n$')
+                    sig = bytes.fromhex(result.stdout.decode()[2:])
+                    self.assertLessEqual(int.from_bytes(sig[32:64]), 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0)
+                    self.assertEqual(Account.recover_message(encode_typed_data(full_message=value), signature=sig), ETH)
+
+    def test_substitution(self):
+        value = ballot()
+        code, _ = self.review(value)
+        for section, changes in [('domain', dict(name='Other', version='2', chainId=8453, verifyingContract=BOB)),
+                                 ('message', dict(proposalId='0', support=0, voter=BOB, nonce=1))]:
+            for k, v in changes.items():
+                with self.subTest(field=k):
+                    other = deepcopy(value)
+                    other[section][k] = v
+                    self.refused(vote(other, code))
+        self.refused(vote(value, code, contract=BOB))
+        self.refused(vote(value, code, profile='base:mainnet'))
+        self.refused(vote(ballot(8453), code, profile='base:mainnet'))
+        self.refused(vote(value, code, path="m/44'/60'/0'/0/1"))
+        moved = deepcopy(value)
+        moved['domain']['verifyingContract'] = BOB
+        self.refused(vote(moved, code, contract=BOB))
+        self.refused(vote(ballot(v5=False), code))
+        payment = text(ETH_MAINNET_UNSIGNED)
+        args = ['--network', 'mainnet']
+        paid = command(['eth', 'review', *args], payment)
+        self.assertEqual(paid.returncode, 0, paid.stderr)
+        self.refused(vote(value, paid.stdout.strip().decode()))
+        self.refused(command(['eth', 'sign', *args, '--approve', code], payment))
+
+    def test_invalid_ballots(self):
+        code, _ = self.review(ballot())
+        other = ballot()
+        other['types']['Ballot'][1]['type'] = 'uint256'
+        swapped = ballot()
+        swapped['types']['Ballot'].reverse()
+        extra = ballot()
+        extra['types']['Unused'] = []
+        domain = ballot()
+        domain['types']['EIP712Domain'].append(dict(name='salt', type='bytes32'))
+        domain['domain']['salt'] = '0x' + '00' * 32
+        for value in [other, swapped, extra, domain, ballot(support=3), ballot(str(2**248 + 1)),
+                      b'0x' + b'00' * 32, b'personal_sign', b'hello']:
+            self.refused(vote(value))
+            self.refused(vote(value, code))
+        for field in ('name', 'version'):
+            for bad in ['x\nChoice: for', 'x\r', '\x1b[31m', '\x00', '\x7f', '\u202e', 'x' * 65]:
+                value = ballot()
+                value['domain'][field] = bad
+                self.refused(vote(value))
+                self.refused(vote(value, code))
+        for pin in ['0x12', CONTRACT.swapcase(), '0xc' + CONTRACT[3:]]:
+            self.refused(vote(ballot(), contract=pin))
+
+    def test_enrolled_policy_refuses_vote(self):
+        from test_policy import RULES, SIGNER
+        code, _ = self.review(ballot())
+        rules = self.home / 'rules'
+        rules.write_text(RULES.replace(SIGNER, ETH).replace('btc:signet', 'evm:1').replace('asset evm:1', 'asset evm:1:native'))
+        enrolled = command(['policy', 'enroll', str(rules)])
+        self.assertEqual(enrolled.returncode, 0, enrolled.stderr)
+        for result in (vote(ballot()), vote(ballot(), code)):
+            self.refused(result)
+            self.assertIn(b'no payment facts', result.stderr)
 
 
 class Typed(unittest.TestCase):
@@ -90,16 +227,22 @@ class Typed(unittest.TestCase):
         self.compare(nested, signable=encode_typed_data(nested['domain'], nested['types'], nested['message']))
 
     def test_protocols(self):
-        self.compare(doc('Permit', {'Permit': fields(owner='address', spender='address', value='uint256', nonce='uint256', deadline='uint256')},
+        def check(value):
+            self.compare(value)
+            refused = vote(value)
+            self.assertEqual((refused.returncode, refused.stdout), (1, b''))
+            self.assertIn(b'Only Governor', refused.stderr)
+
+        check(doc('Permit', {'Permit': fields(owner='address', spender='address', value='uint256', nonce='uint256', deadline='uint256')},
                          dict(owner=COW, spender=BOB, value=MAX, nonce=0, deadline=123)))
         types = {'PermitBatch': fields(details='PermitDetails[]', spender='address', sigDeadline='uint256'),
                  'PermitDetails': fields(token='address', amount='uint160', expiration='uint48', nonce='uint48')}
         details = [dict(token=t, amount=str(2**160 - 1), expiration=123, nonce=i) for i, t in enumerate([COW, CONTRACT])]
-        self.compare(doc('PermitBatch', types, dict(details=details, spender=BOB, sigDeadline=123),
+        check(doc('PermitBatch', types, dict(details=details, spender=BOB, sigDeadline=123),
                          dict(name='Permit2', chainId=1, verifyingContract=CONTRACT)))
         types = {'SafeTx': fields(to='address', value='uint256', data='bytes', operation='uint8', safeTxGas='uint256',
                                   baseGas='uint256', gasPrice='uint256', gasToken='address', refundReceiver='address', nonce='uint256')}
-        self.compare(doc('SafeTx', types, dict(to=BOB, value=1, data='0xdeadbeef', operation=0, safeTxGas=10000,
+        check(doc('SafeTx', types, dict(to=BOB, value=1, data='0xdeadbeef', operation=0, safeTxGas=10000,
                                               baseGas=21000, gasPrice=10, gasToken=COW, refundReceiver=COW, nonce=1),
                          dict(chainId=1, verifyingContract=CONTRACT)))
         item = dict(itemType='uint8', token='address', identifierOrCriteria='uint256', startAmount='uint256', endAmount='uint256')
@@ -108,7 +251,7 @@ class Typed(unittest.TestCase):
         types = {'OfferItem': fields(**item), 'OrderComponents': order, 'ConsiderationItem': fields(**item, recipient='address')}
         nft = dict(itemType=2, token=CONTRACT, identifierOrCriteria=1234, startAmount=1, endAmount=1)
         zero = '0x' + '00' * 32
-        self.compare(doc('OrderComponents', types, dict(offerer=COW, zone=BOB, offer=[nft], consideration=[dict(nft, recipient=COW)],
+        check(doc('OrderComponents', types, dict(offerer=COW, zone=BOB, offer=[nft], consideration=[dict(nft, recipient=COW)],
                          orderType=0, startTime=1, endTime=100, zoneHash=zero, salt=12, conduitKey=zero, counter=0)))
 
     def test_generated(self):

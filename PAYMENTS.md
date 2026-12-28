@@ -4,6 +4,8 @@ Source references name a definition in the specified file. They describe the CLI
 
 ## Shared boundaries
 
+[Governor votes](README.md#sign-a-governor-vote-offline) are not payments. Their review codes cannot approve payments, and payment codes cannot approve votes. An enrolled spending policy refuses votes because they supply no payment facts.
+
 The local agent can ask for a new payment preview or simulate a saved EVM or Solana plan. Both require a separate node grant for the shared profile. The server uses a private copy of the wallet, returns review details without the signing payload and discards the copy. A preview does not reserve inputs, a change address or a nonce. A separate `--prepare NAME` grant lets `prepare_payment` reserve funds and save unsigned plans. Retry with the same request ID and payment fields to retrieve a plan without reserving twice. See [local agent access](README.md#read-saved-data-with-a-local-agent).
 
 `wallet/preview-store.bend:capture` reads the plan identity in the same transaction as the payment to simulate. The wallet releases the transaction before it calls the node. `save` prints the report, then replaces only the preview if no other connection committed a change. `wallet/preview-read.bend:run` reads the saved report and plan in one snapshot. `wallet/preview-binding.bend:bind` checks the identity and name before it returns the report. These simulated amounts are not signed facts. Anyone who can write the database can forge a report.

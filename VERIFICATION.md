@@ -86,6 +86,16 @@ The app is Rust, so no Bend law covers it.
 
 **A** Keccak-256 and the byte interpreter. The proof compares a hash by its input, not its output. It distinguishes hashes from raw words; the schema determines which positions are hashes.
 
+## Governor votes
+
+**P** [Exact admission](evm/vote-proof.bend) (`exact`) covers parsed documents in both directions. An accepted document is the complete v4 or v5 ballot for the selected chain and governor, with one of three choices and, for v5, the signing voter. Every such ballot with valid widths, printable labels and a round-tripping governor address is accepted.
+
+**P** [Review binding](evm/vote-review-proof.bend) (`reviewed`) proves that equal displayed lines, scope and signer imply equal signing trees for accepted documents. `separate` distinguishes vote scopes from native, token, allowance and spotSend scopes. The signer binds the canonical lines rather than JSON spelling, so whitespace and equivalent numeric spellings do not change the code. The shared [authorization laws](authorization-proof.bend) `signs_exactly` and `same_request` apply to this frame.
+
+**T** [Signer tests](test_typed.py) recover the signing address from both forms on all six networks with `eth-account`. They cover low s, parity, changed fields and pins, wrong and cross-route codes, unsupported schemas, unsafe text and refusal under an enrolled policy.
+
+**A** The operator independently verifies the chain, contract and proposal. The contract must implement the expected Governor semantics. The signer relies on JSON decoding, terminal output, Keccak, approval hash collision resistance and libsecp256k1. **?** It cannot check live proposal contents, nonce freshness, voting rights or whether the vote will count.
+
 ## Signing routes
 
 Run `sigmoid CHAIN review --network NETWORK` before `sigmoid CHAIN sign --network NETWORK --approve CODE`. Keep the same options and input. [Approval.authorize](approval.bend) selects rules by the derived signer and the network in verified facts. Only absence of both the signer directory and the legacy file means no enrollment. Otherwise review and signing refuse missing facts, a missing network, malformed or mismatched rules and unmigrated files. The shared log tracks payments and native fees by network-qualified asset ID.
@@ -101,6 +111,7 @@ Run `sigmoid CHAIN review --network NETWORK` before `sigmoid CHAIN sign --networ
 | Classic SPL | Same command, `spl:` | Same Ed25519 call | [Reconstructed TransferChecked](sol/policy.bend) with owner, mint, units and optional compute budget and recipient account creation | `decided_token`, `priority_exact` |
 | Durable SOL or classic SPL | `sol sign --nonce ACCOUNT --nonce-value VALUE`, `nonce:` or `nonce:spl:` | Same Ed25519 call | [One nonce advance and one payment](sol/durable.bend), with optional budget and SPL account creation | [commitment, separation](sol/durable-proof.bend), [complete](sol/durable-complete-proof.bend) |
 | HyperCore HYPE | `hype sign`, JSON | [sign_parts](hype/spot.bend), recoverable ECDSA over EIP-712 `spotSend` | [decide](hype/policy.bend) returns the action, facts and typed preimage from the request text, network and signer | `decided_spot`, `spot_policy`, `recover_facts` |
+| Governor vote | `vote sign`, JSON | [sign](evm/vote-cli.bend), recoverable ECDSA over the reviewed EIP-712 document | [decide](evm/vote.bend) checks the ballot against independent pins. No spending facts. | `exact`, `reviewed`, `separate` |
 | Approver only | `policy attest CODE EXPIRY` | [sign](spend/attest.bend), BIP340 at `m/165'/0'` | No payment. The tagged digest covers only the code and expiry. This signature supplies evidence to the gate, so it does not require its own approval. | `message_injective` for LF-free codes, not a signature proof |
 | No signature | `create`, `address`, `btc xpub`, `btc enroll`, `policy approver`, other policy commands, `review` | Generate, derive, inspect or manage state only | No payment signature | `signs_exactly` covers review dispatch only |
 

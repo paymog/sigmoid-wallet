@@ -3,6 +3,7 @@ import ./btc/cli.bend as Bitcoin
 import ./input.bend as Input
 import ./evm/cli.bend as Evm
 import ./evm/typed-cli.bend as Typed
+import ./evm/vote-cli.bend as Vote
 import ./evm/intent.bend as I
 import ./sol/cli.bend as Sol
 import ./policy.bend as Policy
@@ -139,6 +140,7 @@ def create(strength: Keys.Strength) -> IO(Unit):
 def select_command(+kind: String, rest: List<String>) -> IO(Unit):
   match kind:
     case "typed": Typed.run(rest)
+    case "vote": Vote.run(rest)
     case "policy":
       Spend.run(rest)
     case "btc": Bitcoin.run(rest)
@@ -147,7 +149,7 @@ def select_command(+kind: String, rest: List<String>) -> IO(Unit):
     case "hype": run(EvmChain{"hype", "testnet"}, rest)
     case "sol": run(Solana{Sol.Recent{""}}, rest)
     case "--help":
-      IO.print("Usage: sigmoid create 12|24\n       sigmoid typed < message.json (print the EIP-712 digest only)\n       sigmoid policy enroll FILE [--replace]\n       sigmoid policy show SIGNER\n       sigmoid <btc|eth|base|sol|hype> <command> [options]\nRun sigmoid <chain> --help for usage.")
+      IO.print("Usage: sigmoid create 12|24\n       sigmoid typed < message.json (print the EIP-712 digest only)\n       " ++ Vote.usage() ++ "\n       sigmoid policy enroll FILE [--replace]\n       sigmoid policy show SIGNER\n       sigmoid <btc|eth|base|sol|hype> <command> [options]\nRun sigmoid <chain> --help for usage.")
     case _:
       IO.die(Unit, 2, "Unknown chain. Run sigmoid --help.")
 

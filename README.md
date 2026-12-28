@@ -547,6 +547,41 @@ Each chain command requires `--network`. Choose `mainnet` explicitly for live tr
 | `hype` | `mainnet` (HyperEVM 999), `testnet` (998) | HyperEVM native HYPE, `erc20:` transfers, `approve:` allowances or HyperCore HYPE `spotSend` |
 | `sol` | `mainnet`, `devnet` | Native SOL (legacy or v0), `spl:` classic checked transfer, or one legacy `nonce:` SOL or `nonce:spl:` token payment |
 
+### Sign a Governor vote offline
+
+`sigmoid vote` accepts only OpenZeppelin Governor `Ballot` votes. Get the network and governor address independently. Check the proposal yourself: Sigmoid cannot tell what it does. Anyone with the signature can submit the vote. A signer with a spending policy cannot vote because a ballot has no payment facts.
+
+For example, save this v4 ballot as `ballot.json`. The address is an example, not a verified governor.
+
+```json
+{
+  "types": {
+    "EIP712Domain": [
+      {"name":"name","type":"string"},
+      {"name":"version","type":"string"},
+      {"name":"chainId","type":"uint256"},
+      {"name":"verifyingContract","type":"address"}
+    ],
+    "Ballot": [
+      {"name":"proposalId","type":"uint256"},
+      {"name":"support","type":"uint8"}
+    ]
+  },
+  "primaryType":"Ballot",
+  "domain":{"name":"Example DAO","version":"1","chainId":11155111,"verifyingContract":"0x1111111111111111111111111111111111111111"},
+  "message":{"proposalId":"42","support":1}
+}
+```
+
+```sh
+./sigmoid vote review --network eth:sepolia --governor 0x1111111111111111111111111111111111111111 < ballot.json
+./sigmoid vote sign --network eth:sepolia --governor 0x1111111111111111111111111111111111111111 --approve CODE < ballot.json
+```
+
+After checking the review, replace `CODE` with its output. Signing prints a 65-byte `0x` signature, not a transaction. Use `eth` or `base` with `mainnet` or `sepolia`, or `hype` with `mainnet` or `testnet` for HyperEVM. Add `--path PATH` before `--approve` on both commands to use another account.
+
+Support is 0 (against), 1 (for) or 2 (abstain). For v5, append `address voter` and `uint256 nonce` in that order to the ballot type and supply both values. The voter must be the signing account. The app name and version must each fit in 64 printable ASCII characters. Permits, orders, Safe requests, raw hashes and personal messages are refused.
+
 ### Compare an EIP-712 digest
 
 Run `./sigmoid typed < message.json` to compare the `0x` digest with another tool or a hardware wallet. It needs no seed. It does not approve, review or sign the message. Matching digests do not mean the request is safe.
