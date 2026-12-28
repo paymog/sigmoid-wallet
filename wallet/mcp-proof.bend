@@ -67,6 +67,10 @@ def first(+p: String, nodes: M.Nodes, +r: Maybe<&2, M.Endpoint>) -> Type:
       ({String.eq(p,q) == True{} : Bool} & {r == Some{e} : Maybe<&2, M.Endpoint>}) |
       ({String.eq(p,q) == False{} : Bool} & first(p,t,r))
 
+# Matching both flag literals inside the argument list overflows the checker stack.
+def recover_compute(limit: String, price: String, intent: M.Intent) -> Maybe<&2, M.Intent>:
+  Bool.pick(Maybe<&2, M.Intent>, String.eq(limit, "--compute-unit-limit") && String.eq(price, "--compute-unit-price"), Some{intent}, None{})
+
 def recover(cmd: M.Command) -> Maybe<&2, M.Intent>:
   match cmd:
     case M.Btc{[M.Literal{_},M.Literal{"--rate"},M.Literal{r},M.Literal{f},M.Literal{t},M.Scale8{n}]}: Some{M.Intent{t,n,M.Bitcoin{r,f}}}
@@ -74,8 +78,10 @@ def recover(cmd: M.Command) -> Maybe<&2, M.Intent>:
     case M.Token{[_,_,_,M.Literal{a},M.Literal{t},M.Quantity{n},M.Quantity{p},M.Quantity{m},M.Quantity{b}]}: Some{M.Intent{t,n,M.Evm{Some{a},p,m,b}}}
     case M.Lamports{[_,_,_,M.Literal{t},M.Literal{n},M.Literal{f},_]}: Some{M.Intent{t,n,M.Sol{None{},f,None{}}}}
     case M.Spl{[_,_,_,M.Literal{a},M.Literal{t},M.Literal{n},M.Literal{f},_]}: Some{M.Intent{t,n,M.Sol{Some{a},f,None{}}}}
-    case M.Lamports{[_,_,_,M.Literal{t},M.Literal{n},M.Literal{f},_,M.Literal{"--compute-unit-limit"},M.Literal{u},M.Literal{"--compute-unit-price"},M.Literal{p}]}: Some{M.Intent{t,n,M.Sol{None{},f,Some{(u,p)}}}}
-    case M.Spl{[_,_,_,M.Literal{a},M.Literal{t},M.Literal{n},M.Literal{f},_,M.Literal{"--compute-unit-limit"},M.Literal{u},M.Literal{"--compute-unit-price"},M.Literal{p}]}: Some{M.Intent{t,n,M.Sol{Some{a},f,Some{(u,p)}}}}
+    case M.Lamports{[_,_,_,M.Literal{t},M.Literal{n},M.Literal{f},_,M.Literal{limit},M.Literal{u},M.Literal{price},M.Literal{p}]}:
+      recover_compute(limit,price,M.Intent{t,n,M.Sol{None{},f,Some{(u,p)}}})
+    case M.Spl{[_,_,_,M.Literal{a},M.Literal{t},M.Literal{n},M.Literal{f},_,M.Literal{limit},M.Literal{u},M.Literal{price},M.Literal{p}]}:
+      recover_compute(limit,price,M.Intent{t,n,M.Sol{Some{a},f,Some{(u,p)}}})
     case M.Hyper{t,M.Scale8{n}}: Some{M.Intent{t,n,M.Spot{}}}
     case _: None{}
 
