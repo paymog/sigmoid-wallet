@@ -167,7 +167,7 @@ second -
         test.assertEqual(result.stdout, unprotected.stdout)
         signed = Transaction.from_bytes(base64.b64decode(result.stdout))
         signed.verify()
-        test.assertEqual(bytes(signed.message), base64.b64decode(data.removeprefix(b'spl:'))[65:])
+        test.assertEqual(bytes(signed.message), base64.b64decode(data.removeprefix(b'nonce:').removeprefix(b'spl:'))[65:])
         log = Path(tmp) / 'state' / 'usage' / f'{PAYER.decode()}.log'
         test.assertEqual(log.read_text().split()[2:4], ['1', str(fee)])
         if variant:

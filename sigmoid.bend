@@ -11,7 +11,7 @@ import ./spend/cli.bend as Spend
 
 type Chain is Data:
   EvmChain{command: String, test: String}
-  Solana{blockhash: String}
+  Solana{trust: Sol.Trust}
 
 def network(chain: Chain) -> String:
   match chain:
@@ -42,8 +42,8 @@ def execute(chain: Chain, action: Maybe<&2, Policy.Mode>, net: String, mainnet: 
       do IO<Unit>:
         network : I.Network <- Input.require(I.Network, I.lookup(command ++ ":" ++ net), "Unsupported EVM network")
         Evm.run(action, network, path)
-    case Solana{blockhash}:
-      Sol.run(action, mainnet, blockhash, path)
+    case Solana{trust}:
+      Sol.run(action, mainnet, trust, path)
 
 def account(+chain: Chain, +cmd: String, flag: String, +net: String, +path: String) -> IO(Unit):
   +review = String.eq(cmd, "review")
@@ -72,7 +72,7 @@ def option(approval: Bool, +chain: Chain, cmd: String, flag: String, net: String
 def usage(+chain: Chain) -> String:
   match chain:
     case Solana{_}:
-      "address|review|sign --network " ++ networks(chain) ++ " [--blockhash HASH] [--path PATH] [--approve CODE]\nReview and sign require a recent blockhash from the selected cluster."
+      "address|review|sign --network " ++ networks(chain) ++ " [--blockhash HASH | --nonce ACCOUNT --nonce-value VALUE] [--path PATH] [--approve CODE]\nReview and sign require a trusted recent blockhash or a nonce account and value. Prefix durable transfers with nonce: or nonce:spl:."
     case EvmChain{_, _}:
       "address|review|sign --network " ++ networks(chain) ++ " [--path PATH] [--approve CODE]\nEVM input: 0x for native payments, erc20:0x for transfers, approve:0x for grants or revocations."
 
@@ -89,16 +89,28 @@ def options(+chain: Chain, cmd: String, flag: String, net: String, args: List<St
     case _:
       IO.die(Unit, 2, usage(chain))
 
-def solana(address: Bool, cmd: String, flag: String, net: String, args: List<String>) -> IO(Unit):
+def nonce(account: String, cmd: String, flag: String, net: String, args: List<String>) -> IO(Unit):
+  match args:
+    case opt <> value <> rest:
+      do IO<Unit>:
+        Input.check(String.eq(opt, "--nonce-value"), "Expected --nonce-value VALUE")
+        options(Solana{Sol.Durable{account, value}}, cmd, flag, net, rest)
+    case _: IO.die(Unit, 2, "Expected --nonce-value VALUE")
+
+def solana(address: Bool, +cmd: String, +flag: String, +net: String, args: List<String>) -> IO(Unit):
   match address:
     case True{}:
-      options(Solana{""}, cmd, flag, net, args)
+      options(Solana{Sol.Recent{""}}, cmd, flag, net, args)
     case False{}:
       match args:
-        case Con{"--blockhash", Con{hash, rest}}:
-          options(Solana{hash}, cmd, flag, net, rest)
+        case +opt <> +value <> rest:
+          do IO<Unit>:
+            Input.check(String.eq(opt, "--blockhash") || String.eq(opt, "--nonce"), "Expected --blockhash or --nonce")
+            Bool.pick(List<String> -> IO(Unit), String.eq(opt, "--nonce"),
+              xs => nonce(value, cmd, flag, net, xs),
+              xs => options(Solana{Sol.Recent{value}}, cmd, flag, net, xs))(rest)
         case _:
-          IO.die(Unit, 2, "Supply --blockhash HASH from the selected Solana cluster")
+          IO.die(Unit, 2, "Supply --blockhash HASH or --nonce ACCOUNT --nonce-value VALUE")
 
 def route.options(chain: Chain, +cmd: String, flag: String, net: String, args: List<String>) -> IO(Unit):
   match chain:
@@ -131,7 +143,7 @@ def select_command(+kind: String, rest: List<String>) -> IO(Unit):
     case "eth": run(EvmChain{"eth", "sepolia"}, rest)
     case "base": run(EvmChain{"base", "sepolia"}, rest)
     case "hype": run(EvmChain{"hype", "testnet"}, rest)
-    case "sol": run(Solana{""}, rest)
+    case "sol": run(Solana{Sol.Recent{""}}, rest)
     case "--help":
       IO.print("Usage: sigmoid create 12|24\n       sigmoid policy enroll FILE [--replace]\n       sigmoid policy show SIGNER\n       sigmoid <btc|eth|base|sol|hype> <command> [options]\nRun sigmoid <chain> --help for usage.")
     case _:

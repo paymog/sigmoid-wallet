@@ -2,13 +2,15 @@ import base64
 import struct
 import unittest
 
+from solders.compute_budget import set_compute_unit_limit, set_compute_unit_price
+from solders.system_program import advance_nonce_account, authorize_nonce_account, transfer
 from solders.hash import Hash
 from solders.instruction import CompiledInstruction
 from solders.message import Message
 from solders.pubkey import Pubkey
 from solders.transaction import Transaction
 
-from check import invoke, check_substitution
+from check import command, invoke, check_substitution
 from test_profiles import SOL
 from test_sol import check_cost, check_policy
 
@@ -31,6 +33,129 @@ def packet(owner=OWNER, mint=MINT, amount=2**64-1, scale=9, block=BLOCK, change=
     ix = CompiledInstruction(5, struct.pack('<BQB', opcode, amount, scale), bytes([1, 3, 2, 0]))
     message = Message.new_with_compiled_instructions(1, 0, 3, keys, block, [ix]*repeat)
     return b'spl:' + base64.b64encode(bytes(Transaction.new_unsigned(message)))
+
+
+NONCE = Pubkey.from_bytes(bytes([84]) * 32)
+
+
+def nonce_args(account=NONCE, block=BLOCK):
+    return ['sol', 'sign', '--network', 'devnet', '--nonce', str(account), '--nonce-value', str(block)]
+
+
+def durable(account=NONCE, block=BLOCK, token=False, create=None, budget=0, amount=1, to=OWNER,
+            authority=PAYER, order=None):
+    advance = advance_nonce_account(dict(nonce_pubkey=account, authorized_pubkey=authority))
+    system = advance.program_id
+    sysvar = advance.accounts[1].pubkey
+    keys = [PAYER, account]
+    if token:
+        keys.extend([ata(PAYER), ata(to), MINT, to, PROGRAM, system, sysvar])
+    else:
+        keys.extend([to, system, sysvar])
+    if create is not None:
+        keys.append(ASSOCIATED)
+    settings = [set_compute_unit_limit(200000), set_compute_unit_price(6)][:budget]
+    if settings:
+        keys.append(settings[0].program_id)
+
+    def compile_ix(ix):
+        return CompiledInstruction(keys.index(ix.program_id), ix.data,
+                                   bytes(keys.index(meta.pubkey) for meta in ix.accounts))
+
+    ix = [compile_ix(advance), *map(compile_ix, settings)]
+    if token:
+        if create is not None:
+            ix.append(CompiledInstruction(keys.index(ASSOCIATED), create, bytes([0, 3, 5, 4, 7, 6])))
+        ix.append(CompiledInstruction(keys.index(PROGRAM), struct.pack('<BQB', 12, amount, 9), bytes([2, 4, 3, 0])))
+    else:
+        ix.append(compile_ix(transfer(dict(from_pubkey=PAYER, to_pubkey=to, lamports=amount))))
+    if order == 'authorize':
+        ix.insert(1, compile_ix(authorize_nonce_account(dict(nonce_pubkey=account, authorized_pubkey=PAYER,
+                                                             new_authority=to))))
+    elif order:
+        ix = [ix[i] for i in order]
+    msg = Message.new_with_compiled_instructions(1, 0, len(keys) - (4 if token else 3), keys, block, ix)
+    return (b'nonce:spl:' if token else b'nonce:') + base64.b64encode(bytes(Transaction.new_unsigned(msg)))
+
+
+class Durable(unittest.TestCase):
+    def test_wire(self):
+        for token, create in [(False, None), (True, None), (True, b''), (True, b'\x01')]:
+            for budget in range(3):
+                with self.subTest(token=token, create=create, budget=budget):
+                    packet_bytes = durable(token=token, create=create, budget=budget)
+                    signed = invoke(nonce_args(), packet_bytes)
+                    self.assertEqual(signed.returncode, 0, signed.stderr)
+                    tx = Transaction.from_bytes(base64.b64decode(signed.stdout))
+                    tx.verify()
+                    self.assertEqual(bytes(tx.message), base64.b64decode(packet_bytes.split(b':')[-1])[65:])
+                    for item in (NONCE, BLOCK, OWNER, PAYER, 'does not expire', 'failed transaction',
+                                 'Nonce authority (payer)', 'Nonce value'):
+                        self.assertIn(str(item).encode(), signed.stderr)
+                    self.assertNotIn(b'Recent blockhash:', signed.stderr)
+                    if budget:
+                        self.assertIn(b'Compute unit limit: 200000', signed.stderr)
+                    if token:
+                        for key in (MINT, ata(PAYER), ata(OWNER)):
+                            self.assertIn(str(key).encode(), signed.stderr)
+
+    def test_policy(self):
+        check_policy(self, nonce_args(), durable(token=True, amount=100000), durable(token=True, amount=90000),
+                     str(OWNER), [(durable(token=True, amount=100001), b'payment exceeds cap'),
+                                  (durable(token=True, to=NONCE), b'Invalid durable')], MINT)
+        check_cost(self, nonce_args(), durable(token=True, create=b'\x01', budget=2), 2044282, [],
+                   MINT, durable(token=True, create=b'', budget=2))
+        check_cost(self, nonce_args(), durable(budget=2), 5002, [], variant=durable())
+
+    def test_refusals(self):
+        args = nonce_args()
+        data = durable()
+        raw = base64.b64decode(data[6:])
+        for bad in [durable(order=order) for order in ((0, 0, 1), (1, 0), (0, 1, 1), (1,), 'authorize')] + [
+                durable(authority=OWNER), durable(amount=0), durable(amount=2**64-1), durable(token=True, amount=0),
+                durable(to=NONCE), durable(to=PAYER), durable(token=True, to=PROGRAM), durable(to=Pubkey.default()),
+                durable(to=Pubkey.from_string('SysvarRecentB1ockHashes11111111111111111111')),
+                durable(to=set_compute_unit_limit(1).program_id, budget=1),
+                durable(account=ata(OWNER), token=True), durable(token=True, to=NONCE), data[6:],
+                b'nonce:' + packet(), *[b'nonce:' + base64.b64encode(b) for b in (
+                    raw[:-1], raw + b'\0', raw[:65] + b'\2' + raw[66:], raw[:65] + b'\x80' + raw[65:] + b'\1')]]:
+            result = invoke(args, bad)
+            self.assertNotEqual(result.returncode, 0, bad)
+            self.assertFalse(result.stdout)
+        for flags, payload in [(nonce_args(MINT), data), (nonce_args(block=Hash.default()), data),
+                               (args[:-2], data), (args, packet()), (args[:4] + ['--blockhash', str(BLOCK)], data),
+                               (args[:4] + ['--blockhash', str(BLOCK)], data[6:])]:
+            result = invoke(flags, payload)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(result.stdout)
+
+    def test_modes(self):
+        cases = [(nonce_args(), durable(token=True)), (nonce_args()[:4] + ['--blockhash', str(BLOCK)], packet(amount=1)),
+                 (nonce_args(MINT), durable(account=MINT)), (nonce_args(block=Hash.default()), durable(block=Hash.default()))]
+        for args, data in cases:
+            result = command(['sol', 'review', *args[2:]], data)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for other, payload in cases:
+                if args != other:
+                    refused = command([*other, '--approve', result.stdout.decode().strip()], payload)
+                    self.assertIn(b'Approval mismatch', refused.stderr)
+                    self.assertFalse(refused.stdout)
+
+    def test_each_byte(self):
+        data = durable(budget=2)
+        args = ['sol', 'review', *nonce_args()[2:]]
+        original = command(args, data)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        raw = bytearray(base64.b64decode(data[6:]))
+        for i in range(65, len(raw)):
+            raw[i] ^= 1
+            result = command(args, b'nonce:' + base64.b64encode(raw))
+            raw[i] ^= 1
+            if result.returncode:
+                self.assertFalse(result.stdout, i)
+            else:
+                self.assertNotEqual(result.stderr, original.stderr, i)
+                self.assertNotEqual(result.stdout, original.stdout, i)
 
 
 class Token(unittest.TestCase):

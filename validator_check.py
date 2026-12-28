@@ -16,7 +16,7 @@ from check import BINARY, invoke
 from sol_check import DEV, SOL
 from test_wallet import wallet
 from test_results import view, without_previews
-from test_spl import MINT, OWNER, PAYER, PROGRAM, ata, packet
+from test_spl import MINT, OWNER, PAYER, PROGRAM, ata, durable, nonce_args, packet
 from solders.hash import Hash
 from solders.keypair import Keypair
 
@@ -255,6 +255,32 @@ class Validator(unittest.TestCase):
         self.assertEqual(saved['observation'], dict(nonce='1' * 32, lamports_per_signature=str(2**64 - 1)))
         observation(2**64 - 2)
         refused(*cmd)
+
+        # Use the validator directly, not the bridge's synthetic account observations.
+        for token, amount in [(False, 2_000_000), (True, 42)]:
+            block = Hash.from_string(value)
+            unsigned = durable(nonce.pubkey(), block, token=token, budget=2, amount=amount)
+            signed = invoke(nonce_args(account, block), unsigned)
+            self.assertEqual(signed.returncode, 0, signed.stderr)
+            tx = Transaction.from_bytes(base64.b64decode(signed.stdout))
+            tx.verify()
+            sig = self.rpc('sendTransaction', signed.stdout.decode().strip(), {'encoding': 'base64'})
+            self.assertEqual(sig, str(tx.signatures[0]))
+            self.until(lambda: (self.rpc('getSignatureStatuses', [sig])['value'][0] or {}).get('confirmationStatus') == 'finalized')
+            receipt = self.rpc('getTransaction', sig, {'commitment': 'finalized', 'encoding': 'json'})['meta']
+            self.assertIsNone(receipt['err'])
+            self.assertEqual(receipt['fee'], 5002)
+            self.assertEqual(receipt['preBalances'][0] - receipt['postBalances'][0], 5002 + (0 if token else amount))
+            if token:
+                for owner, balance in [(PAYER, '999958'), (OWNER, '42')]:
+                    result = self.rpc('getTokenAccountBalance', str(ata(owner)), {'commitment': 'finalized'})
+                    self.assertEqual(result['value']['amount'], balance)
+            else:
+                self.assertEqual(self.rpc('getBalance', str(OWNER), {'commitment': 'finalized'})['value'], amount)
+            current = self.rpc('getAccountInfo', account, options)['value']
+            value = str(Hash.from_bytes(base64.b64decode(current['data'][0])[40:72]))
+            self.assertNotEqual(str(block), value)
+
     def test_spl(self):
         track = ('sol-token', 'payer', self.port, 'coin', str(MINT), str(ata(PAYER)))
         self.assertIn('base units: 1000000', self.ok(*track))
