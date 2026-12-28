@@ -101,15 +101,15 @@ def transfer_rows(pair: Batch.Rows & String) -> IO(B.Rows & String):
   (rows, csv) = pair
   IO.pure(B.Rows & String, (Batch.transfers(rows), csv))
 
-def request(recipient: String, value: String, network: String) -> IO(B.Rows & String):
-  match recipient:
-    case "--batch":
+def request(batch: Bool, recipient: String, value: String, network: String) -> IO(B.Rows & String):
+  match batch:
+    case True{}:
       do IO<B.Rows & String>:
         pair : Batch.Rows & String <- Csv.load(value, Batch.Solana{}, network)
         transfer_rows(pair)
-    case dest:
+    case False{}:
       do IO<B.Rows & String>:
-        key : B.Bytes <- S.fixed(dest, 32n)
+        key : B.Bytes <- S.fixed(recipient, 32n)
         amount : Int.U64 <- S.amount(value)
         return ([M.Transfer{key, B.little(amount)}], "")
 
@@ -137,7 +137,7 @@ def prepare(target: Store.Target, pair: B.Rows & String, +db: U32, +id: String, 
 
 def stage(args: List<String>, +target: Store.Target) -> IO(Unit):
   match args:
-    case +name <> port <> +id <> recipient <> value <> +cap <> +hash <> rest:
+    case +name <> port <> +id <> +recipient <> value <> +cap <> +hash <> rest:
       do IO<Unit>:
         +b : H.Budget <- options(rest)
         Input.check(Profile.name_ok(id) && Nat.is_lt(0n, String.length(id)) && Nat.is_le(String.length(id), 64n), "Invalid plan ID")
@@ -145,7 +145,7 @@ def stage(args: List<String>, +target: Store.Target) -> IO(Unit):
         +network : String <- Store.scalar(db, "SELECT network FROM profiles WHERE name=? AND chain='sol'", [name])
         +address : String <- Store.scalar(db, "SELECT address FROM profiles WHERE name=?", [name])
         +expiry : String <- Store.scalar(db, "SELECT expiry FROM sol_accounts WHERE name=? AND hash=?", [name, hash])
-        pair : B.Rows & String <- request(recipient, value, network)
+        pair : B.Rows & String <- request(String.eq(recipient, "--batch"), recipient, value, network)
         prepare(target, pair, db, id, name, network, address, hash, expiry, cap, b, port)
     case _:
       IO.die(Unit, 2, "Expected NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]")
