@@ -148,19 +148,39 @@ def route(+b: H.Budget, +x: H.Native, msg: B.Bytes) -> Type:
       ({H.layout(msg) == None{} : Maybe<&2, H.Native>} & {b == H.Default{} : H.Budget}) |
       ({H.layout(msg) == Some{x} : Maybe<&2, H.Native>} & {H.program(ro, n, data, i) == True{} : Bool})
 
-def allowed(b: H.Budget) -> Type:
-  match b:
-    case H.Default{}: Unit
-    case H.Limit{_}: Empty
-    case H.Priced{_, _}: Unit
+def limited(+n: Nat, +pid: Nat, +first: Nat, +more: Nat, +data: B.Bytes, +raw: B.Bytes, +tail: B.Bytes, +units: Word(32n)) -> Type:
+  {H.layout.body(False{}, 2n, n, data, (2n+more) <> pid <> 0n <> 5n <> 2n <> List.append(&2, Nat, raw, first <> tail)) ==
+    Some{H.Layout{False{}, 2n, n, data, pid, H.Limit{units}, 1n+more, first <> tail}} : Maybe<&2, H.Native>}
+
+def limit(+n: Nat, +pid: Nat, +first: Nat, +more: Nat, +data: B.Bytes, +units: Word(32n), +raw: B.Bytes, +tail: B.Bytes,
+    fits: {Nat.is_lt(2n+more, 128n) == True{} : Bool}, proof: {List.length(&2, Nat, raw) == 4n : Nat} & {W.from_le(4n, raw) == units : Word(32n)}) ->
+    limited(n, pid, first, more, data, raw, 2n <> tail, units):
+  (size, eq) = proof
+  %eq : limited(n, pid, first, more, data, raw, 2n <> tail, _)
+  E.fixed(4n, raw, xs => limited(n, pid, first, more, data, xs, 2n <> tail, W.from_le(4n, xs)), size, +a => +b => +c => +d =>
+    (%Equal.sym(Bool, Nat.is_lt(2n+more, 128n), True{}, fits) :
+      {Bool.pick(Unit -> Maybe<&2, H.Native>, _, _ => Some{H.Layout{False{}, 2n, n, data, pid, H.Limit{W.from_le(4n, [a,b,c,d])}, 1n+more, first <> 2n <> tail}}, _ => None{})(Unit{}) ==
+       Some{H.Layout{False{}, 2n, n, data, pid, H.Limit{W.from_le(4n, [a,b,c,d])}, 1n+more, first <> 2n <> tail}} : Maybe<&2, H.Native>}; {==}))
 
 def prefix(+payer: B.Bytes, +keys: B.Keys, +dest: B.Bytes, +le: B.Bytes, +rest: B.Rows, +block: B.Bytes, +b: H.Budget,
     +p: {List.length(&2, Nat, payer) == 32n : Nat}, +sizes: K.sized(keys), h: {List.length(&2, Nat, block) == 32n : Nat},
-    permit: allowed(b), count: {Nat.is_lt(Nat.add(H.count(b), 1n+List.length(&2, M.Transfer, rest)), 128n) == True{} : Bool}) ->
+    count: {Nat.is_lt(Nat.add(H.count(b), 1n+List.length(&2, M.Transfer, rest)), 128n) == True{} : Bool}) ->
     route(b, layout(payer, keys, M.Transfer{dest, le} <> rest, block, b), H.extended(layout(payer, keys, M.Transfer{dest, le} <> rest, block, b))):
   match b:
-    case H.Limit{_}:
-      match permit:
+    case H.Limit{+units}:
+      +bgt : H.Budget = H.Limit{units}
+      +data = B.accounts(payer <> keys, suffix(bgt, block))
+      +rows : B.Rows = M.Transfer{dest, le} <> rest
+      +n : Nat = 1n+K.count(keys, 2n)
+      +i : Nat = 1n+List.length(&2, B.Bytes, keys)
+      +k = List.length(&2, M.Transfer, rest)
+      +tail = B.transfers(rows, keys, i, [])
+      +body : B.Bytes = (2n+k) <> H.instructions(bgt, 1n+i, tail)
+      +size = K.bytes(payer <> keys, suffix(bgt, block), 2n, (p, sizes), width(bgt, block, h))
+      +x = layout(payer, keys, rows, block, bgt)
+      Inr{(Equal.trans(Maybe<&2, H.Native>, H.layout(H.extended(x)), H.layout.body(False{}, 2n, n, data, body), Some{x}, K.split(2n, n, data, body, size),
+        limit(n, 1n+i, i, k, data, units, List.reverse(&2, Nat, W.octets(4n, units, [])), List.drop(&2, Nat, tail, 2n), count,
+          E.little_endian(4n, units))), program(i, data, size, compute_key(payer <> keys, block, (p, sizes))))}
     case H.Default{}:
       +data = B.accounts(payer <> keys, suffix(H.Default{}, block))
       +rows : B.Rows = M.Transfer{dest, le} <> rest

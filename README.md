@@ -55,7 +55,7 @@ Operations name `sigmoid-wallet` commands. For account chains, preparation also 
 | One wallet or a Bitcoin specialist? | You want the same offline `review` and `sign` steps for Bitcoin, Ethereum, Solana and Hyperliquid. | You mainly use Bitcoin and want to select coins visually or manage hardware keys in **Sparrow**. |
 | How will you check a payment? | You want to inspect the [machine-checked rules](#what-the-proofs-cover) that bind a payment to the bytes you sign. | You don't trust the computer displaying the payment. Use **Ledger** or **Trezor** to check supported transactions on a separate device. |
 | How much can the signer do? | You want the EVM signer to refuse arbitrary contract calls, even if the online machine requests one. | You need to call a contract or deploy one with **Foundry Cast**, or connect to a dapp with **MetaMask**. |
-| How long can signing take? | You can move a Solana payment offline and back before its blockhash expires. Sigmoid checks the saved message and tracks the result by signature. | Your offline approval may take hours or days. The **Solana CLI** supports durable nonces so you can prepare for that delay. |
+| How long can signing take? | The offline signer can use a durable nonce for one SOL or classic SPL payment. Plans made by the wallet still expire. | You need to create a nonce account or prepare a durable transfer. The **Solana CLI** supports those steps. |
 | Who runs the infrastructure? | You already run a node or local proxy and want to keep public profiles and payment plans in your own SQLite database. | You want a ready-to-use portfolio view and in-app swaps without managing a node or moving files. Consider **Exodus**. |
 
 ### Workflows and sources
@@ -68,7 +68,7 @@ These examples compare specific workflows. They do not rank wallet security. Sig
 | Bitcoin node and wallet RPCs | [Bitcoin Core](https://github.com/bitcoin/bitcoin/blob/master/doc/psbt.md) can fund, process and finalize PSBTs. | Sigmoid uses Core for chain data, finalization and mempool checks. It selects inputs, builds the PSBT and checks the returned payment against its own plan. |
 | Browser and mobile wallet workflows | [MetaMask](https://support.metamask.io/more-web3/wallets/how-to-connect-a-trezor-or-ledger-hardware-wallet) and [Phantom](https://help.phantom.com/articles/use-a-ledger-wallet-with-the-phantom-browser-extension-4406388670483) can connect to hardware wallets. [Rabby](https://support.rabby.io/en/articles/14134009-why-do-i-see-the-simulation-failed-error) simulates transactions before signing. [Exodus](https://www.exodus.com/support/en/articles/8598630-how-do-i-swap-crypto-in-exodus-swap) offers in-app swaps through third parties. | Sigmoid simulates supported EVM and Solana payments online. Offline review checks the request itself. It cannot predict contract behavior or execute swaps. |
 | A dedicated signing device | [Ledger](https://www.ledger.com/blog/clear-sign-your-worries-away) and [Trezor](https://trezor.io/learn/a/send-crypto-in-trezor-suite) let you check transactions on a device screen. [COLDCARD](https://coldcard.com/docs/ready-to-sign) signs Bitcoin PSBTs from an external wallet. | Sigmoid relies on the offline computer for both display and signing. Its proofs do not protect against a compromised computer. |
-| General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) supports durable nonces for offline signing. | Sigmoid limits EVM calldata to ERC-20 transfers and exact approvals. Solana plans use a recent blockhash and need fresh approval after expiry. |
+| General chain tooling | [Foundry Cast](https://www.getfoundry.sh/reference/cast/send) can call contract functions or deploy bytecode. The [Solana CLI](https://solana.com/developers/guides/advanced/introduction-to-durable-nonces) manages nonce accounts and prepares durable transfers. | Sigmoid limits EVM calldata to ERC-20 transfers and exact approvals. It can watch nonce accounts and sign a fixed transaction format offline. The wallet cannot prepare or submit durable transfers. |
 
 ## What the proofs cover
 
@@ -473,7 +473,7 @@ Use the [signing commands](#signing) with the same network, input and options fo
 - **Bitcoin:** Use `btc:mainnet`, `btc:signet` or `btc:regtest` for both network and asset. Use the hex master public key and satoshis. Copy addresses exactly from review: lowercase Bech32 or Bech32m, or case-sensitive Base58Check for P2PKH. Supply full previous transactions for all inputs, including Taproot. Only verified change is exempt. For multisig, include `--account FILE` at both steps. The code binds the descriptor.
 - **Base:** Use `base:8453` or `base:84532` for the network. Append `:native` or `:erc20:CONTRACT` for the asset. Use the same address and amount formats as Ethereum. Ethereum rules do not authorize Base, even for the same signer.
 - **Ethereum and HyperEVM:** Use the checksummed signer address and `evm:CHAIN` with decimal chain ID 1, 11155111, 999 or 998. Use `evm:CHAIN:native` or `evm:CHAIN:erc20:CONTRACT` with 40 lowercase contract digits without `0x`. List the native destination, token recipient or allowance spender as `0x` and 40 lowercase hex digits. Use wei or token base units. The maximum fee is the gas limit times the maximum fee per gas in wei. The signer refuses EVM transactions if this product exceeds 256 bits, even without a spending policy.
-- **Solana:** Use `sol:mainnet` or `sol:devnet` and the fee payer's case-sensitive base58 public key. Supply an independently checked `--blockhash HASH`. For `sol:CLUSTER:native`, list base58 destinations. Repeated transfers all count. For `sol:CLUSTER:spl:MINT`, use the base58 mint and list the **wallet owner**, not the associated token account. Use lamports or token base units. The fee cap and native daily limit include 5,000 lamports for one signature, the priority fee and any account rent bound. Check ownership, mint precision, fees and rent independently.
+- **Solana:** Use `sol:mainnet` or `sol:devnet` and the fee payer's case-sensitive base58 public key. Supply an independently checked `--blockhash HASH` or `--nonce ACCOUNT --nonce-value VALUE`. For `sol:CLUSTER:native`, list base58 destinations. Repeated transfers all count. For `sol:CLUSTER:spl:MINT`, use the base58 mint and list the **wallet owner**, not the associated token account. Use lamports or token base units. The fee cap and native daily limit include 5,000 lamports for one signature, the priority fee and any account rent bound. Check ownership, mint precision, fees and rent independently.
 - **HyperCore:** Use the checksummed EVM signer address. Use `hype:testnet:spot:7317beb7cceed72ef0b346074cc8e7ab` or `hype:mainnet:spot:0d01dc56dcaaca66ad901c959b4011ec`. List the destination as `0x` and 40 lowercase hex digits. One unit is 0.00000001 HYPE. Use `fee 0`. The signed action has no signer-controlled fee.
 
 Review prints the rules digest and the decision on stderr. It does not reserve funds. If the request passes or only a second approval is missing, review prints the code on stdout. If the route cannot supply verified facts, review can print a diagnostic code. That code cannot authorize signing. Other denials return no code.
@@ -545,7 +545,7 @@ Each signer command requires `--network`. Choose `mainnet` explicitly for live t
 | `base` | `mainnet` (8453), `sepolia` (84532) | Offline EIP-1559 ETH transfers, `erc20:` transfers and `approve:` allowances |
 | `eth` | `mainnet` (1), `sepolia` (11155111) | EIP-1559 native ETH, `erc20:` transfers or `approve:` allowances |
 | `hype` | `mainnet` (HyperEVM 999), `testnet` (998) | HyperEVM native HYPE, `erc20:` transfers, `approve:` allowances or HyperCore HYPE `spotSend` |
-| `sol` | `mainnet`, `devnet` | Native SOL (legacy or v0) or `spl:` classic checked transfer (legacy) |
+| `sol` | `mainnet`, `devnet` | Native SOL (legacy or v0), `spl:` classic checked transfer, or one legacy `nonce:` SOL or `nonce:spl:` token payment |
 
 ### Base
 
@@ -597,6 +597,26 @@ The default Ed25519 path is `m/44'/501'/0'/0'`. Use the same `--path` for addres
 The signer requires one classic `TransferChecked` from the payer's associated account to the owner's associated account for that mint. The payer must authorize it.
 
 With or without an enrolled policy, SOL and SPL messages may start with `SetComputeUnitLimit` and optionally `SetComputeUnitPrice`, in that order. The signer rounds `limit × price / 1,000,000` up to whole lamports. It rejects a price alone, duplicates and other compute instructions. Before `TransferChecked`, the payer may also create the recipient's associated account once (`Create` with empty data or `CreateIdempotent`). Both reserve 2,039,280 lamports for a classic 165-byte account, even if it already exists. Token-2022 is not supported. The SPL message keeps the six original keys in order and appends the System and Associated Token programs for creation, then the Compute Budget program if used. The offline review shows the priority fee, rent bound and total fee bound for these messages. Without a policy, check each amount yourself. The approval code binds the exact request.
+
+#### Sign a durable Solana payment
+
+For a delay of hours or days, use a durable nonce instead of a recent blockhash. **The wallet can [watch a nonce account](#track-a-solana-nonce-account) but cannot prepare, simulate or submit these payments.** Use an external builder that follows the layout below. Check the cluster, nonce account, current base58 value and payer authority independently. Do not take the trusted value from the unsigned message.
+
+```sh
+./sigmoid sol review --network devnet --nonce "$ACCOUNT" --nonce-value "$VALUE" < durable.txt
+./sigmoid sol sign --network devnet --nonce "$ACCOUNT" --nonce-value "$VALUE" --approve CODE < durable.txt > signed.base64
+```
+
+Prefix the unsigned base64 transaction with `nonce:` for SOL or `nonce:spl:` for classic SPL. Use a legacy message with one empty signature slot. Put the nonce value in the blockhash field. Start with `AdvanceNonceAccount`, then the optional compute instructions described above, then one payment. SPL may include one recipient account creation immediately before `TransferChecked`. No batches or lookup tables.
+
+| Payment | Account keys in order, all distinct |
+| --- | --- |
+| SOL | Payer, nonce account, recipient, System Program, Recent Blockhashes sysvar |
+| Classic SPL | Payer, nonce account, source, destination, mint, recipient owner, Token Program, System Program, Recent Blockhashes sysvar |
+
+Append the Associated Token Program for creation, then the Compute Budget Program if used. Only the payer signs. The payer, nonce account and transfer accounts (SOL recipient or SPL source and destination) are writable.
+
+Check the account, value, payer, recipient, amount, budget and fee bound. The usual spending rules apply at signing. **The signature does not expire while the nonce value remains unused.** Anyone holding the signed transaction can submit it later. A failed transaction can consume the nonce and charge the fee. Check the signature status and nonce account before signing a replacement.
 
 ## Bitcoin
 

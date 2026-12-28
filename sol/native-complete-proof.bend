@@ -33,7 +33,7 @@ law complete:
   for header: L.header(B.recipients(M.Transfer{dest, le} <> rest), b)
   for count: L.valid(M.Transfer{dest, le} <> rest)
   for total: {Nat.is_lt(Nat.add(H.count(b), 1n+List.length(&2, M.Transfer, rest)), 128n) == True{} : Bool}
-  for permit: L.allowed(b)
+
   for valid: {P.valid(M.Transfer{dest, le} <> rest, payer) == True{} : Bool}
   for paid: {H.fees(H.Existing{}, b) == Some{fees} : Maybe<&2, H.Fees>}
   for fits: {P.fits(B.total(M.Transfer{dest, le} <> rest), H.fees(H.Existing{}, b)) == True{} : Bool}
@@ -129,7 +129,30 @@ def export(+net: String, +payer: B.Bytes, +rows: B.Rows, +block: B.Bytes, +b: H.
   %Equal.sym(Bool, same, True{}, R.refl(ix)) : {M.checked(&2, B.Bytes, _, "SOL message differs from requested payments", msg) == Done{msg} : P.Prepared}
   {==}
 
-def complete(net, payer, dest, le, rest, block, b, fees, signer, lines, p, h, sizes, amounts, unique, header, count, total, permit, valid, paid, fits, pa, rendered, size):
+def admitted(+net: String,
+    +payer: B.Bytes,
+    +dest: B.Bytes,
+    +le: B.Bytes,
+    +rest: B.Rows,
+    +block: B.Bytes,
+    +b: H.Budget,
+    +fees: H.Fees,
+    +signer: String,
+    +lines: List<&2, String>,
+    +p: {List.length(&2, Nat, payer) == 32n : Nat},
+    +h: {List.length(&2, Nat, block) == 32n : Nat},
+    +sizes: K.sized(B.recipients(M.Transfer{dest, le} <> rest)),
+    amounts: J.widths(M.Transfer{dest, le} <> rest),
+    unique: L.unique(payer, B.recipients(M.Transfer{dest, le} <> rest), b),
+    header: L.header(B.recipients(M.Transfer{dest, le} <> rest), b),
+    count: L.valid(M.Transfer{dest, le} <> rest),
+    total: {Nat.is_lt(Nat.add(H.count(b), 1n+List.length(&2, M.Transfer, rest)), 128n) == True{} : Bool},
+    valid: {P.valid(M.Transfer{dest, le} <> rest, payer) == True{} : Bool},
+    paid: {H.fees(H.Existing{}, b) == Some{fees} : Maybe<&2, H.Fees>},
+    fits: {P.fits(B.total(M.Transfer{dest, le} <> rest), H.fees(H.Existing{}, b)) == True{} : Bool},
+    pa: {A.render(payer) == Some{signer} : Maybe<&2, String>},
+    rendered: {M.lines(M.Transfer{dest, le} <> rest) == Some{lines} : Maybe<&2, List<&2, String>>}) ->
+    native(net, payer, M.Transfer{dest, le} <> rest, b, lines, fees, P.decide(P.Sol{}, net, H.native(False{}, b, payer, M.Transfer{dest, le} <> rest, block), payer)):
   +rows : B.Rows = M.Transfer{dest, le} <> rest
   +keys = B.recipients(rows)
   +x = L.layout(payer, keys, rows, block, b)
@@ -137,9 +160,14 @@ def complete(net, payer, dest, le, rest, block, b, fees, signer, lines, p, h, si
   +hash = L.recent(payer, keys, rows, block, b, p, sizes, h)
   canonical : {H.canonical(msg, payer, rows, b) == msg : B.Bytes} = Equal.cong(B.Bytes, B.Bytes, z => H.native(False{}, b, payer, rows, z), H.block(msg), block, hash)
   parsed = L.parsed(payer, keys, rows, block, b, p, sizes, h, unique, header, count, J.instructions(rows, payer, L.extra(b), amounts))
-  prefix = L.prefix(payer, keys, dest, le, rest, block, b, p, sizes, h, permit, total)
+  prefix = L.prefix(payer, keys, dest, le, rest, block, b, p, sizes, h, total)
   +i : Nat = 1n+List.length(&2, B.Bytes, keys)
-  export(net, payer, rows, block, b, fees, lines, size, hash,
-    signed(net, payer, rows, b, fees, False{}, L.ro(b), 1n+K.count(keys, L.ro(b)), B.accounts(payer <> keys, L.suffix(b, block)), 1n+i,
+  signed(net, payer, rows, b, fees, False{}, L.ro(b), 1n+K.count(keys, L.ro(b)), B.accounts(payer <> keys, L.suffix(b, block)), 1n+i,
       List.length(&2, M.Transfer, rows), B.transfers(rows, keys, i, []), lines, prefix,
-      parse(net, payer, rows, b, fees, msg, H.plain(x), signer, lines, pa, rendered, parsed, canonical, valid, fits, paid)))
+      parse(net, payer, rows, b, fees, msg, H.plain(x), signer, lines, pa, rendered, parsed, canonical, valid, fits, paid))
+
+def complete(net, payer, dest, le, rest, block, b, fees, signer, lines, p, h, sizes, amounts, unique, header, count, total, valid, paid, fits, pa, rendered, size):
+  +rows : B.Rows = M.Transfer{dest, le} <> rest
+  hash = L.recent(payer, B.recipients(rows), rows, block, b, p, sizes, h)
+  export(net, payer, rows, block, b, fees, lines, size, hash,
+    admitted(net, payer, dest, le, rest, block, b, fees, signer, lines, p, h, sizes, amounts, unique, header, count, total, valid, paid, fits, pa, rendered))

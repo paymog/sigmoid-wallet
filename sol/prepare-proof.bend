@@ -90,7 +90,7 @@ def drop(+payer: B.Bytes, +source: B.Bytes, +dest: B.Bytes, +mint: B.Bytes, +own
 def restored(+raw: B.Bytes, +payer: B.Bytes, +owner: B.Bytes, +block: B.Bytes, +units: B.Bytes, +decimals: Nat, +c: H.Creation, +b: H.Budget,
     owner_ok: {H.owner(raw) == owner : B.Bytes}, count: {List.get(&2, Nat, raw, 3n) == Some{S.size(c, b)} : Maybe<&2, Nat>},
     tail: {List.drop(&2, Nat, raw, 164n) == S.wire(block, units, decimals, c, b) : B.Bytes},
-    h: {List.length(&2, Nat, block) == 32n : Nat}, u: {List.length(&2, Nat, units) == 8n : Nat}, permit: S.wallet(b),
+    h: {List.length(&2, Nat, block) == 32n : Nat}, u: {List.length(&2, Nat, units) == 8n : Nat},
     valid: {H.validate(payer, owner, units, block, decimals, c, b) == Done{H.Fields{block, units, decimals, c, b}} : Result<&2, &2, String, H.Fields>}) ->
     {H.fields(raw, payer) == Done{H.Fields{block, units, decimals, c, b}} : Result<&2, &2, String, H.Fields>}:
   +xs = List.drop(&2, Nat, raw, 164n)
@@ -102,7 +102,7 @@ def restored(+raw: B.Bytes, +payer: B.Bytes, +owner: B.Bytes, +block: B.Bytes, +
   +wire = S.wire(block, units, decimals, c, b)
   %Equal.sym(B.Bytes, xs, wire, tail) :
     {H.checked(H.suffix(_, Some{S.size(c, b)}, List.length(&2, Nat, _)), payer, owner) == Done{result} : Result<&2, &2, String, H.Fields>}
-  %Equal.sym(Result<&2, &2, String, H.Fields>, H.suffix(wire, Some{S.size(c, b)}, List.length(&2, Nat, wire)), Done{result}, S.suffix(block, units, decimals, c, b, h, u, permit)) :
+  %Equal.sym(Result<&2, &2, String, H.Fields>, H.suffix(wire, Some{S.size(c, b)}, List.length(&2, Nat, wire)), Done{result}, S.suffix(block, units, decimals, c, b, h, u)) :
     {H.checked(_, payer, owner) == Done{result} : Result<&2, &2, String, H.Fields>}
   valid
 
@@ -130,12 +130,12 @@ law prepared_token:
   for +built: {raw == H.token_message(T.Checked{payer, source, dest, mint, owner, block, units, decimals}, c, b) : B.Bytes}
   for h: {List.length(&2, Nat, block) == 32n : Nat}
   for u: {List.length(&2, Nat, units) == 8n : Nat}
-  for permit: S.wallet(b)
+
   for valid: {H.validate(payer, owner, units, block, decimals, c, b) == Done{H.Fields{block, units, decimals, c, b}} : Result<&2, &2, String, H.Fields>}
   intended(net, payer, T.Checked{payer, source, dest, mint, owner, block, units, decimals}, fees,
     P.decide(P.Spl{source, dest}, net, raw, payer))
 
-def prepared_token(net, payer, source, dest, mint, owner, block, units, decimals, c, b, fees, p, s, d, m, o, paid, raw, built, h, u, permit, valid):
+def prepared_token(net, payer, source, dest, mint, owner, block, units, decimals, c, b, fees, p, s, d, m, o, paid, raw, built, h, u, valid):
   +t : T.Transfer = T.Checked{payer, source, dest, mint, owner, block, units, decimals}
   +tail = S.wire(block, units, decimals, c, b)
   projection : {H.mint(raw) == mint : B.Bytes} & {H.owner(raw) == owner : B.Bytes} =
@@ -149,7 +149,7 @@ def prepared_token(net, payer, source, dest, mint, owner, block, units, decimals
   body : {List.drop(&2, Nat, raw, 164n) == tail : B.Bytes} =
     (%Equal.sym(B.Bytes, raw, H.token_message(t, c, b), built) : {List.drop(&2, Nat, _, 164n) == tail : B.Bytes}
      drop(payer, source, dest, mint, owner, tail, p, s, d, m, o))
-  suffix = restored(raw, payer, owner, block, units, decimals, c, b, owner_ok, count, body, h, u, permit, valid)
+  suffix = restored(raw, payer, owner, block, units, decimals, c, b, owner_ok, count, body, h, u, valid)
   %Equal.sym(Result<&2, &2, String, H.Fields>, H.fields(raw, payer), Done{H.Fields{block, units, decimals, c, b}}, suffix) :
     intended(net, payer, t, fees, P.token(_, net, raw, payer, source, dest))
   decoded(net, payer, source, dest, mint, owner, block, units, decimals, c, b, fees, raw, built, projection, paid)
