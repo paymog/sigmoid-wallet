@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from eth_account import Account
 import rlp
+import vault
 
 from check import command
 from test_eth import ETH_MAINNET
@@ -31,7 +32,7 @@ def packet(data=None, to=ROUTER, nonce=128, tip=2, cap=3, gas=200000, value=0, a
     return f'{kind}:0x02'.encode() + rlp.encode(fields).hex().encode()
 
 
-class Swap(unittest.TestCase):
+class Signer(unittest.TestCase):
     def refused(self, result, why):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout, b'')
@@ -41,6 +42,8 @@ class Swap(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip().decode()
 
+
+class Swap(Signer):
     def test_review_sign(self):
         self.assertIn(b'swap:0x', subprocess.check_output(['./sigmoid', 'eth', '--help']))
         request = packet()
@@ -137,3 +140,138 @@ class Swap(unittest.TestCase):
             self.assertEqual(next(int(l.split()[2]) for l in usage.splitlines() if l.startswith(asset + ' ')), 2 * AMOUNT)
             self.refused(command(REVIEW, packet(nonce=129)), b'daily limit exceeded')
             self.refused(command([*ETH_MAINNET, '--approve', next_code], packet(nonce=129)), b'daily limit exceeded')
+
+
+PINS = ['--vault', B, '--asset', A]
+
+
+def request(data, to=B, **kwargs):
+    return packet(data, to=to, kind='vault', **kwargs)
+
+
+class Vault(Signer):
+    def test_vault_sign(self):
+        for chain, net, identity in [('eth', 'mainnet', 1), ('eth', 'sepolia', 11155111),
+                                     ('base', 'mainnet', 8453), ('base', 'sepolia', 84532),
+                                     ('hype', 'mainnet', 999), ('hype', 'testnet', 998)]:
+            help_text = subprocess.check_output(['./sigmoid', chain, '--help'])
+            self.assertIn(b'--vault ADDRESS --asset ADDRESS', help_text)
+            self.assertIn(b'vault:0x', help_text)
+            args = ['--network', net, *PINS]
+            previous = '0' * 64
+            for data, label, units in [(vault.deposit(ETH, MINIMUM), 'Deposit assets', 'assets'),
+                                       (vault.redeem(ETH, MINIMUM), 'Redeem vault shares', 'vault shares')]:
+                raw = request(data, chain=identity)
+                review = command([chain, 'review', *args], raw)
+                code = self.ok(review)
+                for line in [f'Action: {label}', f'Network: {chain}:{net}', f'Vault: {B}', f'Asset named by you: {A}',
+                             f'Exact input (base units): {MINIMUM}', f'Input: {units}', f'Receiver: your account {ETH.lower()}',
+                             f'Owner: your account {ETH.lower()}', 'Nonce: 128', 'Gas limit: 200000',
+                             'Max priority fee (wei/gas): 2', 'Max fee (wei/gas): 3', 'fee bound: 600000 wei',
+                             'There is no minimum', 'vault decides how much you receive', 'preview is not part of what you sign',
+                             'does not know this vault', 'cannot check the asset']:
+                    self.assertIn(line.encode(), review.stderr)
+                self.assertNotIn(b'output', review.stderr.lower())
+                sign = [chain, 'sign', *args, '--approve']
+                self.refused(command([*sign, previous], raw), b'Approval mismatch')
+                signed = command([*sign, code], raw)
+                self.assertEqual(review.stderr, signed.stderr)
+                tx = bytes.fromhex(self.ok(signed)[2:])
+                self.assertEqual(Account.recover_transaction(tx), ETH)
+                self.assertEqual(rlp.decode(tx[1:])[:9], rlp.decode(bytes.fromhex(raw[10:].decode())))
+                previous = code
+
+    def test_length_boundary(self):
+        for nonce, prefix in [(0, '02f8ff'), (128, '02f90100')]:
+            raw = request(vault.redeem(ETH, 1), nonce=nonce, gas=21000, tip=2**216, cap=2**216)
+            code = self.ok(command([*REVIEW, *PINS], raw))
+            signed = self.ok(command([*ETH_MAINNET, *PINS, '--approve', code], raw))
+            self.assertTrue(signed.startswith('0x' + prefix), signed)
+            self.assertEqual(Account.recover_transaction(signed), ETH)
+
+    def test_mutations(self):
+        for data in [vault.deposit(ETH, 1), vault.redeem(ETH, 1)]:
+            raw = request(data)
+            baseline = command([*REVIEW, *PINS], raw)
+            code = self.ok(baseline)
+            self.assertEqual(code, hashlib.sha256(f'sigmoid-review-v1\nETH:1:vault:{A[2:]}\n{ETH}\n'.encode() + raw).hexdigest())
+            self.refused(command([*ETH_MAINNET, '--vault', B, '--asset', ROUTER, '--approve', code], raw), b'Approval mismatch')
+            for field, text in enumerate([raw[8:].decode(), B[2:], A[2:]]):
+                value = bytearray.fromhex(text)
+                for i in range(len(value)):
+                    with self.subTest(field=field, offset=i):
+                        value[i] ^= 1
+                        changed = [raw, B, A]
+                        changed[field] = '0x' + value.hex() if field else b'vault:0x' + value.hex().encode()
+                        value[i] ^= 1
+                        result = command([*REVIEW, '--vault', changed[1], '--asset', changed[2]], changed[0])
+                        if result.returncode:
+                            self.refused(result, b'vault')
+                        else:
+                            self.assertNotEqual(result.stderr, baseline.stderr)
+                            self.assertNotEqual(result.stdout, baseline.stdout)
+
+    def test_reject(self):
+        deposit = vault.deposit(ETH, 10)
+        redeem = vault.redeem(ETH, 10)
+        raw = request(deposit)
+        args = [*REVIEW, *PINS]
+        code = self.ok(command(args, raw))
+        self.assertEqual(self.ok(command([*args, '--path', "m/44'/60'/0'/0/0"], raw)), code)
+        self.refused(command(REVIEW, raw), b'--vault ADDRESS --asset ADDRESS')
+        for partial in [PINS[:2], PINS[2:]]:
+            self.refused(command([*REVIEW, *partial], raw), b'Expected')
+        for other in [packet(), packet(kind='approve'), packet(kind='erc20'), raw[6:], b'{}']:
+            self.refused(command(args, other), b'require a vault:0x request')
+        zero = '0x' + '00' * 20
+        for v, a in [(B, B), (ETH, A), (B, ETH), (B, zero), (zero, A), (B, A[:-2]), (B[:-2], A)]:
+            self.refused(command([*REVIEW, '--vault', v, '--asset', a], request(deposit, to=v)), b'address')
+        bad = [call('mint(uint256,address)', ['uint256', 'address'], 10, ETH),
+               call('withdraw(uint256,address,address)', ['uint256', 'address', 'address'], 10, ETH, ETH),
+               call('multicall(bytes[])', ['bytes[]'], [bytes.fromhex(deposit[2:])]),
+               vault.deposit(A, 10), vault.deposit(ETH, 0), vault.redeem(ETH, 0),
+               call('redeem(uint256,address,address)', ['uint256', 'address', 'address'], 10, A, ETH),
+               call('redeem(uint256,address,address)', ['uint256', 'address', 'address'], 10, ETH, A),
+               deposit[:74] + '01' + deposit[76:], redeem[:138] + '01' + redeem[140:], deposit + '00', redeem[:-2]]
+        for invalid in [*(request(data) for data in bad), request(deposit, value=1), request(deposit, to=A),
+                        request(deposit, access=[[bytes(20), []]]), request(deposit, chain=998),
+                        request(deposit, nonce=b'\x00\x80'), request(deposit, cap=2**255), request(redeem, gas=20999),
+                        request(redeem, tip=4), request(redeem, nonce=2**64-1), raw + b'00', raw + b' minimum 5']:
+            for mode in [args, [*ETH_MAINNET, *PINS, '--approve', code]]:
+                self.refused(command(mode, invalid), b'hexadecimal' if invalid.endswith(b' minimum 5') else b'vault')
+
+    def test_budget(self):
+        header = (f'version 1\nnetwork evm:1\nsigner {ETH}\nfee 600000\ncurrency -\nfiat-payment -\nfiat-fee -\napprover -\n')
+        native = 'asset evm:1:native\naction transfer\nrecipients any\npayment 0\ndaily 6000000\nsecond -\n'
+
+        def token(address, cap, recipient=B):
+            return (f'asset evm:1:erc20:{address[2:]}\naction transfer\nrecipients {recipient}\npayment {cap}\ndaily {2*cap}\nsecond -\n')
+
+        args = [*REVIEW, *PINS]
+        deposit = request(vault.deposit(ETH, 10))
+        redeem = request(vault.redeem(ETH, 9), nonce=129)
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, SIGMOID_HOME=home):
+            path = Path(home) / 'rules'
+            enroll = ['policy', 'enroll', str(path)]
+            path.write_text(header + token(A, 10) + native + 'minimum 5\n')
+            self.refused(command(enroll), b'Invalid or non-canonical spending policy')
+            path.write_text(header + token(A, 10, ROUTER) + native)
+            self.ok(command(enroll))
+            self.refused(command(args, deposit), b'recipient not allowed')
+            self.refused(command(args, redeem), b'unknown asset')
+            path.write_text(header + token(B, 9) + native)
+            self.ok(command([*enroll, '--replace']))
+            self.refused(command(args, deposit), b'unknown asset')
+            path.write_text(header + token(A, 10) + token(B, 9) + native)
+            self.ok(command([*enroll, '--replace']))
+            self.refused(command(args, request(vault.deposit(ETH, 11))), b'payment exceeds cap')
+            self.refused(command(args, request(vault.redeem(ETH, 10))), b'payment exceeds cap')
+            self.refused(command(args, request(vault.deposit(ETH, 1), cap=4)), b'fee exceeds cap')
+            grant = packet(call('approve(address,uint256)', ['address', 'uint256'], B, 10), A, nonce=127, kind='approve')
+            for raw, flags in [(grant, []), (deposit, PINS), (redeem, PINS)]:
+                code = self.ok(command([*REVIEW, *flags], raw))
+                self.ok(command([*ETH_MAINNET, *flags, '--approve', code], raw))
+            usage = self.ok(command(['policy', 'usage', ETH]))
+            for token_address, charge in [(A, 20), (B, 9)]:
+                asset = 'evm:1:erc20:' + token_address[2:]
+                self.assertEqual(next(int(l.split()[2]) for l in usage.splitlines() if l.startswith(asset + ' ')), charge)

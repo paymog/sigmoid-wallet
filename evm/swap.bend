@@ -1,6 +1,6 @@
 import Base
 import ./intent.bend as I
-import ./wire.bend as W
+import ./envelope.bend as C
 import ./encode.bend as E
 import ./policy.bend as Policy
 import ./review-field.bend as F
@@ -20,72 +20,34 @@ type Swap is Data:
 def Decision() -> Data:
   Maybe<&2, Swap>
 
-def join(a: I.Octets, b: I.Octets) -> I.Octets:
-  List.append(&2, Nat, a, b)
-
-def address(x: I.Octets, rest: I.Octets) -> I.Octets:
-  join(List.replicate(Nat, 12n, 0n), join(x, rest))
-
 def call(s: I.Octets, a: I.Octets, b: I.Octets, tier: I.Octets, deadline: I.Octets, amount: I.Octets, minimum: I.Octets) -> I.Octets:
-  end = join(deadline, join(amount, join(minimum, List.replicate(Nat, 32n, 0n))))
-  65n <> 75n <> 243n <> 137n <> address(a, address(b, join(tier, address(s, end))))
+  end = C.join(deadline, C.join(amount, C.join(minimum, List.replicate(Nat, 32n, 0n))))
+  65n <> 75n <> 243n <> 137n <> C.address(a, C.address(b, C.join(tier, C.address(s, end))))
 
 def fields(s: I.Octets, p: Terms) -> I.Octets:
   Terms{n, t, c, g, a, b, f, d, x, y} = p
   data = call(s, a, b, f, d, x, y)
-  tail : I.Octets = 128n <> 185n <> 1n <> 4n <> join(data, [192n])
+  tail : I.Octets = 128n <> 185n <> 1n <> 4n <> C.join(data, [192n])
   1n <> E.int_then(n, E.int_then(t, E.int_then(c, E.int_then(g, E.addr_then(U.destination(), tail)))))
 
-# Both lists have two length bytes: 293..371 unsigned, at most 438 signed.
-def packet(+xs: I.Octets) -> I.Octets:
-  2n <> 249n <> 1n <> Nat.sub(List.length(&2, Nat, xs), 256n) <> xs
-
 def raw(s: I.Octets, p: Terms) -> I.Octets:
-  packet(fields(s, p))
+  C.packet(fields(s, p))
 
 def signed(s: I.Octets, swap: Swap, sig: I.Octets) -> I.Octets:
   Swap{p, _} = swap
-  packet(join(fields(s, p), sig))
-
-# Extract candidates only. The byte comparison below checks every skipped field.
-def split(+xs: I.Octets, +n: Nat) -> I.Field:
-  I.Field{List.take(&2, Nat, xs, n), List.drop(&2, Nat, xs, n)}
-
-def tagged(small: Bool, tag: Nat, rest: I.Octets) -> I.Field:
-  match small:
-    case True{}: I.Field{[tag], rest}
-    case False{}: split(rest, Nat.sub(tag, 128n))
-
-def scalar(xs: I.Octets) -> I.Field:
-  match xs:
-    case Nil{}: I.Field{[], []}
-    case +tag <> rest: tagged(Nat.is_lt(tag, 128n), tag, rest)
+  C.packet(C.join(fields(s, p), sig))
 
 def candidate(raw: I.Octets) -> Terms:
-  +n = scalar(List.drop(&2, Nat, raw, 5n))
-  +t = scalar(I.rest(n))
-  +c = scalar(I.rest(t))
-  +g = scalar(I.rest(c))
-  +a = split(List.drop(&2, Nat, I.rest(g), 41n), 20n)
-  +b = split(List.drop(&2, Nat, I.rest(a), 12n), 20n)
-  +f = split(I.rest(b), 32n)
-  +d = split(List.drop(&2, Nat, I.rest(f), 32n), 32n)
-  +x = split(I.rest(d), 32n)
+  +n = C.scalar(List.drop(&2, Nat, raw, 5n))
+  +t = C.scalar(I.rest(n))
+  +c = C.scalar(I.rest(t))
+  +g = C.scalar(I.rest(c))
+  +a = C.split(List.drop(&2, Nat, I.rest(g), 41n), 20n)
+  +b = C.split(List.drop(&2, Nat, I.rest(a), 12n), 20n)
+  +f = C.split(I.rest(b), 32n)
+  +d = C.split(List.drop(&2, Nat, I.rest(f), 32n), 32n)
+  +x = C.split(I.rest(d), 32n)
   Terms{I.bytes(n), I.bytes(t), I.bytes(c), I.bytes(g), I.bytes(a), I.bytes(b), I.bytes(f), I.bytes(d), I.bytes(x), List.take(&2, Nat, I.rest(x), 32n)}
-
-def integer(+xs: I.Octets, width: Nat) -> Bool:
-  +word = F.pad(xs)
-  Nat.is_le(List.length(&2, Nat, xs), width) && (F.sized(word, 32n) && I.equal_bytes(W.trim_zero(word), xs))
-
-def fees(+n: I.Octets, +t: I.Octets, +c: I.Octets, +g: I.Octets) -> Bool:
-  sizes = (integer(n, 8n) && integer(t, 32n)) && (integer(c, 32n) && integer(g, 8n))
-  sizes && (I.ordered(n, [255n, 255n, 255n, 255n, 255n, 255n, 255n, 254n]) && (I.ordered(t, c) && I.ordered([82n, 8n], g)))
-
-def token(+x: I.Octets) -> Bool:
-  F.sized(x, 20n) && (Bool.not(I.equal_bytes(x, List.replicate(Nat, 20n, 0n))) && F.decoded(x, D.hex(D.hex_encode(x))))
-
-def pair(+s: I.Octets, +a: I.Octets, +b: I.Octets) -> Bool:
-  (token(a) && token(b)) && (Bool.not(I.equal_bytes(a, b)) && (F.sized(s, 20n) && Bool.not(I.equal_bytes(s, List.replicate(Nat, 20n, 0n)))))
 
 def tier(+x: I.Octets) -> Bool:
   I.equal_bytes(x, F.pad([100n])) || I.equal_bytes(x, F.pad([1n, 244n])) || I.equal_bytes(x, F.pad([11n, 184n])) || I.equal_bytes(x, F.pad([39n, 16n]))
@@ -97,7 +59,7 @@ def amounts(+f: I.Octets, +d: I.Octets, +x: I.Octets, +y: I.Octets) -> Bool:
 
 def valid(s: I.Octets, p: Terms) -> Bool:
   Terms{n, t, c, g, a, b, f, d, x, y} = p
-  fees(n, t, c, g) && (pair(s, a, b) && amounts(f, d, x, y))
+  C.fees(n, t, c, g) && (C.pair(s, a, b) && amounts(f, d, x, y))
 
 def cost(p: Terms) -> Maybe<&2, Word(256n)>:
   Terms{_, _, c, g, _, _, _, _, _, _} = p
@@ -150,15 +112,13 @@ def utc(+time: U32) -> String:
 
 def lines(s: I.Octets, p: Terms) -> List<&2, String>:
   Terms{n, t, c, g, a, b, f, +d, x, y} = p
-  ["Action: Uniswap v3 exact-input swap", "Network: Ethereum Mainnet chain ID: 1", "Router: " ++ U.router(),
+  List.append(&2, String, ["Action: Uniswap v3 exact-input swap", "Network: Ethereum Mainnet chain ID: 1", "Router: " ++ U.router(),
    "Token sent: 0x" ++ D.hex_encode(a), "Exact input (base units): " ++ Amount.decimal(x),
    "Token received: 0x" ++ D.hex_encode(b), "Minimum output (base units): " ++ Amount.decimal(y),
    "Pool fee (per million): " ++ Amount.decimal(f), "Recipient: your account 0x" ++ D.hex_encode(s),
-   "Deadline (Unix seconds): " ++ Amount.decimal(d), "Deadline: " ++ utc(seconds(d, 0)),
-   "Nonce: " ++ Amount.decimal(F.pad(n)), "Gas limit: " ++ Amount.decimal(F.pad(g)),
-   "Max priority fee (wei/gas): " ++ Amount.decimal(F.pad(t)), "Max fee (wei/gas): " ++ Amount.decimal(F.pad(c)),
-   "Sigmoid does not know these tokens or whether the price is fair.",
-   "Check the deadline. The signer has no trusted clock. After the deadline the swap fails."]
+   "Deadline (Unix seconds): " ++ Amount.decimal(d), "Deadline: " ++ utc(seconds(d, 0))],
+   C.gas(n, t, c, g, ["Sigmoid does not know these tokens or whether the price is fair.",
+   "Check the deadline. The signer has no trusted clock. After the deadline the swap fails."]))
 
 def review(signer: String, +s: I.Octets, +swap: Swap) -> Policy.Accepted<Swap>:
   Swap{+p, _} = swap

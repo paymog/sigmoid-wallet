@@ -275,40 +275,40 @@ class Anvil(Node):
             db.row_factory = sqlite3.Row
             return {row['id']: dict(row) for row in db.execute('SELECT * FROM swap_quotes')}
 
+    def sign_call(self, prefix, to, data, *flags):
+        nonce = int(self.rpc('eth_getTransactionCount', ETH, 'latest'), 16)
+        fields = [1, nonce, TIP, CAP, 400000, bytes.fromhex(to[2:]), 0, bytes.fromhex(data[2:]), []]
+        request = f'{prefix}:0x02'.encode() + rlp.encode(fields).hex().encode()
+        result = invoke(['eth', 'sign', '--network', 'mainnet', *flags], request)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        signed = result.stdout.decode().strip()
+        self.assertEqual(Account.recover_transaction(signed), ETH)
+        self.assertEqual(rlp.decode(bytes.fromhex(signed[4:]))[7], fields[7])
+        return signed
+
+    def execute_call(self, signed):
+        txid = self.rpc('eth_sendRawTransaction', signed)
+        self.rpc('evm_mine')
+        return self.rpc('eth_getTransactionReceipt', txid)['status']
+
     def test_signed_swaps(self):
         self.start('eth', 'mainnet', 1)
         pool = uni.Pool(self.rpc, ETH)
         self.rpc('anvil_stopImpersonatingAccount', ETH)
 
-        def sign(prefix, to, data):
-            nonce = int(self.rpc('eth_getTransactionCount', ETH, 'latest'), 16)
-            fields = [1, nonce, TIP, CAP, 400000, bytes.fromhex(to[2:]), 0, bytes.fromhex(data[2:]), []]
-            request = f'{prefix}:0x02'.encode() + rlp.encode(fields).hex().encode()
-            result = invoke(['eth', 'sign', '--network', 'mainnet'], request)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            signed = result.stdout.decode().strip()
-            self.assertEqual(Account.recover_transaction(signed), ETH)
-            self.assertEqual(rlp.decode(bytes.fromhex(signed[4:]))[7], fields[7])
-            return signed
-
-        def execute(signed):
-            txid = self.rpc('eth_sendRawTransaction', signed)
-            self.rpc('evm_mine')
-            return self.rpc('eth_getTransactionReceipt', txid)['status']
-
         for a, b, amount in [(uni.A, uni.B, 1234567), (uni.B, uni.A, 10**18)]:
             approval = uni.call('approve(address,uint256)', ['address', 'uint256'], uni.ROUTER, amount)
-            self.assertEqual(execute(sign('approve', a, approval)), '0x1')
+            self.assertEqual(self.execute_call(self.sign_call('approve', a, approval)), '0x1')
             before = pool.balance(a), pool.balance(b)
             expected = int(pool.read(uni.QUOTER, pool.quote(a, b, amount))[:66], 16)
             deadline = int(self.rpc('eth_getBlockByNumber', 'latest', False)['timestamp'], 16) + 900
-            signed = sign('swap', uni.ROUTER, pool.swap(a, b, amount, expected, deadline))
+            signed = self.sign_call('swap', uni.ROUTER, pool.swap(a, b, amount, expected, deadline))
             snapshot = self.rpc('evm_snapshot')
             self.rpc('evm_setNextBlockTimestamp', deadline + 1)
-            self.assertEqual(execute(signed), '0x0')
+            self.assertEqual(self.execute_call(signed), '0x0')
             self.assertEqual((pool.balance(a), pool.balance(b)), before)
             self.assertTrue(self.rpc('evm_revert', snapshot))
-            self.assertEqual(execute(signed), '0x1')
+            self.assertEqual(self.execute_call(signed), '0x1')
             self.assertEqual(pool.balance(a), before[0] - amount)
             self.assertEqual(pool.balance(b), before[1] + expected)
 
@@ -648,17 +648,12 @@ class Anvil(Node):
         initial = 10**26
         self.vault_read(None, 0, 0, initial)
         self.vault_read(0, 0, 0, initial)
-        self.rpc('anvil_impersonateAccount', ETH)
-
-        def send(to, data, status='0x1'):
-            tx = self.rpc('eth_sendTransaction', {'from': ETH, 'to': to, 'data': data, 'gas': hex(500000)})
-            self.rpc('evm_mine')
-            self.assertEqual(self.rpc('eth_getTransactionReceipt', tx)['status'], status)
-
-        send(uni.A, uni.call('approve(address,uint256)', ['address', 'uint256'], uni.B, 101))
+        approval = uni.call('approve(address,uint256)', ['address', 'uint256'], uni.B, 101)
+        self.assertEqual(self.execute_call(self.sign_call('approve', uni.A, approval)), '0x1')
+        pins = ['--vault', uni.B, '--asset', uni.A]
         deposit = vault.deposit(ETH, 101)
         self.assertEqual(deposit[:10], '0x6e553f65')
-        send(uni.B, deposit)
+        self.assertEqual(self.execute_call(self.sign_call('vault', uni.B, deposit, *pins)), '0x1')
         for a, s in [(3, 2), (2, 3)]:
             vault.configure(self.rpc, a, s, cap=500)
             for amount in [a - 1, a, a + 1]:
@@ -671,10 +666,12 @@ class Anvil(Node):
         redeem = vault.redeem(ETH, 101)
         self.assertEqual(redeem[:10], '0xba087652')
         vault.configure(self.rpc, paused=True)
-        send(uni.B, redeem, '0x0')
+        self.assertEqual(self.execute_call(self.sign_call('vault', uni.B, redeem, *pins)), '0x0')
         vault.configure(self.rpc)
-        send(uni.B, redeem)
-        self.vault_read(None, 0, 0, initial)
+        signed = self.sign_call('vault', uni.B, redeem, *pins)
+        vault.configure(self.rpc, 1, 2)
+        self.assertEqual(self.execute_call(signed), '0x1')
+        self.vault_read(None, 0, 51, initial - 51, (1, 2))
 
     def test_vault_refusals(self):
         self.start('eth', 'sepolia', 11155111)

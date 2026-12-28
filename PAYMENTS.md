@@ -27,7 +27,7 @@ All five calls to `Approval.authorize` pass scope, signer, input text and a defe
 
 ## Base
 
-Use `base` with `mainnet` (8453) or `sepolia` (84532). The default path and address match Ethereum. The chain ID in the unsigned transaction must match the selected network. Review and sign support ETH, ERC-20 transfers and limited approvals or revocations. Each network has separate approval codes, profiles, policy assets and daily spending totals.
+Use `base` with `mainnet` (8453) or `sepolia` (84532). The default path and address match Ethereum. The chain ID in the unsigned transaction must match the selected network. Review and sign support ETH, ERC-20 transfers, limited approvals or revocations, and vault deposits and redemptions. Each network has separate approval codes, profiles, policy assets and daily spending totals.
 
 Sync with a local node and the registered genesis hash. Use `evm-prepare` (including `--batch`), `evm-token-prepare` or `evm-approve`. The wallet reads the balance and fee oracle at the same block. If the block changes, sync again. Review and preview use the saved block, not a live price. Allowance previews show fees only.
 
@@ -46,6 +46,10 @@ Successful and reverted transactions both pay execution, L1 data and operator fe
 `evm-vault NAME PORT VAULT ASSET [AMOUNT]` checks both contract addresses and requires the vault’s `asset()` to match. It reads one canonical block and refuses a changed head or a block more than five minutes old. On HyperEVM the synced block must still be canonical. A node that only accepts `latest` cannot supply this report.
 
 The vault reports the fee-free conversion and the preview, which includes fees. Both round down to whole base units. Their difference estimates the fee in the output token. A higher preview is not a fee. The full balance preview does not override `maxRedeem`. A deposit preview requires a known `maxDeposit` and an amount at or below it. Unsupported methods are not zero. The vault can change its rate, fees or code. A preview guarantees no minimum. This read does not approve, reserve or save anything.
+
+For offline review and signing on `eth`, `base` or `hype`, add `--vault ADDRESS --asset ADDRESS` after `--network NET`. Use `vault:0x02` followed by the unsigned RLP list. The destination must be the vault, with zero native value, no access list and one call: `deposit` (`6e553f65`) or `redeem` (`ba087652`). Use a positive 32-byte amount followed by your padded address as receiver and, for redemption, your address again as owner. Verify the asset independently. It affects the review code but is not in the signed call. There is no minimum output. The signer refuses extra request data and unknown policy fields.
+
+List the vault as recipient for the underlying token on deposit and the vault share token on redemption. Approve the exact deposit separately. The allowance and deposit both count against the asset budget. Redeeming your own shares requires no allowance.
 
 `evm-swap-quote` saves a price for an exact token input on Ethereum mainnet. It does not change an allowance or reserve a payment. Use a new ID for each quote. Treat a quote as stale after five minutes or if its block leaves the chain. Five minutes allows time to read the terms without relying on an old pool price. The swap deadline is separate.
 

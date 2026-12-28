@@ -12,12 +12,12 @@ import ./source.bend as Source
 import ./spend/cli.bend as Spend
 
 type Chain is Data:
-  EvmChain{command: String, test: String}
+  EvmChain{command: String, test: String, pins: Evm.Pins}
   Solana{trust: Sol.Trust}
 
 def network(chain: Chain) -> String:
   match chain:
-    case EvmChain{_, test}:
+    case EvmChain{_, test, _}:
       test
     case Solana{_}:
       "devnet"
@@ -35,15 +35,15 @@ def default_path(chain: Chain) -> String:
   match chain:
     case Solana{_}:
       "m/44'/501'/0'/0'"
-    case EvmChain{_, _}:
+    case EvmChain{_, _, _}:
       "m/44'/60'/0'/0/0"
 
 def execute(chain: Chain, action: Maybe<&2, Policy.Mode>, net: String, mainnet: Bool, path: String) -> IO(Unit):
   match chain:
-    case EvmChain{command, _}:
+    case EvmChain{command, _, pins}:
       do IO<Unit>:
         network : I.Network <- Input.require(I.Network, I.lookup(command ++ ":" ++ net), "Unsupported EVM network")
-        Evm.run(action, network, path)
+        Evm.run(pins, action, network, path)
     case Solana{trust}:
       Sol.run(action, mainnet, trust, path)
 
@@ -75,8 +75,8 @@ def usage(+chain: Chain) -> String:
   match chain:
     case Solana{_}:
       "address|review|sign --network " ++ networks(chain) ++ " [--blockhash HASH | --nonce ACCOUNT --nonce-value VALUE] [--path PATH] [--approve CODE]\nReview and sign require a trusted recent blockhash or a nonce account and value. Prefix durable transfers with nonce: or nonce:spl:."
-    case EvmChain{_, _}:
-      "address|review|sign --network " ++ networks(chain) ++ " [--path PATH] [--approve CODE]\nEVM input: 0x for native payments, erc20:0x for transfers, approve:0x for grants or revocations, swap:0x for Uniswap v3 swaps (Ethereum mainnet only)."
+    case EvmChain{_, _, _}:
+      "address|review|sign --network " ++ networks(chain) ++ " [--vault ADDRESS --asset ADDRESS] [--path PATH] [--approve CODE]\nEVM input: 0x for native payments, erc20:0x for transfers, approve:0x for grants or revocations, swap:0x for Uniswap v3 swaps (Ethereum mainnet only). Vault deposits and redemptions require vault:0x and both address flags."
 
 def options(+chain: Chain, cmd: String, flag: String, net: String, args: List<String>) -> IO(Unit):
   match args:
@@ -114,12 +114,23 @@ def solana(address: Bool, +cmd: String, +flag: String, +net: String, args: List<
         case _:
           IO.die(Unit, 2, "Supply --blockhash HASH or --nonce ACCOUNT --nonce-value VALUE")
 
+def evm.options(+command: String, +test: String, +cmd: String, +flag: String, +net: String, args: List<String>) -> IO(Unit):
+  match args:
+    case +opt <> +value <> +other <> +asset <> rest:
+      Bool.pick(List<String> -> IO(Unit), String.eq(opt, "--vault"), xs => do IO<Unit>:
+        Input.check(String.eq(other, "--asset") && (String.eq(cmd, "review") || String.eq(cmd, "sign")), "Expected review or sign with --vault ADDRESS --asset ADDRESS")
+        v : I.Octets <- Typed.pin(value, "Invalid vault address")
+        a : I.Octets <- Typed.pin(asset, "Invalid asset address")
+        options(EvmChain{command, test, Evm.Vault{v, a}}, cmd, flag, net, xs),
+        xs => options(EvmChain{command, test, Evm.NoPins{}}, cmd, flag, net, opt <> value <> other <> asset <> xs))(rest)
+    case _: options(EvmChain{command, test, Evm.NoPins{}}, cmd, flag, net, args)
+
 def route.options(chain: Chain, +cmd: String, flag: String, net: String, args: List<String>) -> IO(Unit):
   match chain:
     case Solana{_}:
       solana(String.eq(cmd, "address"), cmd, flag, net, args)
-    case EvmChain{command, test}:
-      options(EvmChain{command, test}, cmd, flag, net, args)
+    case EvmChain{command, test, _}:
+      evm.options(command, test, cmd, flag, net, args)
 
 def run(+chain: Chain, args: List<String>) -> IO(Unit):
   match args:
@@ -144,9 +155,9 @@ def select_command(+kind: String, rest: List<String>) -> IO(Unit):
     case "policy":
       Spend.run(rest)
     case "btc": Bitcoin.run(rest)
-    case "eth": run(EvmChain{"eth", "sepolia"}, rest)
-    case "base": run(EvmChain{"base", "sepolia"}, rest)
-    case "hype": run(EvmChain{"hype", "testnet"}, rest)
+    case "eth": run(EvmChain{"eth", "sepolia", Evm.NoPins{}}, rest)
+    case "base": run(EvmChain{"base", "sepolia", Evm.NoPins{}}, rest)
+    case "hype": run(EvmChain{"hype", "testnet", Evm.NoPins{}}, rest)
     case "sol": run(Solana{Sol.Recent{""}}, rest)
     case "--help":
       IO.print("Usage: sigmoid create 12|24\n       sigmoid typed < message.json (print the EIP-712 digest only)\n       " ++ Vote.usage() ++ "\n       sigmoid policy enroll FILE [--replace]\n       sigmoid policy show SIGNER\n       sigmoid <btc|eth|base|sol|hype> <command> [options]\nRun sigmoid <chain> --help for usage.")

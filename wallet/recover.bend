@@ -4,7 +4,7 @@ import ./evm-auth.bend as Auth
 import ./public.bend as Public
 import ../bitcoin/tx.bend as Tx
 import ../evm/intent.bend as I
-import ../evm/swap.bend as Swap
+import ../evm/envelope.bend as Envelope
 import ../decoding.bend as D
 import bend-kit-crypto@0.2.3.0/crypto.bend as Crypto
 import bend-kit-bytes@0.3.3.5/bytes.bend as Bytes
@@ -33,13 +33,13 @@ def body(swap: Bool, +raw: I.Octets) -> I.Parse(I.Octets):
     case True{}:
       +fields = List.drop(&2, Nat, raw, 4n)
       do Result<&2, &2, String, I.Octets>:
-        I.check(I.equal_bytes(Swap.packet(fields), raw), "Invalid swap envelope")
+        I.check(I.equal_bytes(Envelope.packet(fields), raw), "Invalid swap envelope")
         return fields
 
 def authorize(swap: Bool, sender: String, recovered: String, payload: I.Octets, sig: I.Octets, raw: I.Octets) -> Bool:
   match swap:
     case False{}: Auth.authorize(sender, recovered, payload, sig, raw)
-    case True{}: String.eq(sender, recovered) && I.equal_bytes(Swap.packet(Swap.join(payload, sig)), raw)
+    case True{}: String.eq(sender, recovered) && I.equal_bytes(Envelope.packet(Envelope.join(payload, sig)), raw)
 
 def check(+mode: A.Mode, sender: String, +saved: String, +signed: String) -> IO(String):
   do IO<String>:

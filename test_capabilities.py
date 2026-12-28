@@ -38,6 +38,9 @@ class Capabilities(unittest.TestCase):
 
     def test_unsupported_claims(self):
         for path, value in [
+            ('ethereum-erc20.safety.vault-review.evidence', 'evm/swap-review-proof.bend:reviewed'),
+            ('base-erc20.safety.vault-signature.level', 'proved'),
+            ('hyperevm-erc20.safety.vault-budget.evidence', 'evm/grant-proof.bend:approval_ceiling'),
             ('ethereum-erc20.safety.mainnet-swap-review.evidence', 'evm/policy-proof.bend:decided_token'),
             ('ethereum-erc20.safety.mainnet-swap-signature.level', 'proved'),
             ('ethereum-erc20.operations.mainnet-swap-prepare', 'evm-token-prepare'),

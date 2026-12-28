@@ -3,8 +3,6 @@ import ./account.bend as Account
 import ./intent.bend as I
 import ./typed.bend as T
 import ./typed-cli.bend as Typed
-import ./typed-json.bend as J
-import ./typed-schema.bend as S
 import ./vote.bend as V
 import ../approval.bend as Approval
 import ../bitcoin/tx.bend as Tx
@@ -54,12 +52,6 @@ def prepare(+net: I.Network, +g: T.Bytes, +doc: T.Document, +mode: Policy.Mode, 
     locked : Maybe<&2, T.Bytes> = Keys.for_sign(T.Bytes, mode, key)
     Approval.authorize(mode, V.scope(net), address, text, None{}, _ => sign(locked, s, doc))
 
-def governor(a: J.Atomic) -> IO(T.Bytes):
-  J.Atomic{word, checks} = a
-  do IO<T.Bytes>:
-    Typed.checks(checks)
-    return List.drop(&2, Nat, word, 12n)
-
 def usage() -> String:
   "sigmoid vote review|sign --network PROFILE --governor ADDRESS [--path PATH] [--approve CODE] < ballot.json"
 
@@ -80,8 +72,7 @@ def execute(cmd: String, profile: String, contract: String, +path: String, rest:
     mode : Policy.Mode <- action(cmd, rest)
     Input.bound_path(path)
     net : I.Network <- Input.require(I.Network, I.lookup(profile), "Expected eth:mainnet, eth:sepolia, base:mainnet, base:sepolia, hype:mainnet or hype:testnet")
-    pin : J.Atomic <- Input.require(J.Atomic, J.scalar(S.Address{}, J.Str{contract}), "Invalid governor address")
-    g : T.Bytes <- governor(pin)
+    g : T.Bytes <- Typed.pin(contract, "Invalid governor address")
     doc : T.Document <- Typed.read()
     Account.key(path, key => _ => IO.bind(Key.EvmSigner, Unit, Account.signer(key), prepare(net, g, doc, mode)))
 

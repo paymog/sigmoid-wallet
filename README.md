@@ -612,7 +612,7 @@ Sync before preparing a speed-up or cancellation so its estimate matches the sav
 ./sigmoid eth sign --network sepolia --approve CODE < eth.hex > eth.signed.hex
 ```
 
-Use `0x`-prefixed hex for an unsigned EIP-1559 type 2 transaction: `02` followed by the RLP list of chain ID, nonce, priority fee, max fee, gas limit, destination, value, empty data and empty access list. Sigmoid requires the chain ID for the selected network. For plain `0x` requests it rejects contract creation, nonempty calldata and access lists. [ERC-20 transfers and approvals](#ethereum-and-hyperevm-payments) use `erc20:0x` and `approve:0x` respectively. Ethereum mainnet swaps use `swap:0x`. Even empty calldata can invoke code at the destination.
+Use `0x`-prefixed hex for an unsigned EIP-1559 type 2 transaction: `02` followed by the RLP list of chain ID, nonce, priority fee, max fee, gas limit, destination, value, empty data and empty access list. Sigmoid requires the chain ID for the selected network. For plain `0x` requests it rejects contract creation, nonempty calldata and access lists. [ERC-20 transfers and approvals](#ethereum-and-hyperevm-payments) use `erc20:0x` and `approve:0x` respectively. Ethereum mainnet swaps use `swap:0x`. Vault deposits and redemptions use `vault:0x`. Even empty calldata can invoke code at the destination.
 
 ### HyperCore
 
@@ -813,6 +813,17 @@ The last two numbers are the next unissued receive and change indices. Use saved
 For offline ERC-20 review and signing, prefix the unsigned type 2 hex with `erc20:`. Plain `0x` requests still require empty calldata. This format accepts only `transfer(address,uint256)` with zero native value and an empty access list. Check the chain ID, contract, recipient and integer base units. The signer cannot verify what the contract does.
 
 For an offline allowance, use `approve:0x02` followed by the hex RLP list with the token contract as destination, zero native value and an empty access list. Data must be exactly `095ea7b3`, 12 zero bytes, a nonzero 20-byte spender and a 32-byte unsigned big-endian amount. Use the same `eth` or `hype` review and sign commands. Zero revokes access. The signer refuses 2²⁵⁶ − 1. A grant lets the spender move tokens later. Before changing a nonzero allowance, revoke it, wait for confirmation and check the remaining allowance and balance. The spender may use the old allowance before the change confirms.
+
+For an ERC-4626 vault on `eth`, `base` or `hype`, give the signer a line starting with `vault:0x02` followed by the unsigned type 2 transaction’s hex RLP list. Supply both addresses independently. For example:
+
+```sh
+./sigmoid eth review --network mainnet --vault "$VAULT" --asset "$ASSET" < request.txt
+./sigmoid eth sign --network mainnet --vault "$VAULT" --asset "$ASSET" --approve CODE < request.txt
+```
+
+Check the vault and its underlying token yourself. The signer cannot verify their relationship. It accepts only `deposit(assets, receiver)` or `redeem(shares, receiver, owner)` with your account as receiver and owner. Check the exact input in base units. **There is no minimum output.** A preview is not part of what you sign. The vault can change its rate, fees or code and pay less than you saw.
+
+Approve only the exact deposit amount for the vault separately. Redeeming your own shares needs no allowance. An enrolled policy must allow the vault as recipient. Deposits and allowances each count against the underlying token budget. Redemptions count against the share token budget, using the vault address.
 
 For an offline swap, give `sigmoid eth review --network mainnet` a line starting with `swap:0x02` followed by the unsigned type 2 transaction’s hex RLP list. Use the same line with `sigmoid eth sign --network mainnet --approve CODE`. Use `evm-swap-prepare` to build the request from a saved quote.
 
