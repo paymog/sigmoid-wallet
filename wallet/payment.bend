@@ -1,6 +1,7 @@
 import Base
 import ./account.bend as Account
 import ./fee.bend as Fee
+import ../amount.bend as Amount
 import ../btc/intent.bend as Intent
 import ../bitcoin/tx.bend as Tx
 import bend-kit-int@0.2.0.0/int.bend as Int
@@ -22,7 +23,7 @@ def sats(+text: String) -> Maybe<&2, Int.U64>:
 def decimal(+whole: String, +tail: String) -> Maybe<&2, Int.U64>:
   +value = whole ++ String.take(tail ++ "00000000", 8n)
   ok = Nat.is_lt(0n, String.length(whole)) && Nat.is_le(String.length(whole), 8n) && Nat.is_le(String.length(tail), 8n) && Nat.is_lt(0n, String.length(tail))
-  Bool.pick(Maybe<&2, Int.U64>, ok, bounded(Nat.read.trim(value), Int.U64.read(value)), None{})
+  Bool.pick(Maybe<&2, Int.U64>, ok, bounded(Amount.trim(value), Int.U64.read(value)), None{})
 
 def btc(parts: List<&2, String>) -> Maybe<&2, Int.U64>:
   match parts:

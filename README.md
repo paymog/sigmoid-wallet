@@ -186,6 +186,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `balance NAME` | Bitcoin `spendable` in satoshis. Bitcoin observations give the checkpoint `hash`. Coverage is for the synced descriptor scan, with its birthday and gap limit. |
 | `history NAME`, `utxos NAME` | Bitcoin `outputs`: `txid`, `vout`, `sats`, `address`, `depth`, `state` and nullable `spender`. `utxos` excludes spent outputs. If the database has transaction tracking, `history` also lists `unsettled` tracked transactions without confirmations. Each has the fields of `status` below. A transaction can also have an output. Do not add these records to the balance. |
 | `status NAME TXID` | Bitcoin `txid`, `state`, `depth`, `in_pool` and nullable `rival`. |
+| `reconcile PLAN` | Bitcoin batch rows checked against the saved PSBT, with `total`, `fee` and `cap` in satoshis and the saved payment `state`. |
 | `evm-show NAME` | `balance` and `base_fee` in wei, `pending_nonce`, `genesis`, observation `height` and `hash`, and top-level `history` with `height`, `txid`, `sender`, nullable `recipient` and `wei`. |
 | `sol-show NAME` | `balance` in lamports, the balance `slot` (`null` for an older snapshot), observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
 | `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint`, `account` and the token balance `slot` (`null` for an older snapshot). Neither records token history. |
@@ -617,6 +618,18 @@ Arguments are the network, whole sat/vB, maximum fee in satoshis, P2WPKH input c
 Run `sync` first. Use a unique plan name, then `--rate` in sat/vB or `--blocks` with a confirmation target, a fee cap in satoshis and one or more `ADDRESS BTC` pairs. Preparation checks the saved tip and live outpoints. It reserves inputs and change before exporting the unsigned PSBT. It does not sign or broadcast. Use `--db public.db export-psbt order1` to recover the file or `--db public.db abandon order1` to release inputs. Abandonment cannot invalidate copies you already exported.
 
 Use `freeze NAME TXID:VOUT` or `unfreeze NAME TXID:VOUT` with `--db FILE`. Frozen coins stay visible in `utxos` but do not count toward spendable balance. To limit `prepare`, put `--only TXID:VOUT,TXID:VOUT` after the fee cap. Every listed coin must be available. The wallet can use a subset.
+
+For a batch, replace the address and amount pairs with `--batch payments.csv`. Use UTF-8 with LF or CRLF and the exact header `address,amount,reference`. Each of up to 128 payments gets its own line. The file must fit in 24 KiB. Do not quote fields or add blank lines. Use BTC with up to eight decimal places, without signs, spaces, exponents or extra leading zeros. Use a trailing comma for an empty reference. Otherwise use up to 64 printable ASCII characters without commas or double quotes.
+
+```sh
+printf 'address,amount,reference\n%s,0.001,invoice A\n%s,0.001,invoice B\n' "$ADDRESS" "$ADDRESS" > payments.csv
+./sigmoid-wallet --db public.db prepare savings --network regtest --port 18443 --cookie "$HOME/.bitcoin/regtest/.cookie" payroll --rate 2 1000 --batch payments.csv > unsigned.psbt
+./sigmoid-view --db public.db reconcile payroll
+```
+
+Equal amounts to the same address require distinct nonempty references. They are separate payments, in file order. Different amounts need no reference. One bad row rejects the file without reserving coins. References stay in the wallet database, not in the PSBT. Check every address and amount offline.
+
+Run `sync` before checking settlement. Both `sigmoid-wallet` and `sigmoid-view` accept `--db public.db reconcile payroll`. They return the same JSON or refuse a mismatch with the saved outputs, including change. Each row gives its file line (`row`, starting at 2), `reference`, `address`, `sats` and zero-based `output_index`.
 
 For a signing device, run `--db public.db export-device order1 > order1.psbt`. The command prints the saved PSBT v0 only when each input carries its full previous transaction, a matching witness UTXO and one key origin under the imported account, and each output with a key origin is change of that account. It prints the plan, each output with its amount, the change mark and the fee to stderr. Compare those lines with the device screen. The command uses no network and the file holds no secret.
 

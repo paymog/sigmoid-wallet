@@ -1,5 +1,6 @@
 import Base
 import ./plan.bend as Plan
+import ./reconcile.bend as Reconcile
 import ./outcome.bend as Outcome
 import ./preview-read.bend as Preview
 import ./review.bend as Review
@@ -57,7 +58,7 @@ def report(db: U32, command: String) -> IO(String):
       IO.pure(String, other)
 
 def plan_command(+command: String) -> Bool:
-  String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") || String.eq(command, "outcome")
+  String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") || String.eq(command, "outcome") || String.eq(command, "reconcile")
 
 def account_command(+command: String) -> Bool:
   String.eq(command, "addresses") || String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments") || String.eq(command, "evm-allowances")
@@ -80,7 +81,8 @@ def account(db: U32, name: String, command: String) -> IO(String):
 def select(plan: Bool, token: Bool, frozen: Bool, +db: U32, +command: String, values: List<&2, String>) -> IO(String):
   match plan token values:
     case True{} _ Con{+id, Nil{}}:
-      payment(String.eq(command, "review"), String.eq(command, "plan"), String.eq(command, "outcome"), db, id)
+      Bool.pick(Unit -> IO(String), String.eq(command, "reconcile"), _ => Reconcile.read(db, id),
+        _ => payment(String.eq(command, "review"), String.eq(command, "plan"), String.eq(command, "outcome"), db, id))(Unit{})
     case _ True{} Con{name, Nil{}}:
       account(db, name, command)
     case _ _ Con{+name, rest}:
@@ -138,7 +140,7 @@ def valid(args: List<&2, String>, arity: U32) -> Bool:
 
 def arity(+command: String) -> U32:
   account = String.eq(command, "addresses") || String.eq(command, "tokens") || String.eq(command, "plans") || String.eq(command, "payments") || String.eq(command, "evm-allowances")
-  single = account || String.eq(command, "outcome") || String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") ||
+  single = account || String.eq(command, "reconcile") || String.eq(command, "outcome") || String.eq(command, "plan") || String.eq(command, "preview") || String.eq(command, "review") ||
            String.eq(command, "balance") || String.eq(command, "history") || String.eq(command, "utxos") ||
            String.eq(command, "evm-show") || String.eq(command, "sol-show") || String.eq(command, "hyper-show")
   pair = String.eq(command, "status") || String.eq(command, "evm-token-show") || String.eq(command, "sol-token-show")

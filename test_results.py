@@ -181,7 +181,7 @@ class Results(unittest.TestCase):
                    'address.bend', 'amount.bend', 'amount-word.bend', 'amount-ratio.bend', 'bitcoin/address.bend',
                    'input.bend', 'policy.bend', 'decoding-json.bend'}
         for folder, modules in {
-            'wallet': 'account allowance allowances evidence fee keypath outcome payment replacement review review-btc settlement status',
+            'wallet': 'account allowance allowances batch evidence fee keypath ledger outcome payment reconcile replacement review review-btc settlement status',
             'bitcoin': 'bip32 psbt sighash',
             'btc': 'address funding intent policy spend',
             'evm': 'address asset deposit encode grant intent policy review token wire',
@@ -215,7 +215,7 @@ class Results(unittest.TestCase):
         doc = json.loads(proc.stdout, object_pairs_hook=unique, parse_float=reject, parse_constant=reject)
         self.assertEqual(doc, {'version': 1, 'ok': True, 'command': 'help', 'result': doc['result']})
         self.assertIn('sigmoid-view --db FILE', doc['result']['usage'])
-        self.assertCountEqual(doc['result']['commands'], ['list', 'addresses', 'plan', 'plans', 'payments', 'outcome', 'preview', 'review', 'balance', 'history', 'utxos', 'status',
+        self.assertCountEqual(doc['result']['commands'], ['list', 'addresses', 'plan', 'plans', 'payments', 'outcome', 'preview', 'review', 'reconcile', 'balance', 'history', 'utxos', 'status',
                               'evm-show', 'evm-token-show', 'evm-allowances', 'sol-show', 'sol-token-show', 'hyper-show', 'tokens'])
         self.assertEqual(self.db.read_bytes(), before)
 
