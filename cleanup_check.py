@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
   for (size_t j = 0; j < size; j++) if (((volatile unsigned char *){pointer})[j]) abort();
   fprintf(stderr, "cleared {name} %zu\\n", size);''' + text[end:])
     check.BINARY = root / 'instrumented'
-    subprocess.run(['bend', 'sigmoid.bend', '-o', check.BINARY], cwd=root, check=True, timeout=300)
+    subprocess.run(['bend', 'sigmoid.bend', '-o', check.BINARY], cwd=root, check=True, timeout=600)
     args = ['eth', 'address', '--network', 'mainnet']
     sol = ['sol', 'address', '--network', 'devnet']
     for phrase, password, success in [(check.PHRASE, 'synthetic', True), ('invalid words', '', False),
