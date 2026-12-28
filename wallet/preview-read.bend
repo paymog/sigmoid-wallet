@@ -96,9 +96,11 @@ def synced_tip(family: String, +tables: String, +db: U32, +profile: String, plan
     case _: IO.pure(String,"")
 
 def read(saved: Plan.Saved, +db: U32, +id: String) -> IO(String):
-  Plan.Saved{+family, profile, _, plan, _, _, +identity} = saved
+  Plan.Saved{+family, profile, _, +plan, _, _, +identity} = saved
+  I.Plan{_,_,_,_,text} = plan
   +evm = String.eq(family, "evm")
   do IO<String>:
+    R.require(Bool.not(evm && String.starts_with(text,"approve:")), "preview", "unsupported", "Balance previews are unavailable for allowance changes")
     +tables : String <- R.scalar(db, "preview", "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
     +tip : String <- synced_tip(family, tables, db, profile, plan)
     found : Bool <- Bool.pick(Unit -> IO(Bool), evm || String.eq(family,"solana"), _ => R.present(~(h => c => s => a => R.scalar(h,c,s,a)), db, "preview", "previews", "plan=?", [id]), _ => IO.pure(Bool,False{}))(Unit{})

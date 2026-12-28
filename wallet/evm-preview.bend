@@ -310,6 +310,7 @@ def run(file: String, +id: String, port: String) -> IO(Unit):
     sender : String <- ERC.contract(address)
     nonce : String <- Store.scalar(db, "SELECT nonce FROM evm_plans WHERE id=?", [id])
     +raw : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
+    Input.check(Bool.not(String.starts_with(raw,"approve:")), "Balance previews are unavailable for allowance changes")
     +token : Bool = String.starts_with(raw, "erc20:0x")
     Input.check(token || String.starts_with(raw, "0x"), "Invalid saved payment")
     +p : S.Payment <- Speed.decode(token, net, sender, raw)

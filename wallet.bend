@@ -47,7 +47,8 @@ import ./decoding.bend as Decode
 
 def usage() -> String:
   "Usage: sigmoid-wallet inspect <btc|eth|sol|hype> --network NETWORK ADDRESS\nsigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage() ++
-  "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason()
+  "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
+  "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities."
 
 def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
   match result:
@@ -170,7 +171,9 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
         case ["evm-sync", name, port, genesis, count]:
           EvmSync.run(file, name, port, genesis, count)
         case Con{"evm-token-prepare", rest}:
-          TokenPay.run(rest, file)
+          TokenPay.run(None{}, rest, file)
+        case ["evm-approve", name, port, plan, id, contract, spender, units, tip, cap, budget]:
+          TokenPay.run(Some{contract}, [name,port,plan,id,spender,units,tip,cap,budget], file)
         case Con{"hyper-deposit", rest}:
           EvmPay.deposit(rest, file)
         case Con{"evm-prepare", rest}:

@@ -184,7 +184,7 @@ class Results(unittest.TestCase):
             'wallet': 'account allowance allowances evidence fee keypath outcome payment replacement review review-btc settlement status',
             'bitcoin': 'bip32 psbt sighash',
             'btc': 'address funding intent policy spend',
-            'evm': 'address asset deposit encode intent policy review token wire',
+            'evm': 'address asset deposit encode grant intent policy review token wire',
             'hype': 'address amount intent policy',
             'sol': 'asset ata policy shape token wire',
             'spend': 'allow ceiling decision facts ledger quote rules second',

@@ -45,6 +45,7 @@
         "cpfp",
         "evm-allowance",
         "evm-allowances",
+        "evm-approve",
         "evm-cancel",
         "evm-prepare",
         "evm-preview",
@@ -298,6 +299,7 @@
       "operations": {
         "watch": "evm-token",
         "allowance": "evm-allowance",
+        "approve": "evm-approve",
         "saved-allowances": "evm-allowances",
         "sync": "evm-sync",
         "prepare": "evm-token-prepare",
@@ -319,7 +321,7 @@
       },
       "limits": [
         "Pin an independently trusted genesis hash. Only top-level native history is available.",
-        "The offline signer accepts transfers and exact approve:0x grants or revocations. The wallet prepares and submits only transfers. A successful call does not prove a token transfer.",
+        "Revoke a nonzero allowance before granting another. Check the observed amount after confirmation. Balance previews, speed-ups and cancellations are for transfers only.",
         "Allowances cover only the spenders you asked about. Sync does not refresh them.",
         "The shared ERC-20 submission tests use a local Ethereum Sepolia chain ID, not a live network.",
         "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."
@@ -364,6 +366,7 @@
       "operations": {
         "watch": "evm-token",
         "allowance": "evm-allowance",
+        "approve": "evm-approve",
         "saved-allowances": "evm-allowances",
         "sync": "evm-sync",
         "prepare": "evm-token-prepare",
@@ -385,7 +388,7 @@
       },
       "limits": [
         "Pin an independently trusted HyperEVM block. Only top-level native history is available.",
-        "The offline signer accepts transfers and exact approve:0x grants or revocations. The wallet prepares and submits only transfers. A successful call does not prove a token transfer.",
+        "Revoke a nonzero allowance before granting another. Check the observed amount after confirmation. Balance previews, speed-ups and cancellations are for transfers only.",
         "Allowances cover only the spenders you asked about. Sync does not refresh them.",
         "The shared ERC-20 submission tests use a local Ethereum Sepolia chain ID, not a live network.",
         "Spending rules require signer enrollment. Sync cannot recover the token registry. Add each asset again."

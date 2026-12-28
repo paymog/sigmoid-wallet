@@ -675,7 +675,7 @@ The last two numbers are the next unissued receive and change indices. Use saved
 
 For offline ERC-20 review and signing, prefix the unsigned type 2 hex with `erc20:`. Plain `0x` requests still require empty calldata. This format accepts only `transfer(address,uint256)` with zero native value and an empty access list. Check the chain ID, contract, recipient and integer base units. The signer cannot verify what the contract does.
 
-For an offline allowance, use `approve:0x02` followed by the hex RLP list with the token contract as destination, zero native value and an empty access list. Data must be exactly `095ea7b3`, 12 zero bytes, a nonzero 20-byte spender and a 32-byte unsigned big-endian amount. Use the same `eth` or `hype` review and sign commands. Zero revokes access. The signer refuses 2²⁵⁶ − 1. A grant lets the spender move tokens later. Before changing a nonzero allowance, revoke it, wait for confirmation and check the remaining allowance and balance. The spender may use the old allowance before the change confirms. The watch-only wallet does not prepare or submit these requests.
+For an offline allowance, use `approve:0x02` followed by the hex RLP list with the token contract as destination, zero native value and an empty access list. Data must be exactly `095ea7b3`, 12 zero bytes, a nonzero 20-byte spender and a 32-byte unsigned big-endian amount. Use the same `eth` or `hype` review and sign commands. Zero revokes access. The signer refuses 2²⁵⁶ − 1. A grant lets the spender move tokens later. Before changing a nonzero allowance, revoke it, wait for confirmation and check the remaining allowance and balance. The spender may use the old allowance before the change confirms.
 
 Use a loopback JSON-RPC endpoint. Set `PIN` to a trusted block hash from a source independent of that endpoint. The first sync pins it to the profile. Use the same hash on each sync.
 
@@ -758,9 +758,15 @@ After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refre
 
 Use `evm-allowance NAME PORT ID CONTRACT SPENDER` to check how many base units a spender may use from this profile. Give the saved token ID and full contract address, then a nonzero spender address. Ethereum reads at the synced block. HyperEVM reads at or after that block (`observation.lower_bound` is true). Sync again if the Ethereum head has moved.
 
-`sigmoid-wallet --db FILE evm-allowances NAME` and `sigmoid-view --db FILE evm-allowances NAME` return the same saved JSON without a node. `unlimited` means the amount is 2²⁵⁶ − 1. `stale` means the saved block hash differs from the latest account sync. Repeat the read to refresh that spender. The wallet knows only the spenders you asked about. It does not search past approvals, grant access or revoke it.
+`sigmoid-wallet --db FILE evm-allowances NAME` and `sigmoid-view --db FILE evm-allowances NAME` return the same saved JSON without a node. `unlimited` means the amount is 2²⁵⁶ − 1. `stale` means the saved block hash differs from the latest account sync. Repeat the read to refresh that spender. The wallet knows only the spenders you asked about. It does not search past approvals.
 
 Refresh the token after `evm-sync`. Ethereum requires the same block for both commands. HyperEVM uses the saved account block as the lower bound for the token read. Use `evm-token-prepare NAME PORT PLAN ASSET TO UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` with hex quantities. Take the output to the offline signer. Use `evm-submit` and `evm-status` as for native transfers. Simulation must return ABI `true` at preparation and before submission with the saved gas limit. A successful receipt confirms execution. Refresh balances to check the transfer.
+
+To grant or revoke access, refresh the account and token, then run `sigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET`. Give `UNITS` in **decimal base units** and the fees and budget in hex. Use `0` to revoke. The wallet refuses unlimited grants, a zero spender and an unchanged amount. To replace a nonzero amount, revoke first, verify zero, then refresh and prepare a new grant.
+
+Take `result.payload` from the JSON response to the offline signer. Check the contract, spender and amount. Submit the signed bytes with `evm-submit PLAN PORT`. If the allowance has changed or the simulation does not return exactly `true`, the wallet refuses to send. The spender can still use the old allowance before the transaction lands.
+
+Run `evm-status PLAN PORT` and check the allowance separately from the receipt. `sigmoid-view --db FILE outcome PLAN` and `payments NAME` show the last check in `allowance`. Only `status: "set"` means the transaction succeeded and the observed amount matched the target. A later spend can change it again. Use the command line for allowance changes. Balance previews, speed-ups and cancellations are unavailable for them.
 
 ## Solana payments
 

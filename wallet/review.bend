@@ -12,6 +12,8 @@ import ../decoding.bend as D
 import ../evm/policy.bend as E
 import ../evm/intent.bend as Eth
 import ../evm/token.bend as T
+import ../evm/grant.bend as Grant
+import ../amount.bend as Amount
 import ../evm/deposit.bend as Deposit
 import ../sol/policy.bend as S
 import ../sol/message.bend as M
@@ -99,14 +101,26 @@ def native(accepted: E.Accepted<Eth.Plan>, limit: Maybe<&2, Word(256n)>) -> Stri
   label = Bool.pick(String, E.deposit(plan), "HyperCore deposit address and amount precision", "Network and gas price")
   facts(limit, f, Bitcoin.native("18"), Bitcoin.signed(label))
 
-def evm(token: Bool, +db: U32, profile: String, +name: String, net: Eth.Network, signer: String, raw: D.Octets) -> IO(String):
-  match token:
-    case True{}:
+def allowance(accepted: E.Accepted<T.Payment>, +db: U32, profile: String, +name: String) -> IO(String):
+  E.Accepted{T.Payment{_,_,_,_,_,contract,spender,units},_,_,_,F.Facts{_,_,_,_,_,fee}} = accepted
+  do IO<String>:
+    asset : String <- tracked(db,profile,"0x" ++ D.hex_encode(contract),False{},name)
+    limit : Maybe<&2,Word(256n)> <- saved_cap(db,name,False{})
+    grant : String = ",\"allowance\":{\"asset\":" ++ asset ++ ",\"spender\":" ++ R.quote("0x" ++ D.hex_encode(spender)) ++ ",\"target\":" ++ R.quote(Amount.decimal(units)) ++ "}"
+    return grant ++ details(limit,fee,"",Bitcoin.signed("Allowance, spender, contract and gas price"))
+
+def evm(grant: Bool, token: Bool, +db: U32, profile: String, +name: String, net: Eth.Network, signer: String, raw: D.Octets) -> IO(String):
+  match grant token:
+    case True{} _:
+      do IO<String>:
+        accepted : E.Accepted<T.Payment> <- accept(E.Accepted<T.Payment>,Grant.decide(raw,net,signer))
+        allowance(accepted,db,profile,name)
+    case False{} True{}:
       do IO<String>:
         accepted : E.Accepted<T.Payment> <- accept(E.Accepted<T.Payment>, E.decide_token(raw, net, signer))
         limit : Maybe<&2, Word(256n)> <- saved_cap(db, name, False{})
         erc20(accepted, db, profile, name, limit)
-    case False{}:
+    case False{} False{}:
       do IO<String>:
         accepted : E.Accepted<Eth.Plan> <- accept(E.Accepted<Eth.Plan>, E.decide(raw, net, signer, Deposit.scale()))
         limit : Maybe<&2, Word(256n)> <- saved_cap(db, name, False{})
@@ -163,12 +177,14 @@ def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: 
     case _ _ True{}:
       I.Plan{+chain, +network, signer, name, +text} = plan
       +token = String.starts_with(text, "erc20:0x")
+      +grant = String.starts_with(text, "approve:0x")
       net = evm_network(chain, network)
       do IO<String>:
-        R.require(token || String.starts_with(text, "0x"), "review", "storage", "Invalid saved EVM payment")
-        R.require(Nat.is_le(String.length(text), Bool.pick(Nat, token, 390n, 354n)), "review", "storage", "Oversize EVM request")
-        raw : D.Octets <- Bitcoin.required(D.Octets, D.hex(String.drop(text, Bool.pick(Nat, token, 8n, 2n))), "Invalid transaction hex")
-        evm(token, db, profile, name, net, signer, raw)
+        R.require(grant || token || String.starts_with(text, "0x"), "review", "storage", "Invalid saved EVM payment")
+        R.require(Nat.is_le(String.length(text), Bool.pick(Nat, grant, 392n, Bool.pick(Nat, token, 390n, 354n))), "review", "storage", "Oversize EVM request")
+        offset : Nat = Bool.pick(Nat,grant,10n,Bool.pick(Nat,token,8n,2n))
+        raw : D.Octets <- Bitcoin.required(D.Octets, D.hex(String.drop(text, offset)), "Invalid transaction hex")
+        evm(grant, token, db, profile, name, net, signer, raw)
     case _ _ _:
       I.Plan{_, network, signer, name, text} = plan
       do IO<String>:
