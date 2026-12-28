@@ -1,5 +1,8 @@
 import Base
 import ./evm-speed.bend as S
+import ./change.bend as C
+import ./change-proof.bend as Change
+import ../evm/grant.bend as G
 import ./evm-budget.bend as B
 import ./evm-budget-proof.bend as P
 import ../evm/intent.bend as I
@@ -8,23 +11,33 @@ import ../evm/encode.bend as Encode
 import ../evm/wire.bend as Wire
 import bend-mathlib@0.8.0.0/nat.bend as N
 
-def same(p: S.Payment, result: S.Payment, tip: I.Octets, price: I.Octets) -> Type:
+def same(p: S.Payment, result: S.Payment, tip: I.Octets, price: I.Octets, +bytes: I.Octets) -> Type:
   match p:
     case S.Native{s, I.Transfer{chain, nonce, _, _, gas, to, value}}:
       {result == S.Native{s, I.Transfer{chain, nonce, tip, price, gas, to, value}} : S.Payment}
-    case S.Token{s, T.Payment{net, nonce, _, _, gas, contract, to, units}}:
-      {result == S.Token{s, T.Payment{net, nonce, tip, price, gas, contract, to, units}} : S.Payment}
+    case S.Token{s, T.Payment{net, nonce, _, _, gas, contract, to, units}, False{}}:
+      {result == S.Token{s, T.Payment{net, nonce, tip, price, gas, contract, to, units}, False{}} : S.Payment}
+    case S.Token{s, T.Payment{+net, nonce, _, _, gas, contract, spender, units}, True{}}:
+      +q : T.Payment = T.Payment{net, nonce, tip, price, gas, contract, spender, units}
+      {result == S.Token{s, q, True{}} : S.Payment} &
+      (({C.encode(q) == Done{bytes} : I.Parse(I.Octets)} ->
+        {bytes == G.raw(q) : I.Octets} & {G.prepare(bytes,net) == Done{q} : I.Parse(T.Payment)}) &
+       ({G.prepare(G.raw(q),net) == Done{q} : I.Parse(T.Payment)} -> {C.encode(q) == Done{G.raw(q)} : I.Parse(I.Octets)}))
 
+# Re-estimating gas changes the request; bumping 255 to 281 changes the encoded length.
 law preserve:
   for +p: S.Payment
   for +tip: I.Octets
   for +price: I.Octets
-  same(p, S.reprice(p, tip, price), tip, price)
+  for bytes: I.Octets
+  same(p, S.reprice(p, tip, price), tip, price, bytes)
 
-def preserve(p, tip, price):
+def preserve(p, tip, price, bytes):
   match p:
     case S.Native{_, I.Transfer{_, _, _, _, _, _, _}}: {==}
-    case S.Token{_, T.Payment{_, _, _, _, _, _, _, _}}: {==}
+    case S.Token{_, T.Payment{_, _, _, _, _, _, _, _}, False{}}: {==}
+    case S.Token{_, T.Payment{net, nonce, _, _, gas, contract, spender, units}, True{}}:
+      ({==}, Change.signer_roundtrip(T.Payment{net, nonce, tip, price, gas, contract, spender, units}, bytes))
 
 law cancel_fields:
   for +net: I.Network

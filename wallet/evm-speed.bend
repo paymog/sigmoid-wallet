@@ -5,14 +5,14 @@ import ../evm/token.bend as T
 
 type Payment is Data:
   Native{sender: String, transfer: I.Transfer}
-  Token{sender: String, payment: T.Payment}
+  Token{sender: String, payment: T.Payment, approval: Bool}
 
 def reprice(p: Payment, tip: I.Octets, price: I.Octets) -> Payment:
   match p:
     case Native{s, I.Transfer{chain, nonce, _, _, gas, to, value}}:
       Native{s, I.Transfer{chain, nonce, tip, price, gas, to, value}}
-    case Token{s, T.Payment{net, nonce, _, _, gas, contract, to, units}}:
-      Token{s, T.Payment{net, nonce, tip, price, gas, contract, to, units}}
+    case Token{s, T.Payment{net, nonce, _, _, gas, contract, to, units}, approval}:
+      Token{s, T.Payment{net, nonce, tip, price, gas, contract, to, units}, approval}
 
 def cancel(net: I.Network, sender: I.Octets, nonce: I.Octets, tip: I.Octets, price: I.Octets, gas: I.Octets) -> I.Transfer:
   I.Transfer{I.chain(net), nonce, tip, price, gas, sender, []}
@@ -23,7 +23,7 @@ type Fees is Data:
 def fees(p: Payment) -> Fees:
   match p:
     case Native{_, I.Transfer{_, _, tip, price, _, _, _}}: Fees{tip, price}
-    case Token{_, T.Payment{_, _, tip, price, _, _, _, _}}: Fees{tip, price}
+    case Token{_, T.Payment{_, _, tip, price, _, _, _, _}, _}: Fees{tip, price}
 
 # The carry is the signed debt plus nine, so a funded column never underflows.
 def fits(n: Nat, +old: I.Octets, +new: I.Octets, carry: Nat) -> Bool:

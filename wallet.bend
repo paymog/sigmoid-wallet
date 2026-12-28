@@ -48,7 +48,9 @@ import ./decoding.bend as Decode
 def usage() -> String:
   "Usage: sigmoid-wallet inspect <btc|eth|sol|hype> --network NETWORK ADDRESS\nsigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage() ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
-  "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities."
+  "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities." ++
+  "\nsigmoid-wallet --db FILE evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET" ++
+  "\nsigmoid-wallet --db FILE evm-cancel ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nBoth commands support pending allowance changes. Balance previews do not."
 
 def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
   match result:

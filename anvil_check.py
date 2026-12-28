@@ -732,8 +732,6 @@ class Anvil(Node):
         result = json.loads(view(*self.args, 'outcome', plan).stdout)['result']
         rows = json.loads(view(*self.args, 'payments', 'alice').stdout)['result']['rows']
         self.assertIn(result, rows)
-        self.assertNotIn('speed_up', result['actions'])
-        self.assertNotIn('cancel', result['actions'])
         return result
 
     def sign_change(self, plan, units, chain='eth', net='sepolia'):
@@ -765,6 +763,9 @@ class Anvil(Node):
         txid = '0x' + keccak(bytes.fromhex(signed.decode().strip()[2:])).hex()
         self.assertIn(txid.encode(), sent.stdout)
         self.assertIsNone(self.approval_result(plan)['allowance']['status'])
+        self.mine_change(plan, txid, target, expected)
+
+    def mine_change(self, plan, txid, target, expected):
         self.rpc('evm_mine')
         receipt = self.rpc('eth_getTransactionReceipt', txid)
         self.assertEqual(receipt['status'], '0x1')
@@ -777,10 +778,87 @@ class Anvil(Node):
         self.assertEqual(result['allowance']['status'], verdict)
         self.assertEqual(result['allowance']['observed'], str(expected))
         self.assertEqual(result['allowance']['block'], receipt['blockHash'])
-        data = keccak(text='allowance(address,address)')[:4] + encode(['address', 'address'], [ETH, self.approve(plan, target)[6]])
-        actual = int(self.rpc('eth_call', {'to': TO, 'data': '0x' + data.hex()}, 'latest'), 16)
-        self.assertEqual(actual, expected)
-        self.assertEqual(self.allowances()[0]['amount'], str(actual))
+        self.assertEqual(self.live_allowance(), expected)
+        self.assertEqual(self.allowances()[0]['amount'], str(expected))
+
+    def live_allowance(self):
+        data = keccak(text='allowance(address,address)')[:4] + encode(['address', 'address'], [ETH, self.approve('grant', 0)[6]])
+        return int(self.rpc('eth_call', {'to': TO, 'data': '0x' + data.hex()}, 'latest'), 16)
+
+    def pending_change(self, plan, units):
+        signed = self.sign_change(plan, units)
+        sent = self.submit(signed, plan=plan)
+        self.assertIn(b' submitted', sent.stdout, sent.stderr)
+        self.assertEqual(self.approval_result(plan)['actions'], ['speed_up', 'cancel'])
+        return signed
+
+    def bump_change(self, plan, name, multiplier):
+        tip, price = multiplier * TIP, multiplier * CAP
+        payload = self.ok('evm-speed-up', plan, self.port, name, hex(tip), hex(price), hex(price * 100000))
+        fields = rlp.decode(bytes.fromhex(self.plan(plan)['payload'][12:]))
+        fields[2:4] = [tip, price]
+        self.assertEqual(payload.strip(), b'approve:0x02' + rlp.encode(fields).hex().encode())
+        self.assertEqual(self.approval_result(name)['allowance'], self.approval_result(plan)['allowance'])
+        self.refused('evm-preview', name, self.port)
+        signed = invoke(['eth', 'sign', '--network', 'sepolia'], payload)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        sent = self.submit(signed.stdout, plan=name)
+        self.assertIn(b' submitted', sent.stdout, sent.stderr)
+        return sent.stdout.split()[0].decode()
+
+    def test_approval_speed_up(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.approval_token()
+        self.pending_change('grant', VALUE)
+        cmd = ('evm-speed-up', 'grant', self.port, 'fast')
+        self.assertIn(b'10%', self.refused(*cmd, hex(TIP * 11 // 10 - 1), hex(2 * CAP), hex(200000 * CAP)))
+        self.assertIn(b'budget', self.refused(*cmd, hex(2 * TIP), hex(2 * CAP), hex(200000 * CAP - 1)))
+        self.bump_change('grant', 'fast', 2)
+        self.assertIn(b'10%', self.refused(*cmd[:3], 'again', hex(2 * TIP), hex(2 * CAP), hex(200000 * CAP)))
+        txid = self.bump_change('grant', 'again', 3)
+        self.mine_change('again', txid, VALUE, VALUE)
+        self.assertIn(b'plan again; allowance set', self.ok('evm-status', 'grant', self.port))
+        for name in ('grant', 'fast'):
+            result = self.approval_result(name)
+            self.assertIsNone(result['allowance']['status'])
+            self.assertEqual(result['actions'], [])
+        for action in ('evm-cancel', 'evm-speed-up'):
+            self.assertIn(b'Stale nonce', self.refused(action, 'grant', self.port, 'late', hex(TIP*4), hex(CAP*4), hex(CAP*400000)))
+        self.approval_token()
+        self.pending_change('revoke', 0)
+        txid = self.bump_change('revoke', 'urgent', 2)
+        self.mine_change('urgent', txid, 0, 0)
+
+    def test_approval_original_wins(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.approval_token()
+        signed = self.pending_change('grant', VALUE)
+        self.bump_change('grant', 'fast', 2)
+        self.rpc('anvil_dropAllTransactions')
+        txid = self.rpc('eth_sendRawTransaction', signed.decode().strip())
+        self.mine_change('grant', txid, VALUE, VALUE)
+        self.assertIn(b'plan grant; allowance set', self.ok('evm-status', 'fast', self.port))
+        self.assertIsNone(self.approval_result('fast')['allowance']['status'])
+
+    def test_approval_cancellation(self):
+        self.start('eth', 'sepolia', 11155111)
+        self.approval_token()
+        self.pending_change('grant', VALUE)
+        self.assertEqual(self.live_allowance(), 0)
+        payload = self.ok('evm-cancel', 'grant', self.port, 'stop', hex(2 * TIP), hex(2 * CAP), hex(CAP * 42000))
+        self.assertEqual(payload.strip(), b'0x02' + rlp.encode([11155111, 0, 2 * TIP, 2 * CAP, 21000,
+                                                              bytes.fromhex(ETH[2:]), 0, b'', []]).hex().encode())
+        signed = invoke(['eth', 'sign', '--network', 'sepolia'], payload)
+        sent = self.submit(signed.stdout, plan='stop')
+        self.assertIn(b' submitted', sent.stdout, sent.stderr)
+        self.rpc('evm_mine')
+        status = self.ok('evm-status', 'grant', self.port)
+        self.assertIn(b'confirmed at', status)
+        self.assertIn(b'plan stop', status)
+        self.assertNotIn(b'allowance', status)
+        self.assertNotIn('allowance', self.approval_result('stop'))
+        self.assertIsNone(self.approval_result('grant')['allowance']['status'])
+        self.assertEqual(self.live_allowance(), 0)
 
     def test_approval_changes(self):
         self.start('eth', 'sepolia', 11155111)
@@ -798,11 +876,16 @@ class Anvil(Node):
         signed = self.sign_change('grant', VALUE)
         self.assertIn(b'reserved', self.refused(*self.approve('other', 1)))
         self.refused('evm-preview', 'grant', self.port)
-        for action in ('evm-cancel', 'evm-speed-up'):
-            self.assertIn(b'allowance', self.refused(action, 'grant', self.port, 'new', hex(TIP*2), hex(CAP*2), hex(CAP*200000)))
+        bump = ('evm-speed-up', 'grant', self.port, 'new', hex(TIP*2), hex(CAP*2), hex(CAP*200000))
+        slot = '0x' + keccak(encode(['address', 'address'], [ETH, self.approve('grant', VALUE)[6]])).hex()
+        self.rpc('anvil_setStorageAt', TO, slot, f'0x{VALUE-1:064x}')
+        self.rpc('evm_mine')
+        self.assertIn(b'allowance changed', self.refused(*bump))
+        self.rpc('anvil_setStorageAt', TO, slot, f'0x{0:064x}')
         altered = signed.replace(f'{VALUE:064x}'.encode(), f'{VALUE+1:064x}'.encode())
         self.assertNotEqual(self.submit(altered, plan='grant').returncode, 0)
         self.approval_token('false')
+        self.assertIn(b'did not return true', self.refused(*bump))
         self.assertIn(b'did not return true', self.submit(signed, plan='grant').stderr)
         self.approval_token()
         self.confirm_change('grant', signed, VALUE, VALUE)
@@ -810,10 +893,10 @@ class Anvil(Node):
         self.assertIn(b'Revoke', self.refused(*self.approve('next', 1)))
         self.assertIn(b'already', self.refused(*self.approve('next', VALUE)))
         revoke = self.sign_change('revoke', 0)
-        slot = '0x' + keccak(encode(['address', 'address'], [ETH, self.approve('revoke', 0)[6]])).hex()
         self.rpc('anvil_setStorageAt', TO, slot, f'0x{VALUE-1:064x}')
         self.rpc('evm_mine')
         self.assertIn(b'allowance changed', self.submit(revoke, plan='revoke').stderr)
+        self.assertIn(b'allowance changed', self.refused(bump[0], 'revoke', *bump[2:]))
         self.rpc('anvil_setStorageAt', TO, slot, f'0x{VALUE:064x}')
         self.rpc('evm_mine')
         self.confirm_change('revoke', revoke, 0, 0)

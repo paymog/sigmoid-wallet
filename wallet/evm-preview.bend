@@ -32,7 +32,7 @@ def watches(p: S.Payment, db: U32, id: String) -> IO(List<&2, Watch>):
   match p:
     case S.Native{sender, I.Transfer{_, _, _, _, _, to, _}}:
       IO.pure(List<&2, Watch>, targets(sender, "0x" ++ D.hex_encode(to), "", "18"))
-    case S.Token{+sender, T.Payment{_, _, _, _, _, contract, to, _}}:
+    case S.Token{+sender, T.Payment{_, _, _, _, _, contract, to, _}, _}:
       do IO<List<&2, Watch>>:
         scale : String <- Store.scalar(db, "SELECT CASE scale WHEN '-' THEN 'null' ELSE scale END FROM token_plans WHERE plan=? AND (scale='-' OR (CAST(scale AS INTEGER) BETWEEN 0 AND 255 AND printf('%d',scale)=scale))", [id])
         return Watch{sender, "sender", "", "18"} <> targets(sender, "0x" ++ D.hex_encode(to), "0x" ++ D.hex_encode(contract), scale)
@@ -80,7 +80,7 @@ def call(sender: String, nonce: I.Octets, gas: I.Octets, to: I.Octets, value: I.
 def payment(p: S.Payment) -> Json.Val:
   match p:
     case S.Native{sender, I.Transfer{_, nonce, _, _, gas, to, value}}: call(sender, nonce, gas, to, value, [])
-    case S.Token{sender, T.Payment{_, nonce, _, _, gas, contract, to, units}}: call(sender, nonce, gas, contract, [], T.calldata(to, units))
+    case S.Token{sender, T.Payment{_, nonce, _, _, gas, contract, to, units}, _}: call(sender, nonce, gas, contract, [], T.calldata(to, units))
 
 def request(+xs: List<&2, Watch>, p: S.Payment) -> Json.Val:
   calls = List.append(&1, Json.Val, probes(xs), payment(p) <> probes(xs))
@@ -311,9 +311,8 @@ def run(file: String, +id: String, port: String) -> IO(Unit):
     nonce : String <- Store.scalar(db, "SELECT nonce FROM evm_plans WHERE id=?", [id])
     +raw : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
     Input.check(Bool.not(String.starts_with(raw,"approve:")), "Balance previews are unavailable for allowance changes")
-    +token : Bool = String.starts_with(raw, "erc20:0x")
-    Input.check(token || String.starts_with(raw, "0x"), "Invalid saved payment")
-    +p : S.Payment <- Speed.decode(token, net, sender, raw)
+    token : Bool = String.starts_with(raw, "erc20:0x")
+    +p : S.Payment <- Speed.decode(net, sender, raw)
     gas : Nat <- Speed.gas(p, nonce)
     xs : List<&2, Watch> <- watches(p, db, id)
     root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [id])
