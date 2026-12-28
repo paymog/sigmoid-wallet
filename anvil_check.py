@@ -11,8 +11,9 @@ import tempfile
 import time
 import unittest
 import uniswap as uni
+import vault
 
-from eth_abi import encode
+from eth_abi import decode, encode
 from eth_account import Account
 import rlp
 
@@ -585,6 +586,185 @@ class Anvil(Node):
             self.assertNotIn('output received', status)
             if expire:
                 self.assertTrue(self.rpc('evm_revert', snapshot))
+
+    def vault_args(self, amount=None, port=None, address=uni.B, asset=uni.A):
+        args = ('evm-vault', 'alice', port or self.port, address, asset)
+        return args if amount is None else (*args, str(amount))
+
+    def vault_read(self, amount, supply, assets, balance, rate=(1, 1), fee=0, cap=10**24):
+        block = self.rpc('eth_getBlockByNumber', 'latest', False)
+        tag = dict(blockHash=block['hash'], requireCanonical=True)
+        seen = []
+
+        def record(method, *args):
+            if method in ('eth_call', 'eth_getCode'):
+                seen.append((method, *args))
+            return dict(result=self.rpc(method, *args))
+
+        with sqlite3.connect(self.args[1]) as db:
+            before = list(db.iterdump())
+            with proxy(record) as port:
+                lines = self.ok(*self.vault_args(amount, port)).decode().splitlines()
+            self.assertEqual(list(db.iterdump()), before)
+        self.assertIn(block['hash'], '\n'.join(lines))
+        expected = [('eth_getCode', address, tag) for address in (uni.A, uni.B)]
+
+        def check(label, signature, value, address=uni.B, args=(), kind='uint256'):
+            types = signature.split('(')[1][:-1].split(',') if args else []
+            tx = dict(to=address, data=uni.call(signature, types, *args))
+            expected.append(('eth_call', tx, tag))
+            raw = self.rpc('eth_call', tx, block['number'])
+            self.assertEqual(decode([kind], bytes.fromhex(raw[2:]))[0], value)
+            self.assertIn(f'{label}: {value}', lines)
+
+        check('Asset', 'asset()', uni.A, kind='address')
+        check('Share decimals', 'decimals()', 8)
+        check('Asset decimals', 'decimals()', 6, uni.A)
+        check('Total shares', 'totalSupply()', supply)
+        check('Total assets', 'totalAssets()', assets)
+        check('Your shares', 'balanceOf(address)', supply, args=(ETH,))
+        check('Your assets', 'balanceOf(address)', balance, uni.A, (ETH,))
+        check('Deposit limit in assets', 'maxDeposit(address)', cap, args=(ETH,))
+        check('Redemption limit in shares', 'maxRedeem(address)', supply, args=(ETH,))
+        a, s = rate
+        gross = supply * a // s
+        net = gross * (10000 - fee) // 10000
+        check('Fee-free assets', 'convertToAssets(uint256)', gross, args=(supply,))
+        check('Assets you would receive now', 'previewRedeem(uint256)', net, args=(supply,))
+        self.assertIn(f'Estimated fee in assets: {gross-net}', lines)
+        if amount is not None:
+            gross = amount * s // a
+            net = gross * (10000 - fee) // 10000
+            check('Fee-free shares', 'convertToShares(uint256)', gross, args=(amount,))
+            check('Shares you would receive now', 'previewDeposit(uint256)', net, args=(amount,))
+            self.assertIn(f'Estimated fee in shares: {gross-net}', lines)
+        self.assertCountEqual(seen, expected)
+        for text in ('not a guarantee', 'round down', 'rate, fees or code', uni.B, ETH.lower()):
+            self.assertIn(text, '\n'.join(lines))
+
+    def test_vault(self):
+        self.start('eth', 'mainnet', 1)
+        vault.install(self.rpc, ETH)
+        initial = 10**26
+        self.vault_read(None, 0, 0, initial)
+        self.vault_read(0, 0, 0, initial)
+        self.rpc('anvil_impersonateAccount', ETH)
+
+        def send(to, data, status='0x1'):
+            tx = self.rpc('eth_sendTransaction', {'from': ETH, 'to': to, 'data': data, 'gas': hex(500000)})
+            self.rpc('evm_mine')
+            self.assertEqual(self.rpc('eth_getTransactionReceipt', tx)['status'], status)
+
+        send(uni.A, uni.call('approve(address,uint256)', ['address', 'uint256'], uni.B, 101))
+        deposit = vault.deposit(ETH, 101)
+        self.assertEqual(deposit[:10], '0x6e553f65')
+        send(uni.B, deposit)
+        for a, s in [(3, 2), (2, 3)]:
+            vault.configure(self.rpc, a, s, cap=500)
+            for amount in [a - 1, a, a + 1]:
+                self.vault_read(amount, 101, 101, initial - 101, (a, s), cap=500)
+        for s in (100, 101, 102):
+            vault.configure(self.rpc, 1, s)
+            self.vault_read(None, 101, 101, initial - 101, (1, s))
+        vault.configure(self.rpc, 2, 3, fee=500, cap=500)
+        self.vault_read(500, 101, 101, initial - 101, (2, 3), 500, 500)
+        redeem = vault.redeem(ETH, 101)
+        self.assertEqual(redeem[:10], '0xba087652')
+        vault.configure(self.rpc, paused=True)
+        send(uni.B, redeem, '0x0')
+        vault.configure(self.rpc)
+        send(uni.B, redeem)
+        self.vault_read(None, 0, 0, initial)
+
+    def test_vault_refusals(self):
+        self.start('eth', 'sepolia', 11155111)
+        vault.install(self.rpc, ETH)
+        self.rpc('anvil_setCode', TO, uni.token(6))
+        vault.configure(self.rpc, cap=5)
+        self.assertIn(b'Wrong vault asset', self.refused(*self.vault_args(asset=TO)))
+        for change in [dict(asset=ETH), dict(address=ETH)]:
+            self.assertIn(b'No contract code', self.refused(*self.vault_args(**change)))
+        for amount in [6, -1, '01', 2**256]:
+            self.refused(*self.vault_args(amount))
+
+        def changed(method, *args):
+            result = self.rpc(method, *args)
+            if method == 'eth_call' and args[0]['data'].startswith('0xef8b30f7'):
+                self.rpc('evm_mine')
+            return dict(result=result)
+
+        with proxy(changed) as port:
+            self.assertIn(b'block changed', self.refused(*self.vault_args(1, port)))
+
+        def stale(method, *args):
+            result = self.rpc(method, *args)
+            if method == 'eth_getBlockByNumber' and args[0] == 'latest':
+                result['timestamp'] = hex(int(time.time()) - 301)
+            return dict(result=result)
+
+        with proxy(stale) as port:
+            self.assertIn(b'Stale', self.refused(*self.vault_args(port=port)))
+
+    def test_vault_methods(self):
+        self.start('eth', 'mainnet', 1)
+        vault.install(self.rpc, ETH)
+        overrides = {}
+
+        def reply(method, *args):
+            if method == 'eth_call':
+                selector = args[0]['data'][:10]
+                if selector in overrides:
+                    return overrides[selector]
+            return dict(result=self.rpc(method, *args))
+
+        # Remove previewRedeem from the dispatch table so the call reverts on chain.
+        self.rpc('anvil_setCode', uni.B, vault.code().replace('634cdad506', '63ffffffff'))
+        self.rpc('evm_mine')
+        self.assertIn(b'unsupported (previewRedeem)', self.ok(*self.vault_args()))
+        vault.install(self.rpc, ETH)
+        with proxy(reply) as port:
+            overrides.update({'0xef8b30f7': dict(result='0x01'), '0x313ce567': dict(result=f'0x{256:064x}'),
+                              '0x18160ddd': dict(result='0x' + '00' * 33), '0x01e1d114': dict(result=None)})
+            out = self.ok(*self.vault_args(1, port))
+            for method in [b'previewDeposit', b'decimals', b'totalSupply', b'totalAssets']:
+                self.assertIn(b'unsupported (' + method + b')', out)
+            self.assertNotIn(b'Estimated fee in shares', out)
+            overrides.clear()
+            high = 2**256 - 1
+            overrides['0x4cdad506'] = dict(result=f'0x{high:064x}')
+            overrides['0xc6e6f592'] = dict(result=f'0x{high:064x}')
+            out = self.ok(*self.vault_args(0, port))
+            self.assertIn(f'Preview exceeds conversion by {high} assets'.encode(), out)
+            self.assertNotIn(b'Estimated fee in assets', out)
+            self.assertIn(f'Estimated fee in shares: {high}'.encode(), out)
+            overrides['0xd905777e'] = dict(result='0x')
+            overrides['0x07a2d13a'] = dict(result='0x' + 'z' * 64)
+            out = self.ok(*self.vault_args(port=port))
+            self.assertIn(b'unsupported (maxRedeem)', out)
+            self.assertIn(b'unsupported (convertToAssets)', out)
+            self.assertNotIn(b'Estimated fee', out)
+            overrides['0x402d267d'] = dict(result='0x')
+            self.assertIn(b'unsupported (maxDeposit)', self.refused(*self.vault_args(1, port)))
+            overrides['0x38d52e0f'] = dict(result='0x01')
+            self.assertIn(b'unsupported (asset)', self.refused(*self.vault_args(port=port)))
+
+    def test_vault_base(self):
+        self.base()
+        vault.install(self.rpc, ETH)
+        self.assertIn(b'base:mainnet', self.ok(*self.vault_args(1)))
+
+    def test_vault_hyper(self):
+        self.start('hype', 'testnet', 998)
+        vault.install(self.rpc, ETH)
+        self.vault_read(1, 0, 0, 10**26)
+
+        def latest_only(method, *args):
+            if method == 'eth_getCode' and isinstance(args[1], dict):
+                return dict(error={'code': -32602, 'message': 'latest only'})
+            return dict(result=self.rpc(method, *args))
+
+        with proxy(latest_only) as port:
+            self.refused(*self.vault_args(port=port))
 
     def test_swap_quote(self):
         self.start('eth', 'mainnet', 1)

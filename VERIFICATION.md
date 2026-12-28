@@ -168,6 +168,10 @@ Run `sigmoid CHAIN review --network NETWORK` before `sigmoid CHAIN sign --networ
 
 **P** [ERC-20 allowance requests](wallet/allowance-proof.bend): for two 40-digit addresses, the call has the standard selector and length, and the two ABI slots recover both addresses. A record is current if and only if its domain, genesis or anchor, contract, owner and block hash match the account and token.
 
+**P** [Vault differences](wallet/delta-proof.bend): `reconstruct` applies to every pair of 256-bit words. Starting at the preview, adding the gain or subtracting the loss gives the fee-free conversion exactly. The difference is zero exactly when the two agree.
+
+**T** [Vault reads](anvil_check.py): a local ERC-4626 fixture, independent ABI calls and integer arithmetic check balances, conversions, rounding, fee estimates and limits. Tests cover unsupported methods, a higher preview, wrong assets, missing code, stale or changing blocks and nodes without pinned reads. **A** The node reports canonical state honestly, the clock is accurate and the vault follows ERC-4626. Neither code presence nor a preview guarantees future behavior.
+
 **P** [Swap minimum](wallet/swap-floor-proof.bend): for every input word and 0 to 500 basis points, `minimum_exact` rules out overflow and gives the least whole output that meets the slippage bound. It never exceeds the quote. A positive quote requires positive output.
 
 **T** [Uniswap v3 quotes](anvil_check.py): the wallet calls the factory and QuoterV2 at one block. Independent ABI encoding, Python integers, saved rows and real router swaps on Anvil check both directions. **A** The local node reports the chain, contract code, token behavior and price honestly. The clock is accurate. Code presence does not prove contract identity. The quote is not an independent price check.

@@ -39,6 +39,10 @@ def token(decimals):
         'transfer(address,uint256)': transfer + yes,
         'transferFrom(address,address,uint256)': spend + move + yes,
     }
+    return dispatch_code(methods)
+
+
+def dispatch_code(methods):
     dispatch = '60003560e01c'
     body = '60006000fd'
     for signature, code in methods.items():
