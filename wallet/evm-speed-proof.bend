@@ -8,12 +8,16 @@ import ./evm-budget-proof.bend as P
 import ../evm/intent.bend as I
 import ../evm/token.bend as T
 import ../evm/swap.bend as X
+import ../evm/vault.bend as V
+import ./vault-plan.bend as Plan
 import ../evm/encode.bend as Encode
 import ../evm/wire.bend as Wire
 import bend-mathlib@0.8.0.0/nat.bend as N
 
 def same(p: S.Payment, result: S.Payment, tip: I.Octets, price: I.Octets, +bytes: I.Octets) -> Type:
   match p:
+    case S.Vault{s, pins, V.Terms{n, _, _, g, r, x}}:
+      {result == S.Vault{s, pins, V.Terms{n, tip, price, g, r, x}} : S.Payment}
     case S.Swap{s, owner, X.Terms{n, _, _, g, a, b, f, d, x, y}}:
       {result == S.Swap{s, owner, X.Terms{n, tip, price, g, a, b, f, d, x, y}} : S.Payment}
     case S.Native{s, I.Transfer{chain, nonce, _, _, gas, to, value}}:
@@ -37,6 +41,7 @@ law preserve:
 
 def preserve(p, tip, price, bytes):
   match p:
+    case S.Vault{_, _, V.Terms{_, _, _, _, _, _}}: {==}
     case S.Swap{_, _, X.Terms{_, _, _, _, _, _, _, _, _, _}}: {==}
     case S.Native{_, I.Transfer{_, _, _, _, _, _, _}}: {==}
     case S.Token{_, T.Payment{_, _, _, _, _, _, _, _}, False{}}: {==}

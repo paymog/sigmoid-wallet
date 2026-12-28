@@ -60,6 +60,7 @@
         "cpfp",
         "evm-allowance",
         "evm-vault",
+        "evm-vault-prepare",
         "evm-swap-quote",
         "evm-swap-prepare",
         "evm-allowances",
@@ -315,11 +316,15 @@
       "chain": "base",
       "kind": "erc20",
       "networks": ["mainnet", "sepolia"],
-      "operations": {"inspect": "inspect", "import": "import", "sync": "evm-sync", "prepare": "evm-token-prepare", "preview": "evm-preview", "export": "evm-token-prepare", "watch": "evm-token", "allowance": "evm-allowance", "vault": "evm-vault", "approve": "evm-approve", "saved-allowances": "evm-allowances", "submit": "evm-submit", "status": "evm-status", "replace": "evm-speed-up", "cancel": "evm-cancel", "recover": "evm-sync"},
+      "operations": {"inspect": "inspect", "import": "import", "sync": "evm-sync", "prepare": "evm-token-prepare", "preview": "evm-preview", "export": "evm-token-prepare", "watch": "evm-token", "allowance": "evm-allowance", "vault": "evm-vault", "vault-prepare": "evm-vault-prepare", "approve": "evm-approve", "saved-allowances": "evm-allowances", "submit": "evm-submit", "status": "evm-status", "replace": "evm-speed-up", "cancel": "evm-cancel", "recover": "evm-sync"},
       "safety": {
         "vault-admission": {"level": "proved", "evidence": "evm/vault-proof.bend:exact"},
         "vault-review": {"level": "proved", "evidence": "evm/vault-review-proof.bend:reviewed"},
         "vault-budget": {"level": "proved", "evidence": "evm/vault-budget-proof.bend:vault_ceiling"},
+        "vault-classification": {"level": "proved", "evidence": "wallet/swap-settlement-proof.bend:exact"},
+        "vault-difference": {"level": "proved", "evidence": "wallet/swap-settlement-proof.bend:difference"},
+        "vault-simulation": {"level": "tested", "evidence": "anvil_check.py:test_vault_gate"},
+        "vault-settlement": {"level": "tested", "evidence": "anvil_check.py:test_vault_settlement"},
         "vault-signature": {"level": "tested", "evidence": "test_swap.py:test_vault_sign"},
         "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_token"},
         "spending-policy": {"level": "tested", "evidence": "test_base.py:test_policy_and_usage"},
@@ -328,7 +333,7 @@
         "settlement": {"level": "tested", "evidence": "anvil_check.py:test_base_transfer"},
         "recovery": {"level": "none", "evidence": "VERIFICATION.md:Base"}
       },
-      "limits": ["The offline signer accepts vault:0x deposits and redemptions only for your account. It cannot verify the named asset or enforce a minimum output.", "Only execution is capped. Data and operator fees can rise. Confirmation is not finality."]
+      "limits": ["The offline signer accepts vault:0x deposits and redemptions only for your account. It cannot verify the named asset or enforce a minimum output. The wallet refuses a lower preview before sending, but the vault can still pay less.", "Only execution is capped. Data and operator fees can rise. Confirmation is not finality."]
     },
     "ethereum-native": {
       "chain": "ethereum",
@@ -371,6 +376,7 @@
         "watch": "evm-token",
         "allowance": "evm-allowance",
         "vault": "evm-vault",
+        "vault-prepare": "evm-vault-prepare",
         "approve": "evm-approve",
         "saved-allowances": "evm-allowances",
         "sync": "evm-sync",
@@ -394,6 +400,10 @@
         "vault-admission": {"level": "proved", "evidence": "evm/vault-proof.bend:exact"},
         "vault-review": {"level": "proved", "evidence": "evm/vault-review-proof.bend:reviewed"},
         "vault-budget": {"level": "proved", "evidence": "evm/vault-budget-proof.bend:vault_ceiling"},
+        "vault-classification": {"level": "proved", "evidence": "wallet/swap-settlement-proof.bend:exact"},
+        "vault-difference": {"level": "proved", "evidence": "wallet/swap-settlement-proof.bend:difference"},
+        "vault-simulation": {"level": "tested", "evidence": "anvil_check.py:test_vault_gate"},
+        "vault-settlement": {"level": "tested", "evidence": "anvil_check.py:test_vault_settlement"},
         "vault-signature": {"level": "tested", "evidence": "test_swap.py:test_vault_sign"},
         "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_token"},
         "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
@@ -403,7 +413,7 @@
         "recovery": {"level": "none", "evidence": "VERIFICATION.md:Other payment evidence"}
       },
       "limits": [
-        "The offline signer accepts vault:0x deposits and redemptions only for your account. It cannot verify the named asset or enforce a minimum output.",
+        "The offline signer accepts vault:0x deposits and redemptions only for your account. It cannot verify the named asset or enforce a minimum output. The wallet refuses a lower preview before sending, but the vault can still pay less.",
         "Pin an independently trusted genesis hash. Only top-level native history is available.",
         "The desktop app can check and revoke allowances. Prepare grants on the command line. Revoke a nonzero allowance before granting another. Check the observed amount after confirmation. You can speed up or cancel a pending allowance change. Balance previews are unavailable for allowance changes.",
         "Allowances cover only the spenders you asked about. Sync does not refresh them.",
@@ -454,6 +464,7 @@
         "watch": "evm-token",
         "allowance": "evm-allowance",
         "vault": "evm-vault",
+        "vault-prepare": "evm-vault-prepare",
         "approve": "evm-approve",
         "saved-allowances": "evm-allowances",
         "sync": "evm-sync",
@@ -470,6 +481,10 @@
         "vault-admission": {"level": "proved", "evidence": "evm/vault-proof.bend:exact"},
         "vault-review": {"level": "proved", "evidence": "evm/vault-review-proof.bend:reviewed"},
         "vault-budget": {"level": "proved", "evidence": "evm/vault-budget-proof.bend:vault_ceiling"},
+        "vault-classification": {"level": "proved", "evidence": "wallet/swap-settlement-proof.bend:exact"},
+        "vault-difference": {"level": "proved", "evidence": "wallet/swap-settlement-proof.bend:difference"},
+        "vault-simulation": {"level": "tested", "evidence": "anvil_check.py:test_vault_gate"},
+        "vault-settlement": {"level": "tested", "evidence": "anvil_check.py:test_vault_settlement"},
         "vault-signature": {"level": "tested", "evidence": "test_swap.py:test_vault_sign"},
         "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_token"},
         "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
@@ -479,7 +494,7 @@
         "recovery": {"level": "none", "evidence": "VERIFICATION.md:Other payment evidence"}
       },
       "limits": [
-        "The offline signer accepts vault:0x deposits and redemptions only for your account. It cannot verify the named asset or enforce a minimum output.",
+        "The offline signer accepts vault:0x deposits and redemptions only for your account. It cannot verify the named asset or enforce a minimum output. The wallet refuses a lower preview before sending, but the vault can still pay less.",
         "Pin an independently trusted HyperEVM block. Only top-level native history is available.",
         "The desktop app can check and revoke allowances. Prepare grants on the command line. Revoke a nonzero allowance before granting another. Check the observed amount after confirmation. You can speed up or cancel a pending allowance change. Balance previews are unavailable for allowance changes.",
         "Allowances cover only the spenders you asked about. Sync does not refresh them.",

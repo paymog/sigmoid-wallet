@@ -84,13 +84,17 @@ def deposit(+node: Core.Node, +state: Domain.Tag, +vault: String, limit: Field, 
         +net : Field <- read(node,state,vault,"0xef8b30f7" ++ arg)
         return "\nDeposit in assets: " ++ text ++ "\nFee-free shares: " ++ show("convertToShares",gross) ++ "\nShares you would receive now: " ++ show("previewDeposit",net) ++ estimate("shares",net,gross)
 
-def report(+node: Core.Node, +state: Domain.Tag, +vault: String, +asset: String, account: String, amount: Maybe<&2,String>) -> IO(String):
-  do IO<String>:
+def verify(+node: Core.Node, +state: Domain.Tag, +vault: String, +asset: String) -> IO(Unit):
+  do IO<Unit>:
     Swap.code(node,state,vault)
     Swap.code(node,state,asset)
     reply : Field <- read(node,state,vault,"0x38d52e0f")
     named : D.Octets <- Input.require(D.Octets,reply,"Vault asset unsupported (asset)")
     Input.check(String.eq(D.hex_encode(named), String.repeat("0",24n) ++ String.drop(asset,2n)), "Wrong vault asset")
+
+def report(+node: Core.Node, +state: Domain.Tag, +vault: String, +asset: String, account: String, amount: Maybe<&2,String>) -> IO(String):
+  do IO<String>:
+    verify(node,state,vault,asset)
     +owner : String = String.repeat("0",24n) ++ String.drop(account,2n)
     supply : Field <- read(node,state,vault,"0x18160ddd")
     total : Field <- read(node,state,vault,"0x01e1d114")

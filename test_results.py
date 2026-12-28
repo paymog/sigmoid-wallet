@@ -181,10 +181,10 @@ class Results(unittest.TestCase):
                    'address.bend', 'amount.bend', 'amount-word.bend', 'amount-ratio.bend', 'bitcoin/address.bend',
                    'input.bend', 'policy.bend', 'decoding-json.bend', 'preimage.bend'}
         for folder, modules in {
-            'wallet': 'abi account allowance allowances base-fees base-saved batch evidence evm-batch evm-budget evm-domain evm-reconcile fee keypath ledger outcome payment reconcile replacement review review-btc scale settlement status',
+            'wallet': 'abi account allowance allowances base-fees base-saved batch evidence evm-batch evm-budget evm-domain evm-reconcile fee keypath ledger outcome payment reconcile replacement review review-btc scale settlement status vault-plan',
             'bitcoin': 'bip32 psbt sighash',
             'btc': 'address funding intent policy spend',
-            'evm': 'address asset deposit encode envelope grant intent policy review review-field swap token uniswap wire',
+            'evm': 'address asset deposit encode envelope grant intent policy review review-field swap token uniswap vault wire',
             'hype': 'address amount intent policy',
             'sol': 'asset ata durable policy shape token wire',
             'spend': 'allow ceiling decision facts ledger quote rules second',
@@ -194,11 +194,12 @@ class Results(unittest.TestCase):
         allowed -= {'view.bend', 'wallet/results.bend'}
         allowed.update({'mcp.bend', 'btc/descriptor.bend', 'btc/path.bend', 'evm/path.bend',
                         'hype/asset.bend', 'sol/checked.bend', 'sol/durable-prepare.bend', 'sol/nonce.bend'})
-        for module in ('approval base-oracle batch-file build change coins control core cursor delta descriptors '
+        for module in ('approval base-oracle base-receipt batch-file build change coins control core cursor delta descriptors '
                        'discover erc20 evm evm-family evm-pay evm-preview evm-reserve evm-speed evm-speed-up '
                        'funding gap hyper hyper-pay mcp-args mcp-preview mcp-request mcp-scope multi multifund multikeys origin prepare '
                        'preview-store profile psbt public quote receipt reserve rpc select snapshot sol-budget '
-                       'sol-history sol-net sol-nonce sol-pay sol-preview sol-sync spl spl-pay store swap-pay token-pay tracking units watch').split():
+                       'sol-history sol-net sol-nonce sol-pay sol-preview sol-sync spl spl-pay store swap swap-floor '
+                       'swap-pay swap-settlement token-pay tracking units vault vault-pay watch').split():
             allowed.add(f'wallet/{module}.bend')
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run(['bash', 'release/mcp.sh', tmp], cwd=root, check=True)

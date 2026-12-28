@@ -10,7 +10,9 @@ import unittest
 import rlp
 from embit import bip32, psbt
 
-from check import BINARY, command
+from check import BINARY, command, invoke
+import vault
+from test_swap import request
 from multisig_check import pair
 from test_btc import ROOT, account, multisig_plan
 from test_eth import FIELDS, envelope
@@ -188,6 +190,29 @@ class Handoff(unittest.TestCase):
             db.execute("INSERT INTO plans VALUES('broken','multi','regtest','bad','380','prepared','')")
             db.execute("INSERT INTO plans VALUES('other','multi','signet',?,'380','prepared','')", (unsigned,))
         self.check_payments('multi', ['btc', 'reordered'], ['broken', 'other'])
+
+    def test_vault_handoff(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO profiles VALUES('alice','eth','mainnet',?,?)", (ETH, PATH))
+            db.execute('CREATE TABLE evm_plans(id TEXT PRIMARY KEY,name TEXT,sender TEXT,raw TEXT,state TEXT,original TEXT)')
+            db.execute('CREATE TABLE vault_plans(plan TEXT PRIMARY KEY,vault TEXT,asset TEXT,direction TEXT,preview TEXT)')
+            db.execute("INSERT INTO vault_plans VALUES('exit',?,?,'redeem',?)", (vault.VAULT, vault.ASSET, f'0x{1:064x}'))
+            for nonce in (0, 128):
+                payload = request(vault.redeem(ETH, 1), nonce=nonce, gas=21000, tip=2**216, cap=2**216)
+                db.execute("INSERT OR REPLACE INTO evm_plans VALUES('exit','alice',?,?,'prepared','exit')",
+                           (ETH.lower(), payload.decode()))
+                db.commit()
+                plan = self.result('plan', 'exit')
+                signed = invoke(plan['signer']['sign'][1:-2], payload).stdout.strip()
+                self.validate(plan, signed)
+                if not nonce:
+                    self.assertTrue(signed.startswith(b'0x02f8ff'))
+                    self.validate(plan, b'0x02f90100' + signed[8:], reject=True)
+                else:
+                    self.assertTrue(signed.startswith(b'0x02f90100'))
+            db.execute('UPDATE vault_plans SET preview=?', (f'0x{2:064x}',))
+            db.commit()
+            self.validate(plan, signed, reject=True)
 
     def test_evm_guard(self):
         with sqlite3.connect(self.db) as db:

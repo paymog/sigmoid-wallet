@@ -20,6 +20,10 @@ class PublicInspection(unittest.TestCase):
         self.assertIn(usage, wallet('--help').stdout)
         self.assertIn(usage, wallet('--db', ':memory:', 'evm-vault', 'alice').stderr)
 
+        prepare = b'evm-vault-prepare NAME PORT PLAN VAULT ASSET deposit|redeem AMOUNT PRIORITY MAX_FEE_PER_GAS GAS_BUDGET'
+        self.assertIn(prepare, wallet('--help').stdout)
+        self.assertIn(prepare, wallet('--db', ':memory:', 'evm-vault-prepare', 'alice').stderr)
+
     def test_compute_options(self):
         for cmd, asset in [('sol-prepare', []), ('sol-token-prepare', ['coin'])]:
             for invalid in [('--compute-unit-price', '1'), ('--compute-unit-limit', '1'),

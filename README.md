@@ -344,7 +344,7 @@ sigmoid-wallet --db FILE submit-plan 1 NAME IDENTITY PROFILE NETWORK PORT [COOKI
 ```
 
 1. Export the plan. Use its profile name, network and identity for each wallet call. A name must identify one plan across all chains. HyperCore requires one profile for the saved address and network. Export includes inactive plans. Offer signing only for `prepared`.
-2. Transfer `payload` unchanged to the offline signer. It is a base64 PSBT, EVM hex, a base64 Solana transaction with an empty signature slot, or a HyperCore action as JSON text. Keep any `erc20:`, `approve:` or `spl:` prefix. Use `signer.review` and `signer.sign` as argument arrays, not shell commands. Supply the payload on stdin for both. Check the review on the offline computer. Replace the literal `CODE` there with the review code. For multisig, replace `FILE` with the local enrolled descriptor file and combine enough signatures before validation.
+2. Transfer `payload` unchanged to the offline signer. It is a base64 PSBT, EVM hex, a base64 Solana transaction with an empty signature slot, or a HyperCore action as JSON text. Keep any `erc20:`, `approve:`, `swap:`, `vault:` or `spl:` prefix. Use `signer.review` and `signer.sign` as argument arrays, not shell commands. Supply the payload on stdin for both. Check the review on the offline computer. Replace the literal `CODE` there with the review code. For multisig, replace `FILE` with the local enrolled descriptor file and combine enough signatures before validation.
 3. Give the signed result on stdin to `validate-return`. It checks the saved fields and signatures, including Bitcoin quorum. It does not contact a node or change the database. Validation is not approval to send.
 4. Only after a person requests submission of this plan, give the same signed result to `submit-plan`. Supply the loopback port. Only Bitcoin requires the extra cookie file path. Submission runs the chain checks, including Bitcoin finalization and mempool preflight. Only prepared plans qualify for a first send. If `outcome` lists `retry`, append `--retry` to both `validate-return` and `submit-plan` for an explicit retry. The wallet requires the same signed transaction and checks eligibility again.
 
@@ -354,7 +354,7 @@ For Bitcoin multisig, `cosigners` reads one base64 PSBT per line. With empty inp
 
 Refusals return an error envelope. A nonzero exit with empty stdout is a failure outside the contract. The outcome of a submission is then unknown to the caller. Read `plan NAME` again. Do not send again unless the saved state shows that nothing was sent. Check chain status for an unresolved attempt.
 
-The identity is lowercase SHA-256 hex over UTF-8 text. Start with `sigmoid:1:`. For each of `chain`, `network`, `address` and `name` in order, prefix each character with `+` and end the field with `;`. Append the exact `payload` without a newline. State changes do not change the identity. It is not an approval code.
+The identity is lowercase SHA-256 hex over UTF-8 text. Start with `sigmoid:1:`. For each of `chain`, `network`, `address` and `name` in order, prefix each character with `+` and end the field with `;`. Append the exact `payload` without a newline. For `vault:` only, append the vault address, asset address, preparation preview and `deposit` or `redeem` without separators. Use lowercase `0x` hex for each address (20 bytes) and the preview (32 bytes). State changes do not change the identity. It is not an approval code.
 
 ## Public test networks
 
@@ -850,7 +850,7 @@ The [official HyperEVM RPC](https://hyperliquid.gitbook.io/hyperliquid-docs/for-
 
 Prepare a native payment after sync. The four numbers are canonical RPC hex quantities in wei: value, priority fee per gas, maximum fee per gas and maximum total gas cost. The wallet checks the recipient code and reserves the nonce before it prints the unsigned transaction.
 
-Native payments, token transfers and HyperCore deposits share a nonce for the same sender and chain ID. A different profile or trusted block does not release it. Another network can use the same number. If an older wallet saved conflicting plans, Sigmoid names them and refuses a new payment at that nonce. You can still check or submit the saved payments. Separate wallet databases do not share reservations.
+Native payments, token transfers, approvals, swaps, vault calls and HyperCore deposits share a nonce for the same sender and chain ID. A different profile or trusted block does not release it. Another network can use the same number. If an older wallet saved conflicting plans, Sigmoid names them and refuses a new payment at that nonce. You can still check or submit the saved payments. Separate wallet databases do not share reservations.
 
 For native and ERC-20 payments, the wallet asks the node to estimate gas. It uses the higher of the estimate and the minimum: 21,000 for native payments or 100,000 for ERC-20. A new account can cost more. The wallet refuses a limit above 16,777,216 or a maximum fee above your budget. It simulates the payment with the selected limit. Check the gas limit and execution fee bound in wei on the offline signer.
 
@@ -899,7 +899,7 @@ If the nonce was consumed without a known receipt, the winner is unknown. A node
 
 HyperEVM exposes only the latest nonce. The wallet can report a pending transaction by hash. A missing hash does not rule out a pending payment. The wallet cannot see the full pending pool or detect a change that the node does not report.
 
-To speed up an unconfirmed native payment, ERC-20 transfer, allowance change or HyperCore deposit, use `evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET`. Always name the original plan first. The wallet keeps its signed transaction and saves a new plan. Only the two fee rates change. Use hex quantities in wei per gas and a total budget in wei.
+To speed up an unconfirmed native payment, ERC-20 transfer, allowance change, swap, vault call or HyperCore deposit, use `evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET`. Always name the original plan first. The wallet keeps its signed transaction and saves a new plan. Only the two fee rates change. Use hex quantities in wei per gas and a total budget in wei.
 
 ```sh
 ./sigmoid-wallet --db public.db evm-speed-up rent 8545 rent-fast 0xb2d05e00 0x9502f9000 0x35b60b7980000
@@ -909,7 +909,7 @@ Raise each rate by at least 10% over **every** earlier plan for this nonce. Roun
 
 Review and approve the new request offline. The old approval cannot sign it. Use `evm-submit rent-fast 8545` with the new signed bytes. Check either plan with `evm-status`. A speed-up does not guarantee that the original will lose.
 
-To try to cancel an unconfirmed native payment, token transfer, allowance change or HyperCore deposit, use `evm-cancel` with the same arguments and fee rules. Name the original even if you prepared a speed-up. This example raises both rates above the example speed-up:
+To try to cancel an unconfirmed native payment, token transfer, allowance change, swap, vault call or HyperCore deposit, use `evm-cancel` with the same arguments and fee rules. Name the original even if you prepared a speed-up. This example raises both rates above the example speed-up:
 
 ```sh
 ./sigmoid-wallet --db public.db evm-cancel rent 8545 rent-stop 0xee6b2800 0xba43b7400 0x47868c0000000
@@ -926,6 +926,12 @@ After `evm-sync`, use `evm-token NAME PORT ID CONTRACT DECIMALS` to add or refre
 After `evm-sync`, use `evm-vault NAME PORT VAULT ASSET [AMOUNT]` with the ERC-4626 vault and underlying token addresses. See your shares and how many assets the vault says you would get for them now. Add an amount in decimal asset base units to preview a deposit. The wallet shows both balances, limits and estimated fees. It saves nothing and makes no approval or payment.
 
 The node must support reads at one block hash, including on HyperEVM at or after the synced block. **A preview is not a guarantee.** The vault can change its rate, fees or code.
+
+To deposit, use `evm-approve` for the vault and the exact amount. Confirm the approval and sync again. To redeem your own shares, skip the approval.
+
+1. Run `evm-vault-prepare NAME PORT PLAN VAULT ASSET deposit|redeem AMOUNT PRIORITY MAX_FEE_PER_GAS GAS_BUDGET`. Give the asset amount for `deposit` or the share amount for `redeem` in decimal base units. Give the fees in hex wei.
+2. Check the two addresses independently. Review and sign the `vault:0x02…` line offline with `--vault VAULT --asset ASSET`. Send the signed bytes to `evm-submit PLAN PORT` on standard input. The wallet shows both previews and refuses to send if the fresh one is lower. **This local check does not bind the vault after sending.** A refusal leaves the nonce reserved. To prepare again at a new rate, confirm a cancellation and sync first.
+3. Check `evm-status PLAN PORT`, especially after a lost reply. Compare the observed assets and shares with the preparation estimate. Confirmation alone does not prove delivery. A revert still costs gas.
 
 On Ethereum mainnet, `evm-swap-quote NAME PORT ID TOKEN_IN TOKEN_OUT FEE AMOUNT_IN BPS SECONDS` saves a quote from one Uniswap v3 pool. Use a new quote ID and the two contract addresses in the order you want to trade. Give the pool fee in parts per million (100, 500, 3000 or 10000), the exact input in decimal base units, a slippage limit of 0 to 500 whole basis points and a deadline of 1 to 86400 seconds from the block time.
 

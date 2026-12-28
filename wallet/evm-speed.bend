@@ -3,14 +3,19 @@ import ./evm-budget.bend as B
 import ../evm/intent.bend as I
 import ../evm/token.bend as T
 import ../evm/swap.bend as X
+import ../evm/vault.bend as V
+import ./vault-plan.bend as Plan
 
 type Payment is Data:
   Native{sender: String, transfer: I.Transfer}
   Token{sender: String, payment: T.Payment, approval: Bool}
   Swap{sender: String, account: I.Octets, terms: X.Terms}
+  Vault{sender: String, pins: Plan.Pins, terms: V.Terms}
 
 def reprice(p: Payment, tip: I.Octets, price: I.Octets) -> Payment:
   match p:
+    case Vault{s, pins, V.Terms{n, _, _, g, r, x}}:
+      Vault{s, pins, V.Terms{n, tip, price, g, r, x}}
     case Swap{s, owner, X.Terms{n, _, _, g, a, b, f, d, x, y}}:
       Swap{s, owner, X.Terms{n, tip, price, g, a, b, f, d, x, y}}
     case Native{s, I.Transfer{chain, nonce, _, _, gas, to, value}}:
@@ -26,6 +31,7 @@ type Fees is Data:
 
 def fees(p: Payment) -> Fees:
   match p:
+    case Vault{_, _, V.Terms{_, tip, price, _, _, _}}: Fees{tip, price}
     case Swap{_, _, X.Terms{_, tip, price, _, _, _, _, _, _, _}}: Fees{tip, price}
     case Native{_, I.Transfer{_, _, tip, price, _, _, _}}: Fees{tip, price}
     case Token{_, T.Payment{_, _, tip, price, _, _, _, _}, _}: Fees{tip, price}

@@ -26,7 +26,7 @@ def word(value: String) -> IO(I.Octets):
     return Bytes.octets(32n, w, [])
 
 def address(s: String) -> IO(I.Octets):
-  Input.require(I.Octets, D.hex(String.drop(s, 2n)), "Invalid swap address")
+  Input.require(I.Octets, D.hex(String.drop(s, 2n)), "Invalid EVM address")
 
 def terms(swap: S.Swap) -> S.Terms:
   S.Swap{p, _} = swap
@@ -40,7 +40,42 @@ def decode(net: I.Network, sender: String, text: String) -> IO(S.Terms):
 def gas(estimate: Maybe<&2, I.Octets>, node: Core.Node, state: Domain.Tag, call: Pay.Call, cap: I.Octets, amount: I.Octets, encoded: I.Octets) -> IO(Nat):
   match estimate:
     case Some{budget}: Pay.estimate(node, state, call, 150000n, cap, amount, budget)
-    case None{}: Input.require(Nat, Budget.gas_limit(0n, encoded), "Invalid swap gas limit")
+    case None{}: Input.require(Nat, Budget.gas_limit(0n, encoded), "Invalid saved gas limit")
+
+def price(db: U32, doc: String, t: I.Octets, +c: I.Octets) -> IO(Unit):
+  do IO<Unit>:
+    base : String <- Store.scalar(db, "SELECT ?->>'baseFeePerGas'", [doc])
+    floor : I.Octets <- Pay.number(base)
+    Input.check(I.ordered(floor, c) && I.ordered(t, c), "Maximum gas price below base or priority fee")
+
+type Execution is Data:
+  Execution{gas: I.Octets, funds: I.Octets, output: I.Octets}
+
+def limit(e: Execution) -> I.Octets:
+  Execution{g,_,_} = e
+  g
+
+def funds(e: Execution) -> I.Octets:
+  Execution{_,balance,_} = e
+  balance
+
+def output(e: Execution) -> I.Octets:
+  Execution{_,_,out} = e
+  out
+
+def execute(budget: Maybe<&2,I.Octets>, +node: Core.Node, +state: Domain.Tag, +call: Pay.Call, +c: I.Octets, x: I.Octets, g: I.Octets, +kind: String) -> IO(Execution):
+  Pay.Call{sender,_,_,_,_,_} = call
+  do IO<Execution>:
+    balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.tag(state)])
+    raw : String <- E.text(Some{balance})
+    +funds : I.Octets <- Pay.number(raw)
+    +units : Nat <- gas(budget, node, state, call, c, x, g)
+    Input.check(Budget.covers(units, c, [], funds), "Insufficient ETH for the maximum " ++ kind ++ " fee")
+    +limit : I.Octets = Pay.gas_bytes(units)
+    result : Json.Val <- Pay.simulate(node, state, call, limit)
+    value : String <- E.text(Some{result})
+    out : I.Octets <- Input.require(I.Octets, ABI.decode(value), "Invalid " ++ kind ++ " simulation output")
+    return Execution{limit,funds,out}
 
 def fresh(preparing: Bool, db: U32, at: String) -> IO(Unit):
   match preparing:
@@ -68,42 +103,24 @@ def simulate(+db: U32, +node: Core.Node, +block: String, +sender: String, p: S.T
     live(db,deadline,at)
     +preparing : Bool = Maybe.is_some(&2,I.Octets,budget)
     fresh(preparing,db,at)
-    base : String <- Store.scalar(db, "SELECT ?->>'baseFeePerGas'", [doc])
-    floor : I.Octets <- Pay.number(base)
-    Input.check(I.ordered(floor, c) && I.ordered(t, c), "Maximum gas price below base or priority fee")
+    price(db,doc,t,c)
     allowance : I.Octets <- ERC.read_allowance(node, state, token, sender, U.router())
     Input.check(I.ordered(x, allowance), "Insufficient router allowance. Use evm-approve for " ++ Amount.decimal(x) ++ " base units of " ++ token ++ " to " ++ U.router())
     available : I.Octets <- ERC.balance(node, state, token, "-", sender)
     Input.check(I.ordered(x, available), "Insufficient input token balance")
-    balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.tag(state)])
-    raw : String <- E.text(Some{balance})
-    funds : I.Octets <- Pay.number(raw)
     +owner : I.Octets <- address(sender)
     data : String = "0x" ++ D.hex_encode(S.call(owner, a, b, f, d, x, y))
     +call : Pay.Call = Pay.Call{sender, U.router(), "data", data, Pay.quantity(t), Pay.quantity(c)}
-    +units : Nat <- gas(budget, node, state, call, c, x, g)
-    Input.check(Budget.covers(units, c, [], funds), "Insufficient ETH for the maximum swap fee")
-    +limit : I.Octets = Pay.gas_bytes(units)
+    +execution : Execution <- execute(budget,node,state,call,c,x,g,"swap")
+    limit : I.Octets = limit(execution)
+    out : I.Octets = output(execution)
     +bytes : I.Octets = S.raw(owner, S.Terms{n,t,c,limit,a,b,f,d,x,y})
     _ : S.Swap <- Input.require(S.Swap, S.decide(bytes, I.Ethereum{}, owner), "Invalid swap terms or fees")
-    result : Json.Val <- Pay.simulate(node, state, call, limit)
-    value : String <- E.text(Some{result})
-    out : I.Octets <- Input.require(I.Octets, ABI.decode(value), "Invalid swap simulation output")
     Input.check(I.ordered(y, out), "Simulated output below the minimum")
     E.check_tip(False{}, db, node, block, "Stale swap simulation. Sync again")
     live(db,deadline,at)
     fresh(preparing,db,at)
     return "swap:0x" ++ D.hex_encode(bytes)
-
-def recheck(swap: Bool, db: U32, +node: Core.Node, net: I.Network, +sender: String, +text: String) -> IO(Unit):
-  match swap:
-    case False{}: IO.pure(Unit, Unit{})
-    case True{}:
-      do IO<Unit>:
-        p : S.Terms <- decode(net, sender, text)
-        block : String <- E.block(node, "latest")
-        saved : String <- simulate(db, node, block, sender, p, None{})
-        Input.check(String.eq(saved, text), "Simulation does not match the saved swap")
 
 def run(file: String, args: List<String>) -> IO(Unit):
   match args:

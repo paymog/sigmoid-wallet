@@ -16,6 +16,8 @@ import ./watch.bend as W
 import ../evm/intent.bend as I
 import ../evm/token.bend as T
 import ../evm/swap.bend as X
+import ../evm/vault.bend as V
+import ./vault-plan.bend as Plan
 import ../evm/uniswap.bend as U
 import ../evm/grant.bend as Grant
 import ../decoding.bend as D
@@ -26,14 +28,13 @@ def maximum(fees: S.Fees) -> I.Octets:
   S.Fees{_,price} = fees
   price
 
-def recheck(base: Bool, +net: I.Network, +db: U32, +node: Core.Node, +sender: String, nonce: String, +text: String) -> IO(Unit):
+def recheck(base: Bool, id: String, +block: String, +net: I.Network, +db: U32, +node: Core.Node, +sender: String, nonce: String, +text: String) -> IO(Unit):
   match base:
     case False{}: IO.pure(Unit,Unit{})
     case True{}:
       do IO<Unit>:
-        +p : S.Payment <- Speed.decode(net,sender,text)
+        +p : S.Payment <- Speed.decode(db,id,net,sender,text)
         units : Nat <- Speed.gas(p,nonce)
-        +block : String <- E.block(node,"latest")
         reply : Json.Val <- Rpc.get(node,"eth_getBalance",[W.string(sender),E.tag(Domain.Pinned{block})])
         amount : String <- E.text(Some{reply})
         funds : I.Octets <- Pay.number(amount)
@@ -45,6 +46,8 @@ def recheck(base: Bool, +net: I.Network, +db: U32, +node: Core.Node, +sender: St
 
 def expected(p: S.Payment) -> R.Fields:
   match p:
+    case S.Vault{sender,Plan.Pins{owner,v,_,_},V.Terms{n,_,_,_,r,x}}:
+      [sender,Pay.quantity(n),Plan.address(v),"0x0",Plan.address(Plan.calldata(r,owner,x))]
     case S.Swap{sender,owner,X.Terms{n,_,_,_,a,b,f,d,x,y}}:
       [sender,Pay.quantity(n),U.router(),"0x0","0x" ++ D.hex_encode(X.call(owner,a,b,f,d,x,y))]
     case S.Native{sender,I.Transfer{_,nonce,_,_,_,to,value}}:
@@ -85,7 +88,7 @@ def settle(base: Bool, mode: A.Mode, +db: U32, node: Core.Node, +net: I.Network,
       do IO<String>:
         sender : String <- Store.scalar(db,"SELECT sender FROM evm_plans WHERE id=?",[plan])
         nonce : String <- Store.scalar(db,"SELECT nonce FROM evm_plans WHERE id=?",[plan])
-        +p : S.Payment <- Speed.decode(net,sender,text)
+        +p : S.Payment <- Speed.decode(db,plan,net,sender,text)
         limit : Nat <- Speed.gas(p,nonce)
         time : String <- verify(mode,db,node,net,p,hash,block,height,doc)
         gas : String <- field(db,doc,"gasUsed")

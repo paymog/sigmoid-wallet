@@ -3,6 +3,7 @@ import ./settlement.bend as S
 import ./status.bend as B
 import ./identity.bend as I
 import ./plan.bend as P
+import ./vault-plan.bend as Vault
 import ./queries.bend as Q
 import ./result.bend as R
 import ../decoding.bend as D
@@ -309,7 +310,7 @@ def solana(packet: Result<&2, &2, String, Sol.Input>, payer: Maybe<&2, D.Octets>
     case _ _: False{}
 
 # Reading a status checks the request format, not the full signing policy.
-def readable(family: String, plan: I.Plan) -> Bool:
+def readable(family: String, plan: I.Plan, meta: String) -> Bool:
   match family:
     case "bitcoin":
       I.Plan{_, _, _, _, text} = plan
@@ -321,14 +322,16 @@ def readable(family: String, plan: I.Plan) -> Bool:
       I.Plan{_, network, signer, _, text} = plan
       parsed(Spot.Accepted, Spot.decide(String.eq(network, "mainnet"), signer, text))
     case "evm":
-      I.Plan{+chain, +network, signer, _, +text} = plan
+      I.Plan{+chain, +network, +signer, _, +text} = plan
       +token = String.starts_with(text, "erc20:0x")
       +grant = String.starts_with(text,"approve:0x")
       ok = (grant || token || String.starts_with(text, "0x")) && Nat.is_le(String.length(text), Bool.pick(Nat, grant, 392n, Bool.pick(Nat, token, 390n, 354n)))
       offset = Bool.pick(Nat,grant,10n,Bool.pick(Nat,token,8n,2n))
-      Bool.pick(Unit -> Bool, String.starts_with(text,"swap:0x"),
+      Bool.pick(Unit -> Bool, String.starts_with(text,"vault:0x"),
+        _ => Maybe.is_some(&2,Vault.Saved,Vault.saved(chain ++ ":" ++ network,signer,text,meta)),
+        _ => Bool.pick(Unit -> Bool, String.starts_with(text,"swap:0x"),
         _ => Maybe.is_some(&2,Swap.Swap,Swap.saved(chain ++ ":" ++ network,signer,text)),
-        _ => Bool.pick(Unit -> Bool, ok, _ => transaction(D.hex(String.drop(text,offset)), grant, token, Eth.lookup(chain ++ ":" ++ network)), _ => False{})(Unit{}))(Unit{})
+        _ => Bool.pick(Unit -> Bool, ok, _ => transaction(D.hex(String.drop(text,offset)), grant, token, Eth.lookup(chain ++ ":" ++ network)), _ => False{})(Unit{}))(Unit{}))(Unit{})
     case _: False{}
 
 def failed(name: String) -> String:
@@ -336,9 +339,9 @@ def failed(name: String) -> String:
 
 def listed(result: P.Read, value: Result<&2, &2, String, String>, id: String, at: String, extra: String) -> String:
   match result value:
-    case P.Loaded{P.Saved{+family, profile, state, +plan, path, hash, identity}} Done{text}:
+    case P.Loaded{P.Saved{+family, profile, state, +plan, path, +hash, identity}} Done{text}:
       saved : P.Saved = P.Saved{family, profile, state, plan, path, hash, identity}
-      Bool.pick(Unit -> String, readable(family, plan), _ => report(saved, at, text, extra), _ => failed(id))(Unit{})
+      Bool.pick(Unit -> String, readable(family, plan, hash), _ => report(saved, at, text, extra), _ => failed(id))(Unit{})
     case _ _: failed(id)
 
 def size(value: Maybe<&2, Nat>, cmd: String) -> IO(Nat):

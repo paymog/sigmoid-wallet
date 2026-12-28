@@ -38,6 +38,9 @@ def classify(+n: Nat, x: Word(n), y: Word(n), a: Leg<n>, b: Leg<n>) -> Verdict:
 def word(xs: D.Octets) -> Word(256n):
   Bytes.from_le(32n, List.reverse(&2,Nat,xs))
 
+def difference(preview: D.Octets, actual: Word(256n)) -> Delta.Change<256n>:
+  Delta.delta(256n,word(preview),actual)
+
 def agrees(+n: Nat, amount: Word(n), change: Delta.Change<n>) -> Bool:
   match change:
     case Delta.Gain{v}: Cmp.is_eq(Word.cmp(n,amount,v))
