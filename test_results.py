@@ -179,7 +179,7 @@ class Results(unittest.TestCase):
                    'wallet/plan.bend', 'wallet/identifier.bend', 'wallet/identity.bend', 'decoding.bend', 'bitcoin/tx.bend',
                    'sol/build.bend', 'sol/intent.bend', 'sol/message.bend', 'sol/address.bend',
                    'address.bend', 'amount.bend', 'amount-word.bend', 'amount-ratio.bend', 'bitcoin/address.bend',
-                   'input.bend', 'policy.bend', 'decoding-json.bend'}
+                   'input.bend', 'policy.bend', 'decoding-json.bend', 'preimage.bend'}
         for folder, modules in {
             'wallet': 'abi account allowance allowances base-fees base-saved batch evidence evm-batch evm-budget evm-domain evm-reconcile fee keypath ledger outcome payment reconcile replacement review review-btc scale settlement status',
             'bitcoin': 'bip32 psbt sighash',
