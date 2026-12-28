@@ -179,7 +179,7 @@ def describe_evm(note: String, result: Decision) -> Decision:
 
 def lookup(family: String, +state: String, +txid: String, kind: String, info: String, +options: String) -> Decision:
   match family:
-    case "evm": describe_evm(options,evm(tag(state), String.is_empty(txid), state, txid, Bool.pick(String, String.eq(kind, "original") && String.is_empty(options), "\"speed_up\",\"cancel\"", ""), info))
+    case "evm": describe_evm(options,evm(tag(state), String.is_empty(txid), state, txid, Bool.pick(String, String.eq(kind, "original"), "\"speed_up\",\"cancel\"", ""), info))
     case "solana": sol(tag(state), String.is_empty(txid), txid)
     case "hypercore": core(tag(state))
     case _: btc(tag(state), String.is_empty(txid), String.split(info, ':'), state, txid, options)

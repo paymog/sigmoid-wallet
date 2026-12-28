@@ -14,6 +14,7 @@ import ./rpc.bend as Rpc
 import ./watch.bend as W
 import ../evm/intent.bend as I
 import ../evm/token.bend as T
+import ../evm/grant.bend as Grant
 import ../evm/encode.bend as Encode
 import ../evm/wire.bend as Wire
 import ../evm/deposit.bend as Deposit
@@ -26,25 +27,34 @@ def native(sender: String, plan: I.Plan) -> S.Payment:
   I.Plan{_, _, _, t} = plan
   S.Native{sender, t}
 
-def decode(token: Bool, net: I.Network, sender: String, text: String) -> IO(S.Payment):
-  match token:
-    case True{}:
+def parse(grant: Bool, token: Bool, net: I.Network, sender: String, +text: String) -> IO(S.Payment):
+  match grant token:
+    case True{} _:
+      do IO<S.Payment>:
+        bytes : I.Octets <- Input.require(I.Octets, D.hex(String.drop(text, 10n)), "Invalid saved approval")
+        p : T.Payment <- Input.accepted(T.Payment, Grant.prepare(bytes, net))
+        return S.Token{sender, p, True{}}
+    case False{} True{}:
       do IO<S.Payment>:
         bytes : I.Octets <- Input.require(I.Octets, D.hex(String.drop(text, 8n)), "Invalid saved transfer")
         p : T.Payment <- Input.accepted(T.Payment, T.prepare(bytes, net))
-        return S.Token{sender, p}
-    case False{}:
+        return S.Token{sender, p, False{}}
+    case False{} False{}:
       do IO<S.Payment>:
+        Input.check(String.starts_with(text, "0x"), "Invalid saved payment")
         bytes : I.Octets <- Input.require(I.Octets, D.hex(String.drop(text, 2n)), "Invalid saved payment")
         plan : I.Plan <- Input.accepted(I.Plan, I.prepare(bytes, net))
         return native(sender, plan)
+
+def decode(net: I.Network, sender: String, +text: String) -> IO(S.Payment):
+  parse(String.starts_with(text, "approve:0x"), String.starts_with(text, "erc20:0x"), net, sender, text)
 
 def history(rows: List<&2, String>, +net: I.Network) -> IO(List<&2, S.Fees>):
   match rows:
     case Nil{}: IO.pure(List<&2, S.Fees>, [])
     case Con{+raw, rest}:
       do IO<List<&2, S.Fees>>:
-        p : S.Payment <- decode(String.starts_with(raw, "erc20:"), net, "", raw)
+        p : S.Payment <- decode(net, "", raw)
         tail : List<&2, S.Fees> <- history(rest, net)
         return S.fees(p) <> tail
 
@@ -54,14 +64,17 @@ def require(d: S.Decision) -> IO(Unit):
     case S.OverBudget{}: IO.die(Unit, 1, "The maximum total fee exceeds your gas budget")
     case S.Accept{}: IO.pure(Unit, Unit{})
 
-def simulate(+db: U32, parent: String, id: String, +net: I.Network, +node: Core.Node, +block: String, p: S.Payment) -> IO(String):
+def simulate(+db: U32, +parent: String, id: String, +net: I.Network, +node: Core.Node, +block: String, p: S.Payment) -> IO(String):
   match p:
-    case S.Token{sender, +payment}:
-      T.Payment{_, _, tip, price, encoded, contract, to, units} = payment
+    case S.Token{sender, +payment, True{}}:
+      do IO<String>:
+        asset : String <- Token.identity(db, parent, payment)
+        prior : String <- Token.repeat_approval(db, parent, node, net, block, sender, payment)
+        Token.payload(True{}, db, id, asset, "", prior, net, payment)
+    case S.Token{sender, +payment, False{}}:
       do IO<String>:
         +scale : String <- Store.scalar(db, "SELECT scale FROM token_plans WHERE plan=?", [parent])
-        call : Pay.Call <- Token.transfer(node, Domain.state_tag(net, Some{block}), sender, scale, contract, to, units, tip, price)
-        Token.simulate(db, node, net, block, call, encoded)
+        Token.simulate_transfer(db, node, net, block, sender, scale, payment)
         Store.execute(db, "INSERT INTO token_plans VALUES(?,?)", [id, scale])
         return "erc20:0x" ++ D.hex_encode(T.raw(payment))
     case S.Native{sender, +transfer}:
@@ -83,17 +96,17 @@ def validate(nonce: I.Octets, expected: String, encoded: I.Octets) -> IO(Nat):
 def gas(p: S.Payment, expected: String) -> IO(Nat):
   match p:
     case S.Native{_, I.Transfer{_, nonce, _, _, encoded, _, _}}: validate(nonce, expected, encoded)
-    case S.Token{_, T.Payment{_, nonce, _, _, encoded, _, _, _}}: validate(nonce, expected, encoded)
+    case S.Token{_, T.Payment{_, nonce, _, _, encoded, _, _, _}, _}: validate(nonce, expected, encoded)
 
 def value(p: S.Payment) -> I.Octets:
   match p:
     case S.Native{_, I.Transfer{_, _, _, _, _, _, amount}}: amount
-    case S.Token{_, _}: []
+    case S.Token{_, _, _}: []
 
 def saved_nonce(p: S.Payment) -> I.Octets:
   match p:
     case S.Native{_, I.Transfer{_, nonce, _, _, _, _, _}}: nonce
-    case S.Token{_, T.Payment{_, nonce, _, _, _, _, _, _}}: nonce
+    case S.Token{_, T.Payment{_, nonce, _, _, _, _, _, _}, _}: nonce
 
 def funded(+candidate: S.Payment, units: Nat, price: I.Octets, funds: I.Octets) -> IO(S.Payment):
   do IO<S.Payment>:
@@ -136,8 +149,7 @@ def run(+cancel: Bool, args: List<String>, file: String) -> IO(Unit):
         state : String <- Store.scalar(db, "SELECT state FROM evm_plans WHERE id=?", [parent])
         Input.check(Bool.not(String.starts_with(state, "confirmed")), "The original payment is already confirmed")
         +raw : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [parent])
-        Input.check(Bool.not(String.starts_with(raw,"approve:")), "Cannot speed up or cancel an allowance change")
-        +p : S.Payment <- decode(String.starts_with(raw, "erc20:"), net, sender, raw)
+        +p : S.Payment <- decode(net, sender, raw)
         +originalGas : Nat <- gas(p, nonce)
         rows : String <- Store.scalar(db, "SELECT group_concat(raw,',') FROM evm_plans WHERE original=?", [parent])
         prior : List<&2, S.Fees> <- history(String.split(rows, ','), net)

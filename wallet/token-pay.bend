@@ -51,10 +51,9 @@ def observation(hyper: Bool, db: U32, node: Core.Node, id: String) -> IO(String)
     case True{}: Store.scalar(db, "SELECT block FROM evm_plans WHERE id=?", [id])
     case False{}: E.block(node, "latest")
 
-def saved(+db: U32, id: String, +net: I.Network, +node: Core.Node, sender: String, scale: String, p: T.Payment) -> IO(Unit):
+def simulate_transfer(db: U32, +node: Core.Node, +net: I.Network, +block: String, sender: String, scale: String, p: T.Payment) -> IO(Unit):
   T.Payment{_, _, tip, cap, gas, contract, to, units} = p
   do IO<Unit>:
-    +block : String <- observation(Domain.hyper(net), db, node, id)
     call : Pay.Call <- transfer(node, Domain.state_tag(net, Some{block}), sender, scale, contract, to, units, tip, cap)
     simulate(db, node, net, block, call, gas)
 
@@ -82,43 +81,44 @@ def approval(+node: Core.Node, +state: Domain.Tag, +sender: String, +address: St
     data : String = "0x" ++ D.hex_encode(Grant.calldata(spender,units))
     return Request{Pay.Call{sender,address,"data",data,Pay.quantity(tip),Pay.quantity(price)},prior}
 
-def identity(db: U32, id: String, p: T.Payment) -> IO(Unit):
+def identity(db: U32, id: String, p: T.Payment) -> IO(String):
   T.Payment{_,nonce,_,_,_,contract,spender,units} = p
-  do IO<Unit>:
-    _ : String <- Store.scalar(db,"SELECT a.asset FROM approval_plans a JOIN evm_plans e ON e.id=a.plan JOIN profiles p USING(name) " ++
+  Store.scalar(db,"SELECT a.asset FROM approval_plans a JOIN evm_plans e ON e.id=a.plan JOIN profiles p USING(name) " ++
       "JOIN erc20 t ON t.name=e.name AND t.id=a.asset AND t.genesis=e.genesis AND t.domain=p.chain||':'||p.network " ++
       "WHERE a.plan=? AND e.nonce=? AND t.contract=? AND a.spender=? AND a.target=?",
       [id,Amount.decimal(nonce),"0x" ++ D.hex_encode(contract),"0x" ++ D.hex_encode(spender),Amount.decimal(units)])
-    return Unit{}
 
 def loaded(+db: U32, +id: String, +text: String, net: I.Network) -> IO(T.Payment):
   do IO<T.Payment>:
     Input.check(String.starts_with(text,"approve:0x"), "Invalid saved allowance change")
     bytes : I.Octets <- Input.require(I.Octets,D.hex(String.drop(text,10n)),"Invalid saved approval")
     +p : T.Payment <- Input.accepted(T.Payment,Grant.prepare(bytes,net))
-    identity(db,id,p)
+    _ : String <- identity(db,id,p)
     return p
 
-def repeat_approval(+db: U32, +id: String, +node: Core.Node, +net: I.Network, sender: String, p: T.Payment) -> IO(Unit):
+def repeat_approval(+db: U32, id: String, +node: Core.Node, +net: I.Network, +block: String, sender: String, p: T.Payment) -> IO(String):
   T.Payment{_,_,tip,cap,gas,contract,spender,units} = p
-  do IO<Unit>:
-    prior : String <- Store.scalar(db,"SELECT prior FROM approval_plans WHERE plan=?",[id])
-    +block : String <- E.block(node,"latest")
+  do IO<String>:
+    +prior : String <- Store.scalar(db,"SELECT prior FROM approval_plans WHERE plan=?",[id])
     req : Request <- approval(node,Domain.state_tag(net,Some{block}),sender,"0x" ++ D.hex_encode(contract),spender,units,tip,cap,Some{prior})
     simulate(db,node,net,block,call(req),gas)
+    return prior
 
-def repeat(grant: Bool, +db: U32, +id: String, node: Core.Node, +net: I.Network, sender: String, text: String) -> IO(Unit):
+def repeat(grant: Bool, +db: U32, +id: String, +node: Core.Node, +net: I.Network, sender: String, text: String) -> IO(Unit):
   match grant:
     case True{}:
       do IO<Unit>:
         p : T.Payment <- loaded(db,id,text,net)
-        repeat_approval(db,id,node,net,sender,p)
+        block : String <- E.block(node,"latest")
+        _ : String <- repeat_approval(db,id,node,net,block,sender,p)
+        return Unit{}
     case False{}:
       do IO<Unit>:
         scale : String <- Store.scalar(db, "SELECT scale FROM token_plans WHERE plan=?", [id])
         bytes : I.Octets <- Input.require(I.Octets, D.hex(String.drop(text, 8n)), "Invalid saved transfer")
         p : T.Payment <- Input.accepted(T.Payment, T.prepare(bytes, net))
-        saved(db, id, net, node, sender, scale, p)
+        block : String <- observation(Domain.hyper(net), db, node, id)
+        simulate_transfer(db, node, net, block, sender, scale, p)
 
 def recheck(token: Bool, +text: String, +db: U32, +id: String, node: Core.Node) -> IO(Unit):
   match token:

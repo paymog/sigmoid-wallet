@@ -732,7 +732,7 @@ If the nonce was consumed without a known receipt, the winner is unknown. A node
 
 HyperEVM exposes only the latest nonce. The wallet can report a pending transaction by hash. A missing hash does not rule out a pending payment. The wallet cannot see the full pending pool or detect a change that the node does not report.
 
-To speed up an unconfirmed native payment, ERC-20 transfer or HyperCore deposit, use `evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET`. Always name the original plan first. The wallet keeps its signed transaction and saves a new plan. Only the two fee rates change. Use hex quantities in wei per gas and a total budget in wei.
+To speed up an unconfirmed native payment, ERC-20 transfer, allowance change or HyperCore deposit, use `evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET`. Always name the original plan first. The wallet keeps its signed transaction and saves a new plan. Only the two fee rates change. Use hex quantities in wei per gas and a total budget in wei.
 
 ```sh
 ./sigmoid-wallet --db public.db evm-speed-up rent 8545 rent-fast 0xb2d05e00 0x9502f9000 0x35b60b7980000
@@ -742,7 +742,7 @@ Raise each rate by at least 10% over **every** earlier plan for this nonce. Roun
 
 Review and approve the new request offline. The old approval cannot sign it. Use `evm-submit rent-fast 8545` with the new signed bytes. Check either plan with `evm-status`. A speed-up does not guarantee that the original will lose.
 
-To try to cancel an unconfirmed native payment, token transfer or HyperCore deposit, use `evm-cancel` with the same arguments and fee rules. Name the original even if you prepared a speed-up. This example raises both rates above the example speed-up:
+To try to cancel an unconfirmed native payment, token transfer, allowance change or HyperCore deposit, use `evm-cancel` with the same arguments and fee rules. Name the original even if you prepared a speed-up. This example raises both rates above the example speed-up:
 
 ```sh
 ./sigmoid-wallet --db public.db evm-cancel rent 8545 rent-stop 0xee6b2800 0xba43b7400 0x47868c0000000
@@ -766,7 +766,9 @@ To grant or revoke access, refresh the account and token, then run `sigmoid-wall
 
 Take `result.payload` from the JSON response to the offline signer. Check the contract, spender and amount. Submit the signed bytes with `evm-submit PLAN PORT`. If the allowance has changed or the simulation does not return exactly `true`, the wallet refuses to send. The spender can still use the old allowance before the transaction lands.
 
-Run `evm-status PLAN PORT` and check the allowance separately from the receipt. `sigmoid-view --db FILE outcome PLAN` and `payments NAME` show the last check in `allowance`. Only `status: "set"` means the transaction succeeded and the observed amount matched the target. A later spend can change it again. Use the command line for allowance changes. Balance previews, speed-ups and cancellations are unavailable for them.
+Run `evm-status PLAN PORT` and check the allowance separately from the receipt. `sigmoid-view --db FILE outcome PLAN` and `payments NAME` show the last check in `allowance`. Only `status: "set"` means the transaction succeeded and the observed amount matched the target. A later spend can change it again. Use the command line for allowance changes. Balance previews are unavailable.
+
+To speed up a grant or revocation, name the original plan in `evm-speed-up`. The wallet checks that the allowance has not changed and repeats the simulation at the original gas limit. Review and sign the new `approve:0x` request offline. To try to stop the change, use `evm-cancel`. A cancellation sends zero to yourself. It does not revoke an existing allowance. Check `evm-status` to see which plan won.
 
 ## Solana payments
 
