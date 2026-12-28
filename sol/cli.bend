@@ -61,10 +61,20 @@ def extra(x: Spend.Extra, cost: Word(256n)) -> IO(Unit):
         IO.print_err("Account rent bound: " ++ F.decimal(rent) ++ " lamports")
         IO.print_err("Total fee bound: " ++ F.decimal(cost) ++ " lamports")
 
-def approve(mode: Policy.Mode, scope: String, hash: String, text: String, secret: Maybe<&2, Build.Bytes>, preimage: Build.Bytes, payer: String, lines: List<&2, String>, seed: Build.Bytes, facts: F.Facts) -> IO(Unit):
+def total(xs: List<&2, F.Payment>) -> IO(Unit):
+  match xs:
+    case +a <> +b <> rest:
+      do IO<Unit>:
+        sum : Word(256n) <- Input.require(Word(256n), F.total(a <> b <> rest), "SOL total overflow")
+        IO.print_err("Total: " ++ F.decimal(sum) ++ " lamports")
+    case _: IO.pure(Unit, Unit{})
+
+def approve(mode: Policy.Mode, scope: String, hash: String, text: String, secret: Maybe<&2, Build.Bytes>, preimage: Build.Bytes, payer: String, lines: List<&2, String>, seed: Build.Bytes, +facts: F.Facts) -> IO(Unit):
+  F.Facts{_, _, _, _, xs, _} = facts
   do IO<Unit>:
     IO.print_err("Recent blockhash: " ++ hash)
     display(lines)
+    total(xs)
     own : String <- Attest.own(seed)
     Approval.authorize(mode, scope, payer, text, Some{G.Evidence{facts, own, []}}, u => sign(secret, preimage))
 

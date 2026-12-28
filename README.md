@@ -186,7 +186,7 @@ Release v0.1.0 returned `not_found` for both `no_snapshot` and `no_plan`.
 | `balance NAME` | Bitcoin `spendable` in satoshis. Bitcoin observations give the checkpoint `hash`. Coverage is for the synced descriptor scan, with its birthday and gap limit. |
 | `history NAME`, `utxos NAME` | Bitcoin `outputs`: `txid`, `vout`, `sats`, `address`, `depth`, `state` and nullable `spender`. `utxos` excludes spent outputs. If the database has transaction tracking, `history` also lists `unsettled` tracked transactions without confirmations. Each has the fields of `status` below. A transaction can also have an output. Do not add these records to the balance. |
 | `status NAME TXID` | Bitcoin `txid`, `state`, `depth`, `in_pool` and nullable `rival`. |
-| `reconcile PLAN` | Bitcoin batch rows checked against the saved PSBT, with `total`, `fee` and `cap` in satoshis and the saved payment `state`. |
+| `reconcile PLAN` | Bitcoin or SOL batch rows checked against the saved transaction, with `total`, `fee` and `cap` in satoshis or lamports and the saved payment `state`. |
 | `evm-show NAME` | `balance` and `base_fee` in wei, `pending_nonce`, `genesis`, observation `height` and `hash`, and top-level `history` with `height`, `txid`, `sender`, nullable `recipient` and `wei`. |
 | `sol-show NAME` | `balance` in lamports, the balance `slot` (`null` for an older snapshot), observation `blockhash` and `last_valid_height`, and signature `history` with `slot`, `signature` and `status`. |
 | `evm-token-show NAME ID`, `sol-token-show NAME ID` | `id`, `balance` and nullable `decimals`. ERC-20 adds `contract`, `genesis` and observation `hash`. SPL adds `mint`, `account` and the token balance `slot` (`null` for an older snapshot). Neither records token history. |
@@ -810,6 +810,16 @@ Supply the trusted blockhash from the selected cluster. The last two numbers are
 ```sh
 ./sigmoid-wallet --db public.db sol-prepare payer 8899 rent "$TO" 1000000 5000 "$BLOCKHASH"
 ```
+
+To pay several people in one transaction, replace `RECIPIENT LAMPORTS` with `--batch FILE`. Use the Bitcoin batch CSV rules above, but enter **SOL** with up to nine decimal places. The fee cap stays in lamports. A repeated address shares one account, but each line is a separate transfer. Identical payments need distinct, nonempty references. References stay in the wallet and are not signed.
+
+```sh
+printf 'address,amount,reference\n%s,0.002,invoice A\n%s,0.003,invoice B\n' "$TO" "$OTHER" > payments.csv
+./sigmoid-wallet --db public.db sol-prepare payer 8899 payroll --batch payments.csv 5000 "$BLOCKHASH"
+./sigmoid-view --db public.db reconcile payroll
+```
+
+The signed transaction must fit in 1,232 bytes. It uses 166 bytes plus 32 per distinct recipient and 17 per row. Both compute options together add 52 bytes. That allows 21 distinct recipients (20 with options), or 60 rows to one address (57 with options). The signer shows each transfer in file order and the total. Check both before approving. Preview combines balance changes by address. All transfers succeed or all fail, though a failed transaction can still cost a network fee. Run `sol-status` before `reconcile` to update the saved status for every row.
 
 For either `sol-prepare` or `sol-token-prepare`, append `--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS` after the blockhash. Supply both options in that order or omit both. The limit is 1 to 1,400,000 units. The price is an unsigned 64-bit integer in micro-lamports per unit. The wallet does not estimate a price. For example, `--compute-unit-limit 200000 --compute-unit-price 6` adds 2 lamports. Set the fee cap to at least 5,002 lamports for this example without account creation.
 

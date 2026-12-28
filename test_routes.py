@@ -128,8 +128,7 @@ def accounts():
         yield args, ETH, asset, action['destination'], json.dumps(action).encode(), json.dumps(other).encode()
     for net in ('devnet', 'mainnet'):
         args = ['sol', 'sign', '--network', net, '--blockhash']
-        msg = bytearray(sol.MESSAGE)
-        msg[-14] = 1
+        msg = sol.repeated()
         yield ([*args, sol.BLOCKHASH], sol.PAYER.decode(), f'sol:{net}:native', sol.BLOCKHASH,
                base64.b64encode(sol.UNSIGNED + msg), base64.b64encode(sol.UNSIGNED + sol.MESSAGE))
         yield ([*args, str(spl.BLOCK)], sol.PAYER.decode(), f'sol:{net}:spl:{spl.MINT}', str(spl.OWNER),

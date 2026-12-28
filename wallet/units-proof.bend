@@ -1,5 +1,5 @@
 import Base
-import ./units.bend as U
+import ./scale.bend as U
 import ../hype/amount.bend as Amount
 import ../amount.bend as Decimal
 import ../amount-math.bend as M

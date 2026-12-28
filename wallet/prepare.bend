@@ -10,7 +10,7 @@ import ./profile.bend as Profile
 import ./quote.bend as Quote
 import ./payment.bend as Payment
 import ./batch.bend as Batch
-import bend-kit-files@0.5.0.0/files.bend as Fs
+import ./batch-file.bend as Csv
 import ./watch.bend as Watch
 import ./discover.bend as Discover
 import ../bitcoin/address.bend as Addr
@@ -73,32 +73,18 @@ def reserve(inputs: List<&2, Tx.TxIn>, +db: U32, +node: Core.Node, +tip: String,
         Store.execute(db, "INSERT INTO reservations VALUES(?,?,?,?)", [network, txid, Nat.show(index), id])
         reserve(tail, db, node, tip, network, id)
 
-def read_batch(pair: File & Result<&1, &1, U32 & String, String>, size: U32, network: String, rate: Nat, cap: String) -> IO(Payment.Payment & String):
-  (f, result) = pair
+def payment_rows(pair: Batch.Rows & String, rate: Nat, cap: String) -> IO(Payment.Payment & String):
+  (rows, csv) = pair
   do IO<Payment.Payment & String>:
-    File.close(f)
-    +csv : String <- IO.pass(String, result)
-    rows : Batch.Rows <- Input.accepted(Batch.Rows, Batch.parse(csv, network))
-    Input.check(Nat.is_eq(String.length(csv), U32.to_nat(size)), "Incomplete or non-ASCII batch")
     payment : Payment.Payment <- Input.require(Payment.Payment, Payment.build(Some{Batch.outputs(rows)}, Some{rate}, cap, 0n, 1n), "Invalid payment total, weight or fee cap")
     return (payment, csv)
-
-def batch(info: Fs.Info, path: String, network: String, rate: Nat, cap: String) -> IO(Payment.Payment & String):
-  match info:
-    case Fs.Info{Fs.Regular{}, (0, +size), _}:
-      do IO<Payment.Payment & String>:
-        Input.check(U32.is_le(size, 24576), "Batch exceeds 24 KiB")
-        f : File <- IO.try(File, File.open(path, "r"))
-        pair : File & Result<&1, &1, U32 & String, String> <- File.read(f, 24577)
-        read_batch(pair, size, network, rate, cap)
-    case _: IO.die(Payment.Payment & String, 1, "Expected a regular batch file up to 24 KiB")
 
 def request(args: List<String>, network: String, rate: Nat, cap: String) -> IO(Payment.Payment & String):
   match args:
     case ["--batch", +path]:
       do IO<Payment.Payment & String>:
-        info : Fs.Info <- IO.try(Fs.Info, Fs.stat(path))
-        batch(info, path, network, rate, cap)
+        pair : Batch.Rows & String <- Csv.load(path, Batch.Bitcoin{}, network)
+        payment_rows(pair, rate, cap)
     case pairs:
       do IO<Payment.Payment & String>:
         payment : Payment.Payment <- Input.require(Payment.Payment, Payment.parse(pairs, network, Nat.show(rate), cap, 0n, 1n), "Invalid payment intent")
@@ -112,8 +98,7 @@ def save(csv: String, +db: U32, id: String, tx: Tx.Tx, payment: Payment.Payment,
       change = List.drop(&2, Tx.TxOut, Build.outputs(tx), count)
       do IO<Unit>:
         Input.check(Nat.is_le(String.length(encoded), 1048576n), "Batch PSBT exceeds 1 MiB")
-        Store.execute(db, "CREATE TABLE IF NOT EXISTS batches(plan TEXT PRIMARY KEY,csv TEXT NOT NULL,change_hex TEXT NOT NULL)", [])
-        Store.execute(db, "INSERT INTO batches VALUES(?,?,?)", [id, text, Decode.hex_encode(Tx.outs(change))])
+        Csv.save(db, id, text, Decode.hex_encode(Tx.outs(change)))
 
 def fund(+allowed: Maybe<&2, Control.Points>, list: String, file: String, +name: String, +network: String, +node: Core.Node, +id: String, rate: Nat, cap: String, intent: Payment.Payment & String) -> IO(Unit):
   (+payment, csv) = intent

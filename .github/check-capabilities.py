@@ -65,6 +65,8 @@ def operations(chain, kind):
            'export': prepare, 'submit': prefix + '-submit', 'status': prefix + '-status', 'recover': sync}
     if prefix == 'sol':
         ops['preview'] = 'sol-preview'
+        if kind == 'native':
+            ops['reconcile'] = 'reconcile'
     if prefix == 'evm':
         if kind == 'erc20':
             ops['allowance'] = 'evm-allowance'
@@ -96,8 +98,6 @@ def safety(mode, chain, kind, claims):
         review = f'{family}/policy-proof.bend:decided_{action}'
     levels = {'offline-review': 'proved', 'spending-policy': 'tested', 'local-signature': 'tested',
               'simulation': 'tested', 'settlement': 'tested', 'recovery': 'tested'}
-    if mode == 'solana-native':
-        levels['offline-review'] = 'tested'
     if kind == 'hardware':
         levels.update({'offline-review': 'assumed', 'spending-policy': 'none'})
     if kind in ('erc20', 'spl'):

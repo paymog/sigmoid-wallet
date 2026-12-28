@@ -10,6 +10,7 @@
         "The outcome reply includes checked_at, the wallet time of the last successful payment status check in Unix seconds as a string, or null if unknown.",
         "The payments reply lists plan names in plans and corresponding outcome results in rows from one saved snapshot. An unreadable payment has only name and error text.",
         "Bitcoin reconcile checks the batch against the saved PSBT and reports each row, the total, fee and cap in satoshis, and the saved payment status.",
+        "SOL reconcile checks each payment against the saved message and reports lamports, instruction index and saved status.",
         "Review returns fee.amount separately from fee.cap, the chosen total fee limit in satoshis, wei or lamports as a decimal string. The cap is null when not saved. A malformed cap stops review. A fee above the cap fails a wallet check."
       ],
       "commands": [
@@ -40,6 +41,7 @@
       "signs": false,
       "limits": [
         "Bitcoin prepare accepts --batch FILE for up to 128 recipients and 24 KiB. References are saved locally, not signed.",
+        "sol-prepare accepts --batch FILE for one atomic payment. Use SOL with up to nine decimal places. References stay local.",
         "A first submission requires a prepared plan. Only an explicit --retry with the same signed payment can repeat an eligible attempt. HyperCore cannot retry."
       ],
       "commands": [
@@ -414,12 +416,13 @@
         "prepare": "sol-prepare",
         "preview": "sol-preview",
         "export": "sol-prepare",
+        "reconcile": "reconcile",
         "submit": "sol-submit",
         "status": "sol-status",
         "recover": "sol-sync"
       },
       "safety": {
-        "offline-review": {"level": "tested", "evidence": "test_sol.py:test_solders_transactions"},
+        "offline-review": {"level": "proved", "evidence": "sol/policy-proof.bend:decided_native"},
         "spending-policy": {"level": "tested", "evidence": "test_routes.py:test_routes"},
         "local-signature": {"level": "tested", "evidence": "validator_check.py:test_lifecycle"},
         "simulation": {"level": "tested", "evidence": "validator_check.py:test_lifecycle"},
@@ -427,6 +430,7 @@
         "recovery": {"level": "tested", "evidence": "sol_check.py:test_restore"}
       },
       "limits": [
+        "A signed batch must fit in 1232 bytes: 166 plus 32 per distinct recipient, 17 per payment and 52 for optional compute settings.",
         "Check the cluster and recent blockhash independently. Sign again after expiry.",
         "History needs a short, unpruned page.",
         "Review warns if the SOL balance slot is missing or older than the simulation. Refresh the balance.",

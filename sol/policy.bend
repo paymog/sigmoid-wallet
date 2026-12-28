@@ -1,4 +1,5 @@
 import Base
+import bend-kit-int@0.2.0.0/int.bend as Int
 import ./build.bend as B
 import ./message.bend as M
 import ./token.bend as T
@@ -35,12 +36,12 @@ type Extra is Data:
   Policy{tip: Word(256n), rent: Word(256n)}
 
 type Review is Data:
-  NativeLines{lines: List<&2, String>}
+  NativeLines{lines: List<&2, String>, rows: B.Rows, budget: H.Budget}
   TokenLines{transfer: T.Transfer}
 
 def lines(review: Review) -> List<&2, String>:
   match review:
-    case NativeLines{ls}: ls
+    case NativeLines{ls, _, _}: ls
     case TokenLines{t}: T.lines(t)
 
 type Accepted is Data:
@@ -68,16 +69,36 @@ def bill(simple: Bool, base: Word(256n), c: H.Creation, b: H.Budget, scope: Stri
 def finish(+c: H.Creation, +b: H.Budget, scope: String, facts: Word(256n) -> F.Facts, lines: Review) -> Decision:
   bill(H.basic(c, b), H.fee(), c, b, scope, facts, lines)
 
-def rendered(request: Result<&2, &2, String, M.Request>, +net: String, payer: B.Bytes, rows: List<&2, M.Transfer>, b: H.Budget) -> Decision:
+def rendered(request: Result<&2, &2, String, M.Request>, +net: String, payer: B.Bytes, +rows: List<&2, M.Transfer>, +b: H.Budget) -> Decision:
   match request:
     case Fail{err}: Fail{err}
     case Done{M.Request{_, _, lines}}:
-      finish(H.Existing{}, b, net, cost => native(net, M.address(payer), rows, cost), NativeLines{lines})
+      finish(H.Existing{}, b, net, cost => native(net, M.address(payer), rows, cost), NativeLines{lines, rows, b})
 
-def parsed(result: Result<&2, &2, String, List<&2, M.Transfer>>, net: String, msg: B.Bytes, +payer: B.Bytes, b: H.Budget) -> Decision:
+def valid(rows: B.Rows, +payer: B.Bytes) -> Bool:
+  match rows:
+    case Nil{}: True{}
+    case M.Transfer{key, le} <> tail:
+      Bool.not(M.same(key, payer)) && Bool.not(Int.U64.is_zero(M.amount.word(le))) && valid(tail, payer)
+
+def fits(total: Maybe<&2, Word(64n)>, bill: Maybe<&2, H.Fees>) -> Bool:
+  match total bill:
+    case Some{w} Some{H.Fees{_, _, fee}}:
+      room = Word.not(64n, w)
+      Cmp.is_le(Word.cmp(256n, fee, Amount.join(64n, 192n, room, Word.zero(192n))))
+    case _ _: False{}
+
+def guarded(ok: Bool, +msg: B.Bytes, net: String, +payer: B.Bytes, +rows: B.Rows, b: H.Budget) -> Decision:
+  match ok:
+    case False{}: Fail{"Invalid SOL accounts, amount or total with fee"}
+    case True{}: rendered(M.request(msg, payer, rows), net, payer, rows, b)
+
+def parsed(result: Result<&2, &2, String, B.Rows>, net: String, +msg: B.Bytes, +payer: B.Bytes, +b: H.Budget) -> Decision:
   match result:
     case Fail{err}: Fail{err}
-    case Done{+rows}: rendered(M.request(msg, payer, rows), net, payer, rows, b)
+    case Done{+rows}:
+      ok = M.same(msg, H.canonical(msg, payer, rows, b)) && (valid(rows, payer) && fits(B.total(rows), H.fees(H.Existing{}, b)))
+      guarded(ok, msg, net, payer, rows, b)
 
 def reconstructed(ok: Bool, +x: H.Native, net: String, msg: B.Bytes, +payer: B.Bytes) -> Decision:
   match ok:
@@ -114,6 +135,29 @@ def decide(accounts: Accounts, net: String, +msg: B.Bytes, +payer: B.Bytes) -> D
   match accounts:
     case Sol{}: sol(H.layout(msg), net, msg, payer)
     case Spl{source, dest}: token(H.fields(msg, payer), net, msg, payer, source, dest)
+
+def same_rows(xs: B.Rows, ys: B.Rows) -> Bool:
+  match xs ys:
+    case Nil{} Nil{}: True{}
+    case M.Transfer{key, le} <> tail M.Transfer{other, value} <> rest:
+      M.same(key, other) && (M.same(le, value) && same_rows(tail, rest))
+    case _ _: False{}
+
+def Prepared() -> Data: Result<&2, &2, String, B.Bytes>
+
+def confirm(result: Decision, +msg: B.Bytes, rows: B.Rows, hash: B.Bytes, b: H.Budget) -> Prepared:
+  match result:
+    case Fail{err}: Fail{err}
+    case Done{Accepted{_, _, NativeLines{_, decoded, budget}, _}}:
+      fields = M.same(H.block(msg), hash) && M.same(H.instructions(budget, 0n, []), H.instructions(b, 0n, []))
+      M.checked(&2, B.Bytes, same_rows(decoded, rows) && fields, "SOL message differs from requested payments", msg)
+    case _: Fail{"Expected native SOL"}
+
+def prepare(net: String, +payer: B.Bytes, +rows: B.Rows, +hash: B.Bytes, +b: H.Budget) -> Prepared:
+  +msg = H.native(False{}, b, payer, rows, hash)
+  do Result<&2, &2, String, B.Bytes>:
+    _: Unit <- M.checked(&2, Unit, Nat.is_le(List.length(&2, Nat, msg), 1167n), "Solana transaction exceeds 1232 bytes", Unit{})
+    confirm(decide(Sol{}, net, msg, payer), msg, rows, hash, b)
 
 type Input is Data:
   Packet{token: Bool, message: B.Bytes}
