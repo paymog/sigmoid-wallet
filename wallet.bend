@@ -211,23 +211,32 @@ def route(machine: Bool, +cmd: String, args: List<String>, file: String) -> IO(U
     case False{}:
       account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), cmd <> args, file, cmd)
 
+def node_flags(network: String, port: String, cookie: String) -> Bool:
+  String.eq(network, "--network") && String.eq(port, "--port") && String.eq(cookie, "--cookie")
+
+def node_usage() -> IO(Unit):
+  IO.die(Unit, 2, "Expected NAME --network NETWORK --port PORT --cookie FILE")
+
 def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
     case False{}:
       route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan") || String.eq(cmd, "cosigners"), cmd, args, file)
     case True{}:
       match args:
-        case name <> "--network" <> network <> "--port" <> port <> "--cookie" <> cookie <> rest:
-          bitcoin(cmd, rest, file, name, network, port, cookie)
+        case name <> n <> network <> p <> port <> c <> cookie <> rest:
+          Bool.pick(Unit -> IO(Unit), node_flags(n, p, c),
+            _ => bitcoin(cmd, rest, file, name, network, port, cookie), _ => node_usage())(Unit{})
         case _:
-          IO.die(Unit, 2, "Expected NAME --network NETWORK --port PORT --cookie FILE")
+          node_usage()
 
 def node(args: List<String>) -> IO(Unit):
   match args:
-    case ["fees", "--network", network, "--port", port, "--cookie", cookie, mode, value]:
-      Quote.run(network, port, cookie, mode, value)
-    case ["check", "--network", network, "--port", port, "--cookie", cookie]:
-      Core.check(network, port, cookie)
+    case [cmd, n, network, p, port, c, cookie, mode, value]:
+      Bool.pick(Unit -> IO(Unit), String.eq(cmd, "fees") && node_flags(n, p, c),
+        _ => Quote.run(network, port, cookie, mode, value), _ => IO.die(Unit, 2, usage()))(Unit{})
+    case [cmd, n, network, p, port, c, cookie]:
+      Bool.pick(Unit -> IO(Unit), String.eq(cmd, "check") && node_flags(n, p, c),
+        _ => Core.check(network, port, cookie), _ => IO.die(Unit, 2, usage()))(Unit{})
     case _:
       IO.die(Unit, 2, usage())
 
