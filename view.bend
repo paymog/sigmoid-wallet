@@ -5,7 +5,7 @@ import ./wallet/result.bend as R
 def help() -> String:
   "{\"usage\":\"sigmoid-view --db FILE COMMAND [NAME [ID]] " ++
   "(Bitcoin receive addresses: addresses NAME)\",\"commands\":[" ++
-  "\"list\",\"addresses\",\"plan\",\"plans\",\"payments\",\"outcome\",\"preview\",\"review\"," ++
+  "\"list\",\"addresses\",\"plan\",\"plans\",\"payments\",\"outcome\",\"preview\",\"review\",\"reconcile\"," ++
   "\"balance\",\"history\",\"utxos\",\"status\"," ++
   "\"evm-show\",\"evm-token-show\",\"evm-allowances\",\"sol-show\",\"sol-token-show\",\"hyper-show\",\"tokens\"]}"
 

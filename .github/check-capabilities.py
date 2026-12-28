@@ -51,7 +51,7 @@ def operations(chain, kind):
         ops = {'watch': watch, 'receive': 'receive', 'sync': 'sync', 'prepare': 'prepare',
                'hardware-export': 'export-device', 'import-signed': 'combine' if kind == 'multisig' else 'import-signed',
                'preflight': 'preflight', 'submit': 'broadcast', 'status': 'status', 'replace': 'bump',
-               'child-pays': 'cpfp', 'recover': 'restore'}
+               'child-pays': 'cpfp', 'recover': 'restore', 'reconcile': 'reconcile'}
         if kind != 'hardware':
             ops['export'] = 'export-psbt'
         if kind == 'multisig':

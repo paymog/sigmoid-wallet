@@ -17,6 +17,7 @@ import ./wallet/units.bend as Units
 import ./wallet/choose.bend as Choose
 import ./wallet/build.bend as Build
 import ./wallet/prepare.bend as Prepare
+import ./wallet/reconcile.bend as Reconcile
 import ./wallet/coins.bend as Coins
 import ./wallet/cpfp.bend as Cpfp
 import ./wallet/preflight.bend as Preflight
@@ -47,6 +48,7 @@ import ./decoding.bend as Decode
 
 def usage() -> String:
   "Usage: sigmoid-wallet inspect <btc|eth|sol|hype> --network NETWORK ADDRESS\nsigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage() ++
+  "\nsigmoid-wallet --db FILE prepare NAME --network NETWORK --port PORT --cookie FILE PLAN (--rate SAT_VB | --blocks TARGET) MAX_FEE_SAT [--only POINTS] (ADDRESS BTC ... | --batch FILE)\nCSV: address,amount,reference (BTC, 128 payments, 24 KiB)\nsigmoid-wallet --db FILE reconcile PLAN" ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
   "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities." ++
   "\nsigmoid-wallet --db FILE evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET" ++
@@ -99,6 +101,8 @@ def saved(plan: Bool, file: String, +cmd: String, name: String) -> IO(Unit):
 
 def plan_command(kind: String, file: String, +cmd: String, name: String) -> IO(Unit):
   match kind:
+    case "reconcile":
+      Reconcile.run(file, name)
     case "export-device":
       Device.run(file, name)
     case "import-signed":
@@ -195,7 +199,7 @@ def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) ->
         case _:
           IO.die(Unit, 2, "Invalid wallet account command or arguments")
     case False{}:
-      local(String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "import-signed") || String.eq(cmd, "combine") || String.eq(cmd, "status"), args, file)
+      local(String.eq(cmd, "reconcile") || String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "import-signed") || String.eq(cmd, "combine") || String.eq(cmd, "status"), args, file)
 
 def route(machine: Bool, +cmd: String, args: List<String>, file: String) -> IO(Unit):
   match machine:

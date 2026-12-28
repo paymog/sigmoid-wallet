@@ -9,6 +9,7 @@
         "Snapshot replies include refreshed_at, the wallet clock in Unix seconds, or null for an unknown refresh time. Each token has its own refresh time. This is not a block or transfer time.",
         "The outcome reply includes checked_at, the wallet time of the last successful payment status check in Unix seconds as a string, or null if unknown.",
         "The payments reply lists plan names in plans and corresponding outcome results in rows from one saved snapshot. An unreadable payment has only name and error text.",
+        "Bitcoin reconcile checks the batch against the saved PSBT and reports each row, the total, fee and cap in satoshis, and the saved payment status.",
         "Review returns fee.amount separately from fee.cap, the chosen total fee limit in satoshis, wei or lamports as a decimal string. The cap is null when not saved. A malformed cap stops review. A fee above the cap fails a wallet check."
       ],
       "commands": [
@@ -25,6 +26,7 @@
         "plan",
         "plans",
         "preview",
+        "reconcile",
         "review",
         "sol-show",
         "sol-token-show",
@@ -36,7 +38,10 @@
     "cli-wallet": {
       "asset": "sigmoid-wallet",
       "signs": false,
-      "limits": ["A first submission requires a prepared plan. Only an explicit --retry with the same signed payment can repeat an eligible attempt. HyperCore cannot retry."],
+      "limits": [
+        "Bitcoin prepare accepts --batch FILE for up to 128 recipients and 24 KiB. References are saved locally, not signed.",
+        "A first submission requires a prepared plan. Only an explicit --retry with the same signed payment can repeat an eligible attempt. HyperCore cannot retry."
+      ],
       "commands": [
         "broadcast",
         "bump",
@@ -69,6 +74,7 @@
         "preflight",
         "prepare",
         "receive",
+        "reconcile",
         "restore",
         "sol-prepare",
         "sol-preview",
@@ -136,6 +142,7 @@
         "receive": "receive",
         "sync": "sync",
         "prepare": "prepare",
+        "reconcile": "reconcile",
         "export": "export-psbt",
         "hardware-export": "export-device",
         "import-signed": "import-signed",
@@ -170,6 +177,7 @@
         "receive": "receive",
         "sync": "sync",
         "prepare": "prepare",
+        "reconcile": "reconcile",
         "export": "export-psbt",
         "hardware-export": "export-device",
         "import-signed": "import-signed",
@@ -203,6 +211,7 @@
         "receive": "receive",
         "sync": "sync",
         "prepare": "prepare",
+        "reconcile": "reconcile",
         "hardware-export": "export-device",
         "import-signed": "import-signed",
         "preflight": "preflight",
@@ -235,6 +244,7 @@
         "receive": "receive",
         "sync": "sync",
         "prepare": "prepare",
+        "reconcile": "reconcile",
         "export": "export-psbt",
         "hardware-export": "export-device",
         "import-signed": "combine",
