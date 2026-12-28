@@ -45,7 +45,7 @@ SITES = {
     'spend/attest:attest': ['spend/cli:command'],
     'evm/transaction:sign_approved': ['evm/transaction:approve'],
     'evm/transaction:approve': ['evm/transaction:sign', 'evm/transaction:token', 'evm/transaction:grant',
-                                'evm/transaction:swap'],
+                                'evm/transaction:vault', 'evm/transaction:swap'],
     'sol/cli:sign': ['sol/cli:approve'],
     'hype/spot:sign_parts': ['hype/spot:sign'],
     'approval:authorize': ['btc/cli:authorize', 'evm/transaction:approve', 'evm/vote-cli:prepare',

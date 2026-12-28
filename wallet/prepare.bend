@@ -100,11 +100,11 @@ def request(args: List<String>, network: String, rate: Nat, cap: String) -> IO(P
     case pairs:
       direct(pairs, network, rate, cap)
 
-def save(csv: String, +db: U32, id: String, tx: Tx.Tx, payment: Payment.Payment, encoded: String) -> IO(Unit):
+def save(csv: String, +db: U32, id: String, tx: Tx.Tx, outputs: List<&2, Tx.TxOut>, encoded: String) -> IO(Unit):
   match csv:
     case "": IO.pure(Unit, Unit{})
     case text:
-      count = List.length(&2, Tx.TxOut, Build.txouts(payment))
+      count = List.length(&2, Tx.TxOut, outputs)
       change = List.drop(&2, Tx.TxOut, Build.outputs(tx), count)
       do IO<Unit>:
         Input.check(Nat.is_le(String.length(encoded), 1048576n), "Batch PSBT exceeds 1 MiB")
@@ -112,6 +112,9 @@ def save(csv: String, +db: U32, id: String, tx: Tx.Tx, payment: Payment.Payment,
 
 def fund(+allowed: Maybe<&2, Control.Points>, list: String, +target: Store.Target, +name: String, +network: String, +node: Core.Node, +id: String, rate: Nat, cap: String, intent: Payment.Payment & String) -> IO(Unit):
   (+payment, csv) = intent
+  +outputs = Build.txouts(payment)
+  # Capture the two 64-bit amounts once instead of carrying 128 fields through every IO step.
+  construct = Build.construct(payment)
   do IO<Unit>:
     +net : Addr.Network <- Build.network(network)
     +db : U32 <- Store.payment(target, name, "sync")
@@ -125,12 +128,12 @@ def fund(+allowed: Maybe<&2, Control.Points>, list: String, +target: Store.Targe
     Store.execute(db, "DELETE FROM candidates WHERE txid||':'||vout IN (SELECT point FROM frozen WHERE name=?)", [name])
     Coins.restrict(allowed, db, list)
     coins : List<&2, B.Funding> <- funds(db, net, source)
-    +encoded : String <- Build.construct(rules, db, desc, net, coins, payment, source)
+    +encoded : String <- construct(rules, db, desc, net, coins, source)
     raw : P.Psbt <- Input.require(P.Psbt, P.parse.base64(encoded), "Invalid payment file")
     +tx : Tx.Tx <- Input.require(Tx.Tx, P.tx(raw), "Missing unsigned transaction")
-    save(csv, db, id, tx, payment, encoded)
+    save(csv, db, id, tx, outputs, encoded)
     reserve(Tx.inputs(tx), db, node, tip, network, id)
-    recipients : String = Decode.hex_encode(Tx.outs(Build.txouts(payment)))
+    recipients : String = Decode.hex_encode(Tx.outs(outputs))
     Store.execute(db, "INSERT INTO plans(id,name,network,tip,recipients,rate,cap,psbt) VALUES(?,?,?,?,?,?,?,?)", [id, name, network, tip, recipients, Nat.show(rate), cap, encoded])
     Store.publish(target, db, encoded)
 
