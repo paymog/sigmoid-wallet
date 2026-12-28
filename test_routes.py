@@ -111,10 +111,12 @@ def bitcoin(tmp):
 
 
 def accounts():
-    for args, chain in [(eth.SEPOLIA, 11155111), (eth.HYPEREVM, 998), (eth.ETH_MAINNET, 1), (eth.HYPEREVM_MAINNET, 999)]:
+    for args, chain in [(eth.SEPOLIA, 11155111), (eth.HYPEREVM, 998), (eth.ETH_MAINNET, 1), (eth.HYPEREVM_MAINNET, 999),
+                        (['base', 'sign', '--network', 'mainnet'], 8453), (['base', 'sign', '--network', 'sepolia'], 84532)]:
         for token in (False, True):
             contract = bytes.fromhex('cd' * 20)
-            asset = f'evm:{chain}:' + ('erc20:' + contract.hex() if token else 'native')
+            family = 'base' if args[0] == 'base' else 'evm'
+            asset = f'{family}:{chain}:' + ('erc20:' + contract.hex() if token else 'native')
 
             def packet(to):
                 data = bytes.fromhex('a9059cbb') + bytes(12) + to + (1).to_bytes(32) if token else b''
@@ -178,7 +180,7 @@ class Routes(unittest.TestCase):
                     self.assertTrue(psbt.PSBT.from_base64(signed.decode()).inputs[0].partial_sigs)
                 elif asset.startswith('sol:'):
                     Transaction.from_bytes(base64.b64decode(signed)).verify()
-                elif asset.startswith('evm:'):
+                elif asset.startswith(('evm:', 'base:')):
                     self.assertEqual(Account.recover_transaction(signed.decode()), signer)
                 else:
                     self.assertIn('r', json.loads(signed)['signature'])

@@ -163,10 +163,6 @@ def spot(accepted: Spot.Accepted, main: Bool) -> String:
   asset = "{\"kind\":\"token\",\"name\":\"HYPE\",\"id\":" ++ R.quote(Hyper.token(main)) ++ ",\"decimals\":8}"
   facts(None{}, f, asset, Bitcoin.signed("HyperCore spot transfer and network"))
 
-def evm_network(chain: String, network: String) -> Eth.Network:
-  +main = String.eq(network, "mainnet")
-  Bool.pick(Eth.Network, String.eq(chain, "eth"), Bool.pick(Eth.Network, main, Eth.Ethereum{}, Eth.Sepolia{}), Bool.pick(Eth.Network, main, Eth.HyperEVMMainnet{}, Eth.HyperEVM{}))
-
 def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: String, plan: I.Plan, hash: String, path: String) -> IO(String):
   match spot_send bitcoin evm_payment:
     case True{} _ _:
@@ -180,8 +176,9 @@ def decode(spot_send: Bool, bitcoin: Bool, evm_payment: Bool, db: U32, profile: 
       I.Plan{+chain, +network, signer, name, +text} = plan
       +token = String.starts_with(text, "erc20:0x")
       +grant = String.starts_with(text, "approve:0x")
-      net = evm_network(chain, network)
       do IO<String>:
+        +net : Eth.Network <- Bitcoin.required(Eth.Network, Eth.lookup(chain ++ ":" ++ network), "Invalid EVM profile")
+        R.require(Bool.not(Eth.rollup(net)), "review", "unsupported", Eth.unsupported())
         R.require(grant || token || String.starts_with(text, "0x"), "review", "storage", "Invalid saved EVM payment")
         R.require(Nat.is_le(String.length(text), Bool.pick(Nat, grant, 392n, Bool.pick(Nat, token, 390n, 354n))), "review", "storage", "Oversize EVM request")
         offset : Nat = Bool.pick(Nat,grant,10n,Bool.pick(Nat,token,8n,2n))

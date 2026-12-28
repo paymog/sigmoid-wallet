@@ -41,6 +41,10 @@ def review_matches_transfer(hex, input, p, sig, ok):
       (Auth.exact(input, T.raw(p), ok), ({==}, {==}))
     case I.HyperEVMMainnet{}:
       (Auth.exact(input, T.raw(p), ok), ({==}, {==}))
+    case I.BaseMainnet{}:
+      (Auth.exact(input, T.raw(p), ok), ({==}, {==}))
+    case I.BaseSepolia{}:
+      (Auth.exact(input, T.raw(p), ok), ({==}, {==}))
 
 law canonical_transfer:
   for +p: T.Payment

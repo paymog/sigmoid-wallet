@@ -33,6 +33,7 @@ class PublicInspection(unittest.TestCase):
             ('btc', 'regtest', "m/84'/1'/0'/0/0", 'P2WPKH'),
             ('sol', 'devnet', None, 'public-key'),
             ('sol', 'mainnet', None, 'public-key'),
+            ('base', 'sepolia', None, 'EVM'), ('base', 'mainnet', None, 'EVM'),
             ('eth', 'sepolia', None, 'EVM'), ('eth', 'mainnet', None, 'EVM'),
             ('hype', 'testnet', None, 'EVM'), ('hype', 'mainnet', None, 'EVM'),
         ]:

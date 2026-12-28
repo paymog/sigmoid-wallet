@@ -194,7 +194,7 @@ def shown(+input: I.Octets, signer: String, +sig: I.Octets, a: S.Accepted<T.Paym
   S.Accepted{+p, scope, lines, +preimage, +facts} = a
   T.Payment{+net, nonce, tip, +cap, +gas, +contract, spender, +units} = p
   F.Facts{_, _, _, _, _, +fee} = facts
-  +id = "evm:" ++ Amount.decimal(L.expected_chain(net))
+  +id = I.spending(net)
   +body = payload(p)
   {input == preimage : I.Octets} & {preimage == W.packet(body) : I.Octets} &
   {G.signed(p, sig) == W.signed_packet(body, sig) : I.Octets} &
@@ -221,6 +221,8 @@ def finish(+input: I.Octets, +signer: String, +sig: I.Octets, +p: T.Payment, +co
     case T.Payment{I.Sepolia{}, _, _, _, _, _, _, _} Some{_}: (h, ({==}, ({==}, ({==}, ({==}, ({==}, fee))))))
     case T.Payment{I.HyperEVM{}, _, _, _, _, _, _, _} Some{_}: (h, ({==}, ({==}, ({==}, ({==}, ({==}, fee))))))
     case T.Payment{I.HyperEVMMainnet{}, _, _, _, _, _, _, _} Some{_}: (h, ({==}, ({==}, ({==}, ({==}, ({==}, fee))))))
+    case T.Payment{I.BaseMainnet{}, _, _, _, _, _, _, _} Some{_}: (h, ({==}, ({==}, ({==}, ({==}, ({==}, fee))))))
+    case T.Payment{I.BaseSepolia{}, _, _, _, _, _, _, _} Some{_}: (h, ({==}, ({==}, ({==}, ({==}, ({==}, fee))))))
 
 def step(+input: I.Octets, +net: I.Network, +signer: String, +sig: I.Octets, +p: T.Payment,
     h: {input == G.raw(p) : I.Octets} & {parsed(T.prepare(input, net)) == None{} : Maybe<&2, T.Payment>}) ->

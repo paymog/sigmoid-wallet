@@ -30,6 +30,31 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
         .expect("checked capability catalog")
 });
 
+impl Profile {
+    fn catalog_chain(&self, family: Family) -> Option<&'static str> {
+        match (self.chain.as_str(), family) {
+            ("btc", Family::Bitcoin) => Some("bitcoin"),
+            ("eth", Family::Evm) => Some("ethereum"),
+            ("base", Family::Evm) => Some("base"),
+            ("hype", Family::Evm) => Some("hyperevm"),
+            ("hype", Family::Core) => Some("hypercore"),
+            ("sol", Family::Solana) => Some("solana"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn can_sync(&self) -> bool {
+        let Some(chain) = self.catalog_chain(self.family()) else {
+            return false;
+        };
+        CATALOG.modes.values().any(|m| {
+            m.chain == chain
+                && m.networks.contains(&self.network)
+                && m.operations.contains_key("sync")
+        })
+    }
+}
+
 impl Kind {
     fn command(self) -> &'static str {
         match self {
@@ -44,13 +69,8 @@ impl Kind {
         }
     }
     pub fn supported(self, p: &Profile, family: Family) -> bool {
-        let chain = match (p.chain.as_str(), family) {
-            ("btc", Family::Bitcoin) => "bitcoin",
-            ("eth", Family::Evm) => "ethereum",
-            ("hype", Family::Evm) => "hyperevm",
-            ("hype", Family::Core) => "hypercore",
-            ("sol", Family::Solana) => "solana",
-            _ => return false,
+        let Some(chain) = p.catalog_chain(family) else {
+            return false;
         };
         let kind = match self {
             Self::Bitcoin => match p.path.split('/').nth(1) {
@@ -144,7 +164,6 @@ impl Token {
         }
     }
 }
-
 impl Kind {
     fn valid_reply(self, text: &str, network: &str, to: &str, amount: &str) -> bool {
         match self {

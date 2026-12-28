@@ -1,5 +1,6 @@
 import Base
 import ./batch.bend as C
+import ./evm-domain.bend as Domain
 import ./evm-batch.bend as M
 import ./evm-budget.bend as Budget
 import ./plan.bend as Plan
@@ -35,14 +36,6 @@ def query(+db: U32, sql: String, args: C.Lines, count: Nat) -> IO(C.Lines):
     R.sql(Unit, "reconcile", SQL.stmt.finalize(stmt))
     check(Bool.not(more))
     return row
-
-def network(id: String) -> IO(I.Network):
-  match id:
-    case "eth:mainnet:0x1": IO.pure(I.Network, I.Ethereum{})
-    case "eth:sepolia:0xaa36a7": IO.pure(I.Network, I.Sepolia{})
-    case "hype:testnet:0x3e6": IO.pure(I.Network, I.HyperEVM{})
-    case "hype:mainnet:0x3e7": IO.pure(I.Network, I.HyperEVMMainnet{})
-    case _: R.fail(I.Network, "reconcile", "storage", "Invalid chain ID")
 
 def extract(plan: I.Plan) -> I.Transfer:
   I.Plan{_, _, _, tx} = plan
@@ -134,9 +127,11 @@ def item_sql(attempts: Bool) -> String:
 
 def decode(fields: C.Lines, db: U32, +id: String, csv: String, sql: String) -> IO(String):
   match fields:
-    case [chain, network_name, sender, start, count, tip, maximum, cap]:
+    case [chain, network_name, chain_id, sender, start, count, tip, maximum, cap]:
       do IO<String>:
-        net : I.Network <- network(chain)
+        +net : I.Network <- require(I.Network, I.lookup(chain))
+        R.require(Bool.not(I.rollup(net)), "reconcile", "unsupported", I.unsupported())
+        R.require(String.eq(Domain.quantity(I.chain(net)), chain_id), "reconcile", "storage", "Invalid chain ID")
         +rows : M.Rows <- accepted(M.Rows, M.parse(C.lines(csv)))
         check(String.eq(count, Nat.show(List.length(&2, M.Row, rows))))
         first : Int.U64 <- require(Int.U64, Int.U64.read(start))
@@ -149,6 +144,6 @@ def decode(fields: C.Lines, db: U32, +id: String, csv: String, sql: String) -> I
 
 def read(+db: U32, +id: String, csv: String) -> IO(String):
   do IO<String>:
-    fields : C.Lines <- query(db, "SELECT p.chain||':'||p.network||':'||chain_id,network,sender,first_nonce,items,b.tip,price,cap FROM evm_batches b JOIN profiles p USING(name) WHERE b.id=? AND lower(p.address)=b.sender", [id], 8n)
+    fields : C.Lines <- query(db, "SELECT p.chain||':'||p.network,network,chain_id,sender,first_nonce,items,b.tip,price,cap FROM evm_batches b JOIN profiles p USING(name) WHERE b.id=? AND lower(p.address)=b.sender", [id], 9n)
     tables : String <- R.scalar(db, "reconcile", "SELECT ','||group_concat(name)||',' FROM sqlite_master WHERE type='table'", [])
     decode(fields, db, id, csv, item_sql(Plan.has(tables, "evm_attempts")))

@@ -1,4 +1,5 @@
 import Base
+import ../evm/intent.bend as I
 import ./allowance.bend as A
 import ./result.bend as R
 import ./plan.bend as Plan
@@ -51,7 +52,8 @@ def saved(+db: U32, +name: String) -> IO(String):
 
 def list(+db: U32, +name: String) -> IO(String):
   do IO<String>:
-    _ : String <- R.scalar(db,"evm-allowances","SELECT name FROM profiles WHERE name=? AND chain IN ('eth','hype')",[name])
+    chain : String <- R.scalar(db,"evm-allowances","SELECT chain FROM profiles WHERE name=? AND chain IN ('eth','hype','base')",[name])
+    R.require(Bool.not(String.eq(chain,"base")),"evm-allowances","unsupported",I.unsupported())
     any : Bool <- R.present(~(h => c => s => a => R.scalar(h,c,s,a)),db,"evm-allowances","erc20_allowances","name=?",[name])
     text : String <- Bool.pick(Unit -> IO(String),any,_ => saved(db,name),_ => IO.pure(String,""))(Unit{})
     return "{\"complete\":false,\"reason\":" ++ R.quote(reason()) ++ ",\"allowances\":[" ++ text ++ "]}"

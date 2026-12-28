@@ -9,50 +9,100 @@ type Network is Data:
   Sepolia{}
   HyperEVM{}
   HyperEVMMainnet{}
+  BaseMainnet{}
+  BaseSepolia{}
 
-def chain(network: Network) -> Octets:
-  match network:
-    case Ethereum{}:
-      [1n]
-    case Sepolia{}:
-      [170n, 54n, 167n]
-    case HyperEVM{}:
-      [3n, 230n]
-    case HyperEVMMainnet{}:
-      [3n, 231n]
+type Family is Data:
+  EthereumL1{}
+  Hyper{}
+  Rollup{}
 
-def symbol(network: Network) -> String:
-  match network:
-    case Ethereum{}:
-      "ETH"
-    case Sepolia{}:
-      "ETH"
-    case HyperEVM{}:
-      "HYPE"
-    case HyperEVMMainnet{}:
-      "HYPE"
+type Domain is Data:
+  Domain{profile: String, id: Octets, scope: String, spending: String, name: String, family: Family}
 
-def scope(network: Network) -> String:
-  match network:
-    case Ethereum{}:
-      "ETH:1"
-    case Sepolia{}:
-      "ETH:11155111"
-    case HyperEVM{}:
-      "HYPE:998"
-    case HyperEVMMainnet{}:
-      "HYPE:999"
+def domain(net: Network) -> Domain:
+  match net:
+    case Ethereum{}: Domain{"eth:mainnet", [1n], "ETH:1", "evm:1", "Ethereum Mainnet", EthereumL1{}}
+    case Sepolia{}: Domain{"eth:sepolia", [170n, 54n, 167n], "ETH:11155111", "evm:11155111", "Ethereum Sepolia", EthereumL1{}}
+    case HyperEVM{}: Domain{"hype:testnet", [3n, 230n], "HYPE:998", "evm:998", "HyperEVM Testnet", Hyper{}}
+    case HyperEVMMainnet{}: Domain{"hype:mainnet", [3n, 231n], "HYPE:999", "evm:999", "HyperEVM Mainnet", Hyper{}}
+    case BaseMainnet{}: Domain{"base:mainnet", [33n, 5n], "BASE:8453", "base:8453", "Base Mainnet", Rollup{}}
+    case BaseSepolia{}: Domain{"base:sepolia", [1n, 74n, 52n], "BASE:84532", "base:84532", "Base Sepolia", Rollup{}}
 
-def name(network: Network) -> String:
-  match network:
-    case Ethereum{}:
-      "Ethereum Mainnet"
-    case Sepolia{}:
-      "Ethereum Sepolia"
-    case HyperEVM{}:
-      "HyperEVM Testnet"
-    case HyperEVMMainnet{}:
-      "HyperEVM Mainnet"
+def profile.get(d: Domain) -> String:
+  Domain{x, _, _, _, _, _} = d
+  x
+
+def profile(net: Network) -> String:
+  profile.get(domain(net))
+
+def supported() -> List<&2, Network>:
+  [Ethereum{}, Sepolia{}, HyperEVM{}, HyperEVMMainnet{}, BaseMainnet{}, BaseSepolia{}]
+
+def find(+key: String, nets: List<&2, Network>) -> Maybe<&2, Network>:
+  match nets:
+    case Nil{}: None{}
+    case +net <> rest:
+      Bool.pick(Unit -> Maybe<&2, Network>, String.eq(profile(net), key), _ => Some{net}, _ => find(key, rest))(Unit{})
+
+def lookup(key: String) -> Maybe<&2, Network>:
+  find(key, supported())
+
+def chain.get(d: Domain) -> Octets:
+  Domain{_, x, _, _, _, _} = d
+  x
+
+def chain(net: Network) -> Octets:
+  chain.get(domain(net))
+
+def scope.get(d: Domain) -> String:
+  Domain{_, _, x, _, _, _} = d
+  x
+
+def scope(net: Network) -> String:
+  scope.get(domain(net))
+
+def spending.get(d: Domain) -> String:
+  Domain{_, _, _, x, _, _} = d
+  x
+
+def spending(net: Network) -> String:
+  spending.get(domain(net))
+
+def name.get(d: Domain) -> String:
+  Domain{_, _, _, _, x, _} = d
+  x
+
+def name(net: Network) -> String:
+  name.get(domain(net))
+
+def family.get(d: Domain) -> Family:
+  Domain{_, _, _, _, _, x} = d
+  x
+
+def family(net: Network) -> Family:
+  family.get(domain(net))
+
+def symbol.get(f: Family) -> String:
+  match f:
+    case EthereumL1{}: "ETH"
+    case Hyper{}: "HYPE"
+    case Rollup{}: "ETH"
+
+def symbol(net: Network) -> String:
+  symbol.get(family(net))
+
+def rollup.get(f: Family) -> Bool:
+  match f:
+    case EthereumL1{}: False{}
+    case Hyper{}: False{}
+    case Rollup{}: True{}
+
+def rollup(net: Network) -> Bool:
+  rollup.get(family(net))
+
+def unsupported() -> String:
+  "Base supports public profiles and offline signing only. The wallet cannot yet estimate data fees or track settlement."
 
 def Parse(-A: Data) -> Data:
   Result<&2, &2, String, A>

@@ -115,9 +115,9 @@ def reconcile(mode: A.Mode, db: U32, node: Core.Node, id: String, hash: String, 
 
 def process(+mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +db: U32, file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
-    Store.execute(db, "CREATE TABLE IF NOT EXISTS evm_attempts(plan TEXT PRIMARY KEY,txid TEXT UNIQUE,signed TEXT)", [])
     domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM evm_plans e JOIN profiles p ON p.name=e.name WHERE e.id=? AND lower(p.address)=e.sender", [id])
     +net : I.Network <- E.network(domain)
+    Store.execute(db, "CREATE TABLE IF NOT EXISTS evm_attempts(plan TEXT PRIMARY KEY,txid TEXT UNIQUE,signed TEXT)", [])
     root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [id])
     +sender : String <- Store.scalar(db, "SELECT sender FROM evm_plans WHERE id=?", [id])
     +nonce : String <- Store.scalar(db, "SELECT nonce FROM evm_plans WHERE id=?", [id])

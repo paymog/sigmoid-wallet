@@ -107,15 +107,19 @@ def mint(+s: String) -> Bool:
   +n = String.length(s)
   Nat.is_le(32n, n) && Nat.is_le(n, 44n) && decoded_mint(Base58.decode(s))
 
+def evm(+family: String, +network: String) -> Bool:
+  (String.eq(family, "evm") && uint(network) && Bool.not(String.eq(network, "0"))) ||
+    (String.eq(family, "base") && (String.eq(network, "8453") || String.eq(network, "84532")))
+
 def asset_id(parts: List<&2, String>, +net: String) -> Bool:
   match parts:
     case [+family, +network]:
       String.eq(family, "btc") && String.eq(net, family ++ ":" ++ network) && (String.eq(network, "mainnet") || String.eq(network, "signet") || String.eq(network, "regtest"))
     case [+family, +network, kind]:
-      String.eq(net, family ++ ":" ++ network) && String.eq(kind, "native") && ((String.eq(family, "evm") && uint(network) && Bool.not(String.eq(network, "0"))) ||
+      String.eq(net, family ++ ":" ++ network) && String.eq(kind, "native") && ((evm(family, network)) ||
         (String.eq(family, "sol") && (String.eq(network, "mainnet") || String.eq(network, "devnet"))))
     case [+family, +network, +kind, +id]:
-      String.eq(net, family ++ ":" ++ network) && ((String.eq(family, "evm") && uint(network) && Bool.not(String.eq(network, "0")) && String.eq(kind, "erc20") && hex(id, 40n)) ||
+      String.eq(net, family ++ ":" ++ network) && ((evm(family, network) && String.eq(kind, "erc20") && hex(id, 40n)) ||
         (String.eq(family, "sol") && (String.eq(network, "mainnet") || String.eq(network, "devnet")) && String.eq(kind, "spl") && mint(id)) ||
         (String.eq(family, "hype") && (String.eq(network, "mainnet") || String.eq(network, "testnet")) && String.eq(kind, "spot") && hex(id, 32n)))
     case _:

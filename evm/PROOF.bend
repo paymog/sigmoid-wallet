@@ -90,6 +90,10 @@ def scope_matches(+raw: Wire.Octets, +payload: Wire.Octets, +network: Intent.Net
       {==}
     case Intent.HyperEVMMainnet{}:
       {==}
+    case Intent.BaseMainnet{}:
+      {==}
+    case Intent.BaseSepolia{}:
+      {==}
 
 def chain_matches(+network: Intent.Network) -> {Intent.chain(network) == Laws.expected_chain(network) : Wire.Octets}:
   match network:
@@ -101,6 +105,10 @@ def chain_matches(+network: Intent.Network) -> {Intent.chain(network) == Laws.ex
       {==}
     case Intent.HyperEVMMainnet{}:
       {==}
+    case Intent.BaseMainnet{}:
+      {==}
+    case Intent.BaseSepolia{}:
+      {==}
 
 def displayed(+raw: Wire.Octets, +payload: Wire.Octets, +network: Intent.Network, -hex: Wire.Octets -> String, +t: Intent.Transfer) -> {Review.lines(hex, Intent.Plan{raw, payload, network, t}) == Laws.expected_lines(hex, network, t) : List<&2, String>}:
   match network t:
@@ -111,6 +119,10 @@ def displayed(+raw: Wire.Octets, +payload: Wire.Octets, +network: Intent.Network
     case Intent.HyperEVM{} Intent.Transfer{_, _, _, _, _, _, _}:
       {==}
     case Intent.HyperEVMMainnet{} Intent.Transfer{_, _, _, _, _, _, _}:
+      {==}
+    case Intent.BaseMainnet{} Intent.Transfer{_, _, _, _, _, _, _}:
+      {==}
+    case Intent.BaseSepolia{} Intent.Transfer{_, _, _, _, _, _, _}:
       {==}
 
 law native_payment:

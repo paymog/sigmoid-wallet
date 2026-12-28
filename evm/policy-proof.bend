@@ -9,7 +9,6 @@ import ./parse-proof.bend as P
 import ./signing-proof.bend as Sign
 import ./fee-proof.bend as Fee
 import ./LAWS.bend as L
-import ../amount.bend as Amount
 import ../decoding.bend as D
 import ../spend/facts.bend as F
 import ../spend/rules.bend as R
@@ -19,15 +18,15 @@ import bend-mathlib@0.8.0.0/nat.bend as N
 def product(gas: I.Octets, cap: I.Octets) -> Nat:
   Nat.mul(Word.to_nat(256n, S.units(gas)), Word.to_nat(256n, S.units(cap)))
 
-def fields(signer: String, chain: I.Octets, asset: String, to: I.Octets, value: I.Octets, gas: I.Octets, cap: I.Octets, +facts: F.Facts) -> Type:
+def fields(signer: String, chain: I.Network, asset: String, to: I.Octets, value: I.Octets, gas: I.Octets, cap: I.Octets, +facts: F.Facts) -> Type:
   F.Facts{_, _, _, _, _, +fee} = facts
-  +net = "evm:" ++ Amount.decimal(chain)
+  +net = I.spending(chain)
   {facts == F.Facts{net, signer, R.Transfer{}, net ++ asset, [F.Payment{"0x" ++ D.hex_encode(to), S.units(value)}], fee} : F.Facts} &
   {Word.to_nat(256n, fee) == product(gas, cap) : Nat}
 
 def native(+d: Nat, +raw: I.Octets, +net: I.Network, signer: String, sig: I.Octets, a: S.Accepted<I.Plan>) -> Type:
   S.Accepted{+p, scope, lines, preimage, facts} = a
-  I.Plan{_, _, _, I.Transfer{id, _, _, cap, gas, to, +value}} = p
+  I.Plan{_, _, id, I.Transfer{_, _, _, cap, gas, to, +value}} = p
   {I.prepare(raw, net) == Done{p} : I.Parse(I.Plan)} & L.agreement(raw, net, sig, D.hex_encode, p) &
   {preimage == I.preimage(p) : I.Octets} & {scope == Review.scope(p) : String} &
   {Address.review(D.hex_encode, p) == Some{lines} : Maybe<&2, List<&2, String>>} &
@@ -40,7 +39,7 @@ def token(+raw: I.Octets, net: I.Network, signer: String, sig: I.Octets, a: S.Ac
   {T.prepare(raw, net) == Done{p} : I.Parse(T.Payment)} & Sign.agreed(~D.hex_encode, raw, sig, p) &
   {preimage == T.raw(p) : I.Octets} & {scope == T.scope(network) : String} &
   {Some{T.lines(~D.hex_encode, p)} == Some{lines} : Maybe<&2, List<&2, String>>} &
-  fields(signer, I.chain(network), ":erc20:" ++ D.hex_encode(contract), to, value, gas, cap, facts)
+  fields(signer, network, ":erc20:" ++ D.hex_encode(contract), to, value, gas, cap, facts)
 
 def prepared(-A: Data, +r: I.Parse(A), -post: A -> Type, h: P.OnDone(A, r, post)) ->
   P.OnDone(A, r, p => {r == Done{p} : I.Parse(A)} & post(p)):
@@ -49,7 +48,7 @@ def prepared(-A: Data, +r: I.Parse(A), -post: A -> Type, h: P.OnDone(A, r, post)
     case Done{_}: ({==}, h)
 
 def finish(-A: Data, -post: S.Accepted<A> -> Type, +p: A, +scope: String, +preimage: I.Octets, +signer: String,
-  +id: I.Octets, +asset: String, +to: I.Octets, +value: I.Octets, +gas: I.Octets, +cap: I.Octets,
+  +id: I.Network, +asset: String, +to: I.Octets, +value: I.Octets, +gas: I.Octets, +cap: I.Octets,
   +cost: Maybe<&2, Word(256n)>, +review: Maybe<&2, List<&2, String>>, +allowed: Bool, exact: Fee.exact(256n, product(gas, cap), cost),
   give: @+lines:List<&2, String> -> @+facts:F.Facts -> {review == Some{lines} : Maybe<&2, List<&2, String>>} ->
     {allowed == True{} : Bool} -> fields(signer, id, asset, to, value, gas, cap, facts) -> post(S.Accepted{p, scope, lines, preimage, facts})) ->
@@ -59,13 +58,13 @@ def finish(-A: Data, -post: S.Accepted<A> -> Type, +p: A, +scope: String, +preim
     case Some{_} None{} _: Unit{}
     case Some{_} Some{_} False{}: Unit{}
     case Some{amount} Some{lines} True{}:
-      +network = "evm:" ++ Amount.decimal(id)
+      +network = I.spending(id)
       give(lines, F.Facts{network, signer, R.Transfer{}, network ++ asset, [F.Payment{"0x" ++ D.hex_encode(to), S.units(value)}], amount}, {==}, {==}, ({==}, exact))
 
 def native_step(+d: Nat, +raw: I.Octets, +net: I.Network, +signer: String, +sig: I.Octets, +p: I.Plan,
   h: {I.prepare(raw, net) == Done{p} : I.Parse(I.Plan)} & L.agreement(raw, net, sig, D.hex_encode, p)) ->
   P.OnDone(S.Accepted<I.Plan>, S.native(signer, p, d), a => native(d, raw, net, signer, sig, a)):
-  I.Plan{_, _, _, I.Transfer{id, _, _, +cap, +gas, to, +value}} = p
+  I.Plan{_, _, id, I.Transfer{_, _, _, +cap, +gas, to, +value}} = p
   (ok, agreement) = h
   finish(I.Plan, a => native(d, raw, net, signer, sig, a), p, Review.scope(p), I.preimage(p), signer,
     id, ":native", to, value, gas, cap, S.cost(gas, cap), Address.review(D.hex_encode, p), Bool.not(S.deposit(p)) || Deposit.valid(value, d),
@@ -95,7 +94,7 @@ def token_step(+raw: I.Octets, +net: I.Network, +signer: String, +sig: I.Octets,
   T.Payment{+network, _, _, +cap, +gas, contract, to, value} = p
   (ok, agreement) = h
   finish(T.Payment, a => token(raw, net, signer, sig, a), p, T.scope(network), T.raw(p), signer,
-    I.chain(network), ":erc20:" ++ D.hex_encode(contract), to, value, gas, cap, S.cost(gas, cap), Some{T.lines(~D.hex_encode, p)}, True{},
+    network, ":erc20:" ++ D.hex_encode(contract), to, value, gas, cap, S.cost(gas, cap), Some{T.lines(~D.hex_encode, p)}, True{},
     Fee.product(256n, S.units(gas), S.units(cap)), +lines => +facts => shown => _ => matches =>
       (ok, (agreement, ({==}, ({==}, (shown, matches))))))
 
@@ -130,7 +129,7 @@ def reject(-A: Data, +result: I.Parse(A), +p: A, -next: A -> I.Parse(S.Accepted<
   failed
 
 def failed(-A: Data, +cost: Maybe<&2, Word(256n)>, +review: Maybe<&2, List<&2, String>>, +plan: A, +scope: String, +preimage: I.Octets,
-  +signer: String, +id: I.Octets, +asset: String, +to: I.Octets, +value: I.Octets, +allowed: Bool, h: {cost == None{} : Maybe<&2, Word(256n)>}) ->
+  +signer: String, +id: I.Network, +asset: String, +to: I.Octets, +value: I.Octets, +allowed: Bool, h: {cost == None{} : Maybe<&2, Word(256n)>}) ->
   {S.finish(A, cost, review, plan, scope, preimage, signer, id, asset, to, value, allowed) == Fail{"EVM maximum fee exceeds 256 bits"} : I.Parse(S.Accepted<A>)}:
   %Equal.sym(Maybe<&2, Word(256n)>, cost, None{}, h) :
     {S.finish(A, _, review, plan, scope, preimage, signer, id, asset, to, value, allowed) == Fail{"EVM maximum fee exceeds 256 bits"} : I.Parse(S.Accepted<A>)}
@@ -159,7 +158,7 @@ def native_overflow(d, raw, net, signer, bytes, payload, network, id, nonce, tip
   +p : I.Plan = I.Plan{bytes, payload, network, I.Transfer{id, nonce, tip, cap, gas, to, value}}
   reject(I.Plan, I.prepare(raw, net), p, x => S.native(signer, x, d), ok,
     failed(I.Plan, S.cost(gas, cap), Address.review(D.hex_encode, p), p, Review.scope(p), I.preimage(p),
-      signer, id, ":native", to, value, Bool.not(S.deposit(p)) || Deposit.valid(value, d), too_large(gas, cap, high)))
+      signer, network, ":native", to, value, Bool.not(S.deposit(p)) || Deposit.valid(value, d), too_large(gas, cap, high)))
 
 law token_overflow:
   for +raw: I.Octets
@@ -181,4 +180,4 @@ def token_overflow(raw, net, signer, network, nonce, tip, cap, gas, contract, to
   +p : T.Payment = T.Payment{network, nonce, tip, cap, gas, contract, to, value}
   reject(T.Payment, T.prepare(raw, net), p, x => S.token(signer, x), ok,
     failed(T.Payment, S.cost(gas, cap), Some{T.lines(~D.hex_encode, p)}, p, T.scope(network), T.raw(p),
-      signer, I.chain(network), ":erc20:" ++ D.hex_encode(contract), to, value, True{}, too_large(gas, cap, high)))
+      signer, network, ":erc20:" ++ D.hex_encode(contract), to, value, True{}, too_large(gas, cap, high)))

@@ -181,7 +181,7 @@ class Results(unittest.TestCase):
                    'address.bend', 'amount.bend', 'amount-word.bend', 'amount-ratio.bend', 'bitcoin/address.bend',
                    'input.bend', 'policy.bend', 'decoding-json.bend'}
         for folder, modules in {
-            'wallet': 'account allowance allowances batch evidence evm-batch evm-budget evm-reconcile fee keypath ledger outcome payment reconcile replacement review review-btc scale settlement status',
+            'wallet': 'account allowance allowances batch evidence evm-batch evm-budget evm-domain evm-reconcile fee keypath ledger outcome payment reconcile replacement review review-btc scale settlement status',
             'bitcoin': 'bip32 psbt sighash',
             'btc': 'address funding intent policy spend',
             'evm': 'address asset deposit encode grant intent policy review token wire',

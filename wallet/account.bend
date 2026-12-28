@@ -1,4 +1,5 @@
 import Base
+import ../evm/intent.bend as I
 import ../bitcoin/address.bend as Bitcoin
 import ../decoding.bend as Decode
 import ../sol/address.bend as Sol
@@ -71,18 +72,15 @@ def inspect.bounded(ok: Bool, +chain: String, +network: String, +address: String
           solana("devnet", address, Sol.decode(address))
         case "sol" "mainnet":
           solana("mainnet", address, Sol.decode(address))
-        case "eth" "mainnet":
-          evm("eth", "mainnet", address, Decode.hex(String.drop(address, 2n)))
-        case "eth" "sepolia":
-          evm("eth", "sepolia", address, Decode.hex(String.drop(address, 2n)))
-        case "hype" "mainnet":
-          evm("hype", "mainnet", address, Decode.hex(String.drop(address, 2n)))
-        case "hype" "testnet":
-          evm("hype", "testnet", address, Decode.hex(String.drop(address, 2n)))
-        case _ _:
-          None{}
+        case _ _: None{}
 
-def inspect(+chain: String, network: String, +address: String) -> Maybe<&2, Account>:
-  evm_chain = String.eq(chain, "eth") || String.eq(chain, "hype")
-  ok = Nat.is_le(String.length(address), 90n) && (Bool.not(evm_chain) || String.starts_with(address, "0x"))
-  inspect.bounded(ok, chain, network, address)
+def inspect.evm(found: Maybe<&2, I.Network>, +chain: String, +network: String, +address: String) -> Maybe<&2, Account>:
+  match found:
+    case Some{_}:
+      Bool.pick(Unit -> Maybe<&2, Account>, String.starts_with(address, "0x") && Nat.is_eq(String.length(address), 42n),
+        _ => evm(chain, network, address, Decode.hex(String.drop(address, 2n))), _ => None{})(Unit{})
+    case None{}:
+      inspect.bounded(Nat.is_le(String.length(address), 90n), chain, network, address)
+
+def inspect(+chain: String, +network: String, address: String) -> Maybe<&2, Account>:
+  inspect.evm(I.lookup(chain ++ ":" ++ network), chain, network, address)
