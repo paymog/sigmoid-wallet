@@ -4,6 +4,8 @@ use gpui_kit::component::input::{Paste, Textarea, TextareaState};
 const ADDRESS_NETWORKS: &[(&str, &str)] = &[
     ("eth", "mainnet"),
     ("eth", "sepolia"),
+    ("base", "mainnet"),
+    ("base", "sepolia"),
     ("sol", "mainnet"),
     ("sol", "devnet"),
     ("hype", "mainnet"),

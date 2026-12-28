@@ -27,7 +27,11 @@ Use `base` with `mainnet` (8453) or `sepolia` (84532). The default path and addr
 
 Sync with a local node and the registered genesis hash. Use `evm-prepare` (including `--batch`), `evm-token-prepare` or `evm-approve`. The wallet reads the balance and fee oracle at the same block. If the block changes, sync again. Review and preview use the saved block, not a live price. Allowance previews show fees only.
 
-`GAS_BUDGET` limits the gas limit times the maximum price per gas. The estimated total in wei adds the L1 data estimate and the operator fee at the gas limit. The wallet requires enough ETH for the payment and this total, plus another 100% of both estimates. The margin is not a fee. Neither the signature nor an offline policy limits those two charges at inclusion. The wallet refuses `--total-fee-cap` because it cannot guarantee that limit. Submission, replacement and settlement are unavailable.
+`GAS_BUDGET` limits the gas limit times the maximum price per gas. The estimated total in wei adds the L1 data estimate and the operator fee at the gas limit. The wallet requires enough ETH for the payment and this total, plus another 100% of both estimates. The margin is not a fee. Neither the signature nor an offline policy limits those two charges at inclusion. The wallet refuses `--total-fee-cap` because it cannot guarantee that limit. Each replacement gets its own estimate. The wallet repeats the balance check at the current block before each send.
+
+Use `evm-submit`, `evm-status`, `evm-speed-up` and `evm-cancel` as below. After a lost reply, check the original plan and retry only its saved signed bytes. A confirmation means success in a block the local node currently considers canonical, not L1 finality. A sequencer block may disappear. Refresh each plan before reading batch progress with `reconcile`.
+
+Successful and reverted transactions both pay execution, L1 data and operator fees. Status and history show the total in wei or “Fee unknown” if any required field is missing or invalid. A missing fee does not change the execution result.
 
 ## Ethereum and HyperEVM
 

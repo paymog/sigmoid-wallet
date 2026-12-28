@@ -137,5 +137,5 @@ class Base(unittest.TestCase):
                            '0x1', '0x2', '0x100000'), b'No synced snapshot')
         for command in ('evm-submit', 'evm-status', 'evm-cancel', 'evm-speed-up'):
             extra = ('new', '0x1', '0x2', '0x100000') if command in ('evm-cancel', 'evm-speed-up') else ()
-            self.denied(wallet(*db, command, 'old', '1', *extra), b'Base submission')
+            self.denied(wallet(*db, command, 'old', '1', *extra), b'Missing Base fee estimate')
             self.assertEqual(file.read_bytes(), before)

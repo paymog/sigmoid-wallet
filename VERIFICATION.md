@@ -54,7 +54,13 @@ The app is Rust, so no Bend law covers it.
 
 **A** The local node serves canonical state and the [GasPriceOracle](https://github.com/ethereum-optimism/optimism/blob/op-contracts/v5.0.0/packages/contracts-bedrock/src/L2/GasPriceOracle.sol) implements the advertised fork. Versions 1.3.0, 1.4.0 and 1.6.0 require Fjord, Isthmus and Jovian respectively. The wallet passes the exact unsigned length to `getL1FeeUpperBound`. Its 68 extra bytes cover parity, two 33-byte scalars and one more list length byte. The largest supported unsigned envelope is at most 191 bytes. For 259 bytes or fewer, [FastLZ](https://github.com/ethereum-optimism/op-geth/blob/optimism/core/types/rollup_cost.go) needs at most nine headers if all bytes are literals. Each match saves at least one byte, enough for one extra literal header. The oracle allows at least 16. This reasoning applies only to the supported transaction sizes and current fee inputs.
 
-**?** No hard total fee bound, submission, replacement or settlement. Data and operator fees can change after signing.
+**P** [Settled fees](wallet/base-receipt-proof.bend) prove that the decoded total is unknown exactly when a required component is absent. Otherwise it equals gas used times price plus L1 data and the operator fee, including the rounding and constant for the selected fork. [Family settlement](wallet/evm-outcome-proof.bend) requires a unique receipt and consumed nonce. [Retry](wallet/evm-retry-proof.bend) posts only the saved bytes on an explicit submit with a matching nonce.
+
+**T** [OP Anvil](anvil_check.py) checks native and token transfers, allowance changes, batches, replacements, the pre-send balance margin, lost replies, wrong network, reverts, history and reorganization. A loopback proxy supplies the genesis hash and varies transaction fields, receipt fields and timestamps. Tests cover transaction comparisons, decoding, fork selection, missing and malformed fees, maximum gas and operator parameters, decimal display and storage.
+
+**A** The node reports honest transactions, receipts and canonical headers. The receipt block time selects the registry fork. For [Isthmus](https://specs.optimism.io/protocol/isthmus/exec-engine.html#operator-fee), divide gas used times scalar by one million and round down. For [Jovian](https://specs.optimism.io/protocol/jovian/exec-engine.html#operator-fee), multiply that product by 100 instead. Add the constant in both cases. Before Isthmus there is no operator charge. The wallet uses the Jovian formula for all later receipts, so a fork that changes it will require a wallet update. See [op-geth](https://github.com/ethereum-optimism/op-geth/blob/optimism/core/types/rollup_cost.go).
+
+**?** No hard total fee bound or L1 finality check. A sequencer block can change. Sync cannot recover local attempts or token history.
 
 ## Signing routes
 

@@ -16,6 +16,8 @@ import ./evm-retry.bend as R
 import ./evm-outcome.bend as O
 import ./evm-observe.bend as Observe
 import ./evm-reserve.bend as Reserve
+import ./base-oracle.bend as Oracle
+import ./base-settlement.bend as Rollup
 
 def validate(+mode: A.Mode, +db: U32, +id: String, sender: String, +signed: String) -> IO(String):
   do IO<String>:
@@ -39,11 +41,11 @@ def attempt(checked: Maybe<&1, String & String>, submit: Bool, +db: U32, +id: St
         hash : String <- validate(A.Human{}, db, id, sender, signed)
         record(db, id, hash, signed)
 
-def send(decision: R.Decision, +db: U32, +id: String, +node: Core.Node) -> IO(String):
+def send(decision: R.Decision, +db: U32, +id: String, +node: Core.Node, +net: I.Network) -> IO(String):
   match decision:
     case R.Report{status}:
       IO.pure(String, status)
-    case R.Post{R.Saved{_, _, hash, raw}}:
+    case R.Post{R.Saved{sender, nonce, hash, raw}}:
       do IO<String>:
         version : String <- Store.scalar(db, "SELECT CAST(data_version AS TEXT) FROM pragma_data_version", [])
         Store.execute(db, "UPDATE evm_plans SET state='prepared' WHERE id=?", [id])
@@ -53,6 +55,7 @@ def send(decision: R.Decision, +db: U32, +id: String, +node: Core.Node) -> IO(St
         Input.check(String.eq(version, current), "Wallet changed. Check the payment status again")
         +saved : String <- Store.scalar(db, "SELECT raw FROM evm_plans WHERE id=?", [id])
         Token.recheck(String.starts_with(saved, "erc20:") || String.starts_with(saved,"approve:"), saved, db, id, node)
+        Rollup.recheck(I.rollup(net),net,db,node,sender,nonce,saved)
         ack : Json.Val <- Rpc.get(node, "eth_sendRawTransaction", [W.string(raw)])
         Input.check(Core.equals(ack, hash), "Unexpected submission hash")
         return "submitted"
@@ -68,8 +71,8 @@ def canonical(ok: Bool, grant: Bool, mode: A.Mode, +db: U32, id: String) -> IO(U
     case False{} True{}: Token.moved(Unit,mode,db,id)
     case False{} False{}: A.fail(Unit,mode,"Family status is unknown. The receipt is not canonical")
 
-def winner(+mode: A.Mode, +db: U32, +node: Core.Node, id: String, receipt: O.Receipt) -> IO(Unit):
-  O.Receipt{+plan, +hash, +success, +height, +block} = receipt
+def winner(+mode: A.Mode, +db: U32, +node: Core.Node, id: String, +receipt: O.Receipt, +net: I.Network) -> IO(Unit):
+  O.Receipt{+plan, +hash, +success, +height, +block, _} = receipt
   do IO<Unit>:
     decimal : String <- E.decimal(height)
     current : String <- E.block(node, height)
@@ -78,15 +81,16 @@ def winner(+mode: A.Mode, +db: U32, +node: Core.Node, id: String, receipt: O.Rec
     canonical(String.eq(current,block),grant,mode,db,plan)
     extra : String <- Token.settlement(grant,mode,db,node,plan,text,success,height,block)
     +state : String = Bool.pick(String, success, "confirmed at ", "failed at ") ++ decimal ++ " " ++ block
+    fee : String <- Rollup.settle(I.rollup(net),mode,db,node,net,text,state,receipt)
     Store.execute(db, "UPDATE evm_plans SET state=CASE WHEN id=?1 THEN ?2 ELSE 'nonce conflict' END WHERE id IN (SELECT id FROM family WHERE txid IS NOT NULL)", [plan, state])
     Store.finish(db)
-    +message : String = hash ++ " " ++ state ++ " plan " ++ plan ++ extra
+    +message : String = hash ++ " " ++ state ++ " plan " ++ plan ++ extra ++ fee
     finish_winner(String.eq(id, plan), mode, hash, state, message)
 
-def settle(mode: A.Mode, +db: U32, node: Core.Node, id: String, hash: String, result: O.Outcome) -> IO(Unit):
+def settle(mode: A.Mode, +db: U32, node: Core.Node, id: String, hash: String, result: O.Outcome, net: I.Network) -> IO(Unit):
   match result:
-    case O.Own{r}: winner(mode, db, node, id, r)
-    case O.Other{r}: winner(mode, db, node, id, r)
+    case O.Own{r}: winner(mode, db, node, id, r, net)
+    case O.Other{r}: winner(mode, db, node, id, r, net)
     case O.Consumed{}:
       do IO<Unit>:
         Store.execute(db, "UPDATE evm_plans SET state='nonce conflict' WHERE id IN (SELECT id FROM family WHERE txid IS NOT NULL)", [])
@@ -94,30 +98,30 @@ def settle(mode: A.Mode, +db: U32, node: Core.Node, id: String, hash: String, re
         A.done(mode, hash, "nonce conflict", "nonce conflict: nonce consumed; winner unknown without a family receipt")
     case _: A.fail(Unit, mode, "Family status is unknown. Inconsistent node responses")
 
-def active(+mode: A.Mode, +db: U32, node: Core.Node, +id: String, +hash: String, sender: String, +nonce: String, submit: Bool, hyper: Bool, +pool: String, +current: String, latest: String, eligible: Bool) -> IO(Unit):
+def active(+mode: A.Mode, +db: U32, node: Core.Node, +id: String, +hash: String, sender: String, +nonce: String, submit: Bool, +net: I.Network, +pool: String, +current: String, latest: String, eligible: Bool) -> IO(Unit):
   do IO<Unit>:
     earlier : String <- Store.scalar(db, "SELECT CASE WHEN EXISTS(SELECT 1 FROM family f JOIN evm_plans e ON e.id=?1 WHERE e.kind IN ('speed-up','cancellation') AND f.original=e.original AND f.seq<e.rowid AND instr(?2,f.txid)>0) THEN 'yes' ELSE 'no' END", [id, pool])
     +check : String = Bool.pick(String, String.eq(earlier, "yes") && Bool.not(String.eq(current, nonce)), latest, current)
     raw : String <- Store.scalar(db, "SELECT coalesce(max(signed),'') FROM evm_attempts WHERE plan=?", [id])
     observation : R.Observation = Bool.pick(R.Observation, eligible, R.Missing{check}, R.Known{"pending"})
-    +state : String <- send(R.decide(observation, submit, R.Saved{sender, nonce, hash, raw}), db, id, node)
+    +state : String <- send(R.decide(observation, submit, R.Saved{sender, nonce, hash, raw}), db, id, node, net)
     Store.execute(db, "UPDATE evm_plans SET state=CASE WHEN id=?1 THEN ?2 WHEN id IN (SELECT id FROM family WHERE instr(?3,txid)>0) THEN 'pending' ELSE 'prepared' END WHERE id IN (SELECT id FROM family WHERE txid IS NOT NULL)", [id, state, pool])
     Store.finish(db)
     +extra : String = Bool.pick(String, String.eq(state, "submitted") || String.is_empty(pool) || String.eq(pool, " " ++ hash), "", "; pending" ++ pool)
-    caveat : String = Bool.pick(String, hyper && String.eq(state, "missing"), "; pending pool unknown", "")
+    caveat : String = Bool.pick(String, Domain.hyper(net) && String.eq(state, "missing"), "; pending pool unknown", "")
     A.done(mode, hash, state, Bool.pick(String, String.is_empty(hash), id ++ " unsigned" ++ Bool.pick(String, String.is_empty(pool), "; family status is unknown", ""), hash ++ " " ++ state) ++ extra ++ caveat)
 
-def reconcile(mode: A.Mode, db: U32, node: Core.Node, id: String, hash: String, sender: String, nonce: String, submit: Bool, hyper: Bool, view: Observe.View) -> IO(Unit):
+def reconcile(mode: A.Mode, db: U32, node: Core.Node, id: String, hash: String, sender: String, nonce: String, submit: Bool, net: I.Network, view: Observe.View) -> IO(Unit):
   Observe.View{+result, pool, current, latest} = view
   match result:
-    case O.Open{_}: active(mode, db, node, id, hash, sender, nonce, submit, hyper, pool, current, latest, O.eligible(result))
-    case _: settle(mode, db, node, id, hash, result)
+    case O.Open{_}: active(mode, db, node, id, hash, sender, nonce, submit, net, pool, current, latest, O.eligible(result))
+    case _: settle(mode, db, node, id, hash, result, net)
 
 def process(+mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +db: U32, file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
     domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM evm_plans e JOIN profiles p ON p.name=e.name WHERE e.id=? AND lower(p.address)=e.sender", [id])
     +net : I.Network <- E.network(domain)
-    A.check(mode, Bool.not(I.rollup(net)), I.unsupported())
+    Oracle.planned(I.rollup(net),db,id)
     Store.execute(db, "CREATE TABLE IF NOT EXISTS evm_attempts(plan TEXT PRIMARY KEY,txid TEXT UNIQUE,signed TEXT)", [])
     root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [id])
     +sender : String <- Store.scalar(db, "SELECT sender FROM evm_plans WHERE id=?", [id])
@@ -126,10 +130,9 @@ def process(+mode: A.Mode, checked: Maybe<&1, String & String>, +submit: Bool, +
     +hash : String <- attempt(checked, submit, db, id, sender)
     Reserve.migrate(db)
     Store.execute(db, "CREATE TEMP TABLE family AS SELECT p.id,p.original,p.rowid AS seq,a.txid FROM evm_plans e JOIN evm_plans p USING(chain_id,sender,nonce) LEFT JOIN evm_attempts a ON a.plan=p.id WHERE e.id=?", [id])
-    +hyper : Bool = Domain.hyper(net)
-    view : Observe.View <- Observe.family(mode, db, node, hyper, sender, nonce, hash, id)
+    view : Observe.View <- Observe.family(mode, db, node, Domain.hyper(net), sender, nonce, hash, id)
     Store.payment_check(submit, db, "evm_plans", "id=? OR id IN (SELECT id FROM family WHERE txid IS NOT NULL)", id)
-    reconcile(mode, db, node, id, hash, sender, nonce, submit, hyper, view)
+    reconcile(mode, db, node, id, hash, sender, nonce, submit, net, view)
 
 def run(submit: Bool, +file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:

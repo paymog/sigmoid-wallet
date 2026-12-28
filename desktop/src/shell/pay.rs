@@ -305,7 +305,7 @@ impl View {
         }
         let cap = get(&self.cap);
         if cap.is_empty() {
-            return Err("Enter the maximum total fee.");
+            return Err("Enter the fee limit.");
         }
         let token = if self.kind == Kind::Revoke {
             self.token().map(Token::saved_id)
@@ -613,7 +613,9 @@ impl View {
                         .child(form::field("rate", "Maximum price · gwei", &self.rate))
                         .child(form::field(
                             "cap",
-                            if hype {
+                            if p.chain == "base" {
+                                "Maximum execution fee · ETH"
+                            } else if hype {
                                 "Maximum total fee · HYPE"
                             } else {
                                 "Maximum total fee · ETH"

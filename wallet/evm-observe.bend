@@ -27,7 +27,7 @@ def receipt(+db: U32, node: Core.Node, sender: String, +hash: String, +doc: Stri
         block : String <- Store.scalar(db, "SELECT coalesce(?->>'blockHash','')", [doc])
         status : String <- Store.scalar(db, "SELECT coalesce(?->>'status','')", [doc])
         plan : String <- Store.scalar(db, "SELECT plan FROM evm_attempts WHERE txid=?", [hash])
-        return Bool.pick(O.Seen, String.is_empty(height), O.Invalid{}, O.Mined{O.Receipt{plan, hash, String.eq(status, "0x1"), height, block}})
+        return Bool.pick(O.Seen, String.is_empty(height), O.Invalid{}, O.Mined{O.Receipt{plan, hash, String.eq(status, "0x1"), height, block, doc}})
 
 def observe(db: U32, +node: Core.Node, sender: String, +hash: String) -> IO(O.Seen):
   match hash:

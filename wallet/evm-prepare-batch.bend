@@ -127,7 +127,7 @@ def run(file: String, +name: String, port: String, +id: String, parsed: M.Rows &
     Store.execute(db, "INSERT INTO evm_batches VALUES(?,?,?,?,?,?,?,?,?,?)", [id, name, sender, Reserve.chain(net), root, expected, count, D.hex_encode(tip), D.hex_encode(price), Amount.decimal(cap)])
     Store.finish(db)
     +summary : String = "Saved " ++ count ++ " plans: " ++ id ++ "-1 through " ++ id ++ "-" ++ count ++ ". "
-    IO.print(Bool.pick(String,base,Oracle.output("Not atomic. Base submission is unavailable. " ++ summary ++ "Execution budget: " ++ Amount.decimal(cap) ++ " wei.",report),warning() ++ "\n" ++ summary ++ "Maximum fee: " ++ Budget.max_fee(M.gas(charges), price) ++ " wei. Cap: " ++ Amount.decimal(cap) ++ " wei. Run reconcile " ++ id ++ " to see each payment."))
+    IO.print(Bool.pick(String,base,Oracle.output("Not atomic. " ++ summary ++ "Execution budget: " ++ Amount.decimal(cap) ++ " wei.",report),warning() ++ "\n" ++ summary ++ "Maximum fee: " ++ Budget.max_fee(M.gas(charges), price) ++ " wei. Cap: " ++ Amount.decimal(cap) ++ " wei. Run reconcile " ++ id ++ " to see each payment."))
 
 def dispatch(args: List<String>, +file: String) -> IO(Unit):
   match args:

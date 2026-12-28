@@ -63,6 +63,31 @@ fn payments_use_one_read_and_isolate_damage(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn base_review_separates_estimates_from_execution(cx: &mut TestAppContext) {
+    let wallet = wallet();
+    sql(
+        &wallet,
+        "UPDATE profiles SET chain='base',network='mainnet' WHERE name='Ethereum';
+         DELETE FROM erc20;
+         ALTER TABLE evm_plans ADD COLUMN fee_cap TEXT;
+         ALTER TABLE evm_plans ADD COLUMN block TEXT;
+         UPDATE evm_plans SET block=printf('0x%064x',100),fee_cap='160000',
+            raw='0x02e2822105070102830138809444444444444444444444444444444444444444442a80c0';
+         CREATE TABLE base_fees AS SELECT id AS plan,raw,block,printf('0x%064x',27) AS data,
+            printf('0x%064x',3) AS operator FROM evm_plans;",
+    );
+    let window = open(cx, &wallet);
+    frame(cx, window, |w, _| {
+        let text = w.find("fee").label().unwrap().to_owned();
+        assert!(text.contains("Maximum execution fee") && text.contains("160000 wei"));
+        assert!(text.contains("L1 data estimate  27 wei"));
+        assert!(text.contains("Operator estimate  3 wei"));
+        assert!(text.contains("Estimated total  160030 wei"));
+        assert!(!text.contains("Maximum fee"));
+    });
+}
+
+#[gpui_kit::test]
 fn recheck_refuses_a_replaced_plan(cx: &mut TestAppContext) {
     let wallet = wallet();
     let window = open(cx, &wallet);

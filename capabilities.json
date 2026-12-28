@@ -126,7 +126,7 @@
       "hypercore": "A signed spotSend request is available. Submission checks the action and recovered signer."
     },
     "submitted": {
-      "base": "Base submission is unavailable.",
+      "base": "The node acknowledged the transaction hash or reported the transaction. An unresolved attempt is null.",
       "bitcoin": "Core acknowledged the transaction or found it in the wallet. An attempt without a known outcome is null.",
       "ethereum": "The node acknowledged the transaction hash or reported the transaction. An unresolved attempt is null.",
       "hyperevm": "The node acknowledged the transaction hash or reported the transaction. An unresolved attempt is null.",
@@ -134,7 +134,7 @@
       "hypercore": "The exchange accepted the request or the ledger confirms it. An ambiguous attempt is null."
     },
     "confirmed": {
-      "base": "The wallet cannot check Base settlement.",
+      "base": "The transaction succeeded in a canonical block. A sequencer block can still change. This is not finality.",
       "bitcoin": "After sync, Core reports the transaction in the active chain with positive depth. A reorg can remove it.",
       "ethereum": "Only this plan has a successful canonical receipt in its nonce family. Reorgs remain possible. Check token balances separately.",
       "hyperevm": "Only this plan has a successful canonical receipt in its nonce family. The latest nonce does not show pending payments. Reorgs remain possible. Check token balances separately.",
@@ -286,31 +286,31 @@
       "chain": "base",
       "kind": "native",
       "networks": ["mainnet", "sepolia"],
-      "operations": {"inspect": "inspect", "import": "import", "sync": "evm-sync", "prepare": "evm-prepare", "preview": "evm-preview", "export": "evm-prepare"},
+      "operations": {"inspect": "inspect", "import": "import", "watch": "evm-sync", "sync": "evm-sync", "prepare": "evm-prepare", "preview": "evm-preview", "export": "evm-prepare", "submit": "evm-submit", "status": "evm-status", "replace": "evm-speed-up", "cancel": "evm-cancel", "recover": "evm-sync", "reconcile": "reconcile"},
       "safety": {
         "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_native"},
         "spending-policy": {"level": "tested", "evidence": "test_base.py:test_policy_and_usage"},
         "local-signature": {"level": "tested", "evidence": "test_base.py:test_sign"},
         "simulation": {"level": "tested", "evidence": "anvil_check.py:test_base_fees"},
-        "settlement": {"level": "none", "evidence": "VERIFICATION.md:Base"},
-        "recovery": {"level": "none", "evidence": "VERIFICATION.md:Base"}
+        "settlement": {"level": "tested", "evidence": "anvil_check.py:test_base_lifecycle"},
+        "recovery": {"level": "tested", "evidence": "anvil_check.py:test_base_lifecycle"}
       },
-      "limits": ["Data and operator fees are estimates. No hard total limit, submission or settlement."]
+      "limits": ["Only execution is capped. Data and operator fees can rise. Confirmation is not finality."]
     },
     "base-erc20": {
       "chain": "base",
       "kind": "erc20",
       "networks": ["mainnet", "sepolia"],
-      "operations": {"inspect": "inspect", "import": "import", "sync": "evm-sync", "prepare": "evm-token-prepare", "preview": "evm-preview", "export": "evm-token-prepare", "watch": "evm-token", "allowance": "evm-allowance", "approve": "evm-approve", "saved-allowances": "evm-allowances"},
+      "operations": {"inspect": "inspect", "import": "import", "sync": "evm-sync", "prepare": "evm-token-prepare", "preview": "evm-preview", "export": "evm-token-prepare", "watch": "evm-token", "allowance": "evm-allowance", "approve": "evm-approve", "saved-allowances": "evm-allowances", "submit": "evm-submit", "status": "evm-status", "replace": "evm-speed-up", "cancel": "evm-cancel", "recover": "evm-sync"},
       "safety": {
         "offline-review": {"level": "proved", "evidence": "evm/policy-proof.bend:decided_token"},
         "spending-policy": {"level": "tested", "evidence": "test_base.py:test_policy_and_usage"},
         "local-signature": {"level": "tested", "evidence": "test_base.py:test_sign"},
         "simulation": {"level": "tested", "evidence": "anvil_check.py:test_base_transfer"},
-        "settlement": {"level": "none", "evidence": "VERIFICATION.md:Base"},
+        "settlement": {"level": "tested", "evidence": "anvil_check.py:test_base_transfer"},
         "recovery": {"level": "none", "evidence": "VERIFICATION.md:Base"}
       },
-      "limits": ["Data and operator fees are estimates. No hard total limit, submission or settlement."]
+      "limits": ["Only execution is capped. Data and operator fees can rise. Confirmation is not finality."]
     },
     "ethereum-native": {
       "chain": "ethereum",

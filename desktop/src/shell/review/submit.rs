@@ -142,7 +142,9 @@ impl Status {
                     .child(form::field("rate", "Maximum price · gwei", &f.rate))
                     .child(form::field(
                         "cap",
-                        if p.chain == "hype" {
+                        if p.chain == "base" {
+                            "Maximum execution fee · ETH"
+                        } else if p.chain == "hype" {
                             "Maximum total fee · HYPE"
                         } else {
                             "Maximum total fee · ETH"

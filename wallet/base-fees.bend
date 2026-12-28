@@ -32,9 +32,12 @@ def margin(n: Nat, q: Quote) -> I.Octets:
 def total(+n: Nat, +q: Quote) -> I.Octets:
   M.plus(n,execution(q),margin(n,q))
 
-def permitted(+n: Nat, +q: Quote, v: I.Octets, b: I.Octets, c: I.Octets) -> Bool:
+def funded(+n: Nat, +q: Quote, v: I.Octets, b: I.Octets) -> Bool:
   due = M.plus(n,total(n,q),M.plus(n,margin(n,q),v))
-  B.fits(n,0n,[],due,b,0n) && B.fits(n,0n,[],execution(q),c,0n)
+  B.fits(n,0n,[],due,b,0n)
+
+def permitted(+n: Nat, +q: Quote, v: I.Octets, b: I.Octets, c: I.Octets) -> Bool:
+  funded(n,q,v,b) && B.fits(n,0n,[],execution(q),c,0n)
 
 def finish(n: Nat, +carry: Nat, acc: I.Octets) -> I.Octets:
   match n:

@@ -1310,11 +1310,40 @@ class Anvil(Node):
         self.ok('create', 'alice', 'base', '--network', 'sepolia' if sepolia else 'mainnet', ETH, '--path', PATH)
         self.calls = []
         self.fault = None
+        self.posts = []
+        self.drop = None
+        self.receipt_fields = {}
+        self.tx_fields = {}
+        self.timestamp = None
+        self.wrong_chain = False
+        self.wrong_genesis = False
+        self.estimate = None
 
         def reply(method, *args):
-            # Only block zero is synthetic. State and all fee calls run on local OP Anvil.
+            if method == 'eth_estimateGas' and self.estimate is not None:
+                return dict(result=hex(self.estimate))
             if method == 'eth_getBlockByNumber' and args[0] == '0x0':
-                return dict(result={'hash': self.root})
+                return dict(result={'hash': '0x' + '11' * 32 if self.wrong_genesis else self.root})
+            if method == 'eth_chainId' and self.wrong_chain:
+                return dict(result='0x1')
+            if method == 'eth_sendRawTransaction':
+                self.posts.append(args[0])
+                if self.drop == 'before':
+                    return None
+                result = self.rpc(method, *args)
+                return None if self.drop == 'after' else dict(result=result)
+            if method in ('eth_getTransactionReceipt', 'eth_getTransactionByHash'):
+                result = self.rpc(method, *args)
+                if result:
+                    fields = self.receipt_fields if method == 'eth_getTransactionReceipt' else self.tx_fields
+                    for key, value in fields.items():
+                        if value is None:
+                            result.pop(key, None)
+                        else:
+                            result[key] = value
+                return dict(result=result)
+            if method == 'eth_getBlockByNumber' and self.timestamp is not None:
+                return dict(result={**self.rpc(method, *args), 'timestamp': hex(self.timestamp)})
             if method == 'eth_call' and args[0]['to'].lower() == self.oracle:
                 data = args[0]['data']
                 self.calls.append((data, args[1]))
@@ -1395,13 +1424,159 @@ class Anvil(Node):
         self.assertIn(b'budget', self.refused(*self.prepare(budget=CAP * 21000 - 1)))
         output = self.ok(*self.prepare()).splitlines()
         self.base_quote('rent', json.loads(output[-1]), 21000, operator)
-        for command in ('evm-submit', 'evm-status'):
-            self.assertIn(b'Base submission', self.refused(command, 'rent', self.port))
+        self.assertIn('unsigned', self.status())
+        signed = self.sign_item('rent', 'base', 'mainnet')
+        self.fault = f'0x{data + 1:064x}'
+        self.assertIn(b'Insufficient balance', self.submit(signed).stderr)
+        self.assertEqual(self.posts, [])
+        self.fault = None
+        self.assertIn(b'submitted', self.submit(signed).stdout)
         self.rpc('evm_mine')
         self.sync()
         self.assertNotEqual(view(*self.args, 'review', 'rent').returncode, 0)
         self.assertIsNone(json.loads(view(*self.args, 'preview', 'rent').stdout)['result']['report'])
         self.assertIn(b'Stale', self.refused('evm-preview', 'rent', self.port))
+
+    def test_base_max_operator(self):
+        gas, scalar, constant = 2**24, 2**32 - 1, 2**64 - 1
+        self.base(balance=VALUE + gas * CAP + 10**18)
+        self.install_oracle()
+        self.estimate = gas
+        self.ok(*self.prepare(budget=gas * CAP))
+        signed = self.sign_item('rent', 'base', 'mainnet')
+        self.assertIn(b'submitted', self.submit(signed).stdout)
+        self.rpc('evm_mine')
+        self.receipt_fields = dict(gasUsed=hex(gas), effectiveGasPrice='0x1', l1Fee='0x0',
+                                   operatorFeeScalar=hex(scalar), operatorFeeConstant=hex(constant))
+        for self.timestamp, variable in [(1746806401, gas * scalar // 10**6), (1764691201, gas * scalar * 100)]:
+            self.assertIn(f'Total fee: {gas + variable + constant} wei.', self.status())
+        self.receipt_fields['gasUsed'] = hex(gas + 1)
+        self.assertIn('Fee unknown', self.status())
+
+    def test_base_lifecycle(self):
+        self.base()
+        self.install_oracle()
+        self.ok(*self.prepare())
+        signed = self.sign_item('rent', 'base', 'mainnet')
+        raw = signed.strip().decode()
+        txid = '0x' + keccak(hexstr=raw).hex()
+        self.wrong_chain = True
+        self.assertIn(b'chain ID', self.submit(signed).stderr)
+        self.wrong_chain = False
+        self.wrong_genesis = True
+        self.assertIn(b'genesis', self.submit(signed).stderr)
+        self.wrong_genesis = False
+        self.assertEqual(self.posts, [])
+        self.install_oracle(data=50_000_000_000, operator=3)
+        before = self.balances(TO)
+        snap = self.rpc('evm_snapshot')
+        for self.drop, state in [('before', 'missing'), ('after', 'pending')]:
+            self.assertNotEqual(self.submit(signed).returncode, 0)
+            self.assertIsNone(self.plan('rent')['submitted'])
+            self.assertEqual(self.status(), f'{txid} {state}')
+        self.drop = None
+        self.assertIn(b'pending', self.submit(signed).stdout)
+        self.assertEqual(self.posts, [raw, raw])
+        self.rpc('evm_mine')
+        receipt = self.rpc('eth_getTransactionReceipt', txid)
+        self.assertEqual(receipt['from'].lower(), ETH.lower())
+        gas = int(receipt['gasUsed'], 16)
+        execution = gas * int(receipt['effectiveGasPrice'], 16)
+        self.assertEqual(self.balances(TO), [before[0] - VALUE - execution, before[1] + VALUE])
+        for field in ('transactionHash', 'from', 'to', 'blockHash'):
+            self.receipt_fields = {field: '0x' + '55' * (20 if field in ('from', 'to') else 32)}
+            self.refused('evm-status', 'rent', self.port)
+            self.assertFalse(self.plan('rent')['confirmed'])
+        self.receipt_fields = {}
+        for field, bad in [('hash', '0x' + '56' * 32), ('nonce', '0x1'), ('to', ETH), ('value', '0x0'),
+                           ('from', TO), ('chainId', '0x1'), ('input', '0x01')]:
+            self.tx_fields = {field: bad}
+            self.refused('evm-status', 'rent', self.port)
+            self.assertFalse(self.plan('rent')['confirmed'])
+        self.tx_fields = {}
+        # OP Anvil lacks the full op-geth receipt. Vary the fee fields without changing inclusion.
+        evidence = dict(l1Fee='0x0', operatorFeeScalar='0x0', operatorFeeConstant='0x0')
+        self.receipt_fields = evidence
+        self.assertIn(f'Total fee: {execution} wei. Not final.', self.status())
+        self.receipt_fields = dict(l1Fee='0x3', operatorFeeScalar=hex(2**32 - 1), operatorFeeConstant=hex(2**64 - 1))
+        self.assertIn(f'Total fee: {execution + 3 + gas * (2**32 - 1) * 100 + 2**64 - 1} wei.', self.status())
+        for key, bad in [('l1Fee', None), ('l1Fee', '0x'), ('l1Fee', '0x00'), ('l1Fee', '0xg'),
+                         ('l1Fee', 12), ('l1Fee', hex(2**256)), ('gasUsed', None),
+                         ('effectiveGasPrice', '0x01'), ('operatorFeeScalar', None),
+                         ('operatorFeeConstant', None), ('operatorFeeScalar', hex(2**32)),
+                         ('operatorFeeConstant', hex(2**64))]:
+            self.receipt_fields = {**evidence, key: bad}
+            self.assertIn('Fee unknown', self.status(), (key, bad))
+            result = self.approval_result('rent')
+            self.assertEqual(result['outcome'], 'confirmed')
+            self.assertIn('Fee unknown', result['detail'])
+        self.receipt_fields = dict(l1Fee='0x' + 'F' * 64, operatorFeeScalar='0x35', operatorFeeConstant='0x7')
+        for self.timestamp, operator in [(1746806400, 0), (1746806401, gas * 53 // 10**6 + 7),
+                                         (1764691201, gas * 53 * 100 + 7)]:
+            total = execution + 2**256 - 1 + operator
+            self.assertIn(f'Total fee: {total} wei.', self.status())
+            self.assertIn(str(total), self.approval_result('rent')['detail'])
+        self.timestamp = None
+        self.receipt_fields = {}
+        history = self.sync()
+        self.assertIn(txid.encode(), history)
+        original = self.args
+        self.args = ('--db', original[1] + '.restored')
+        self.ok('create', 'alice', 'base', '--network', 'mainnet', ETH, '--path', PATH)
+        self.assertEqual(self.sync(), history)
+        self.args = original
+        self.assertTrue(self.rpc('evm_revert', snap))
+        self.rpc('anvil_dropAllTransactions')
+        self.assertEqual(self.status(), f'{txid} missing')
+        self.assertNotIn('Total fee', self.approval_result('rent')['detail'])
+        self.assertNotIn(txid.encode(), self.sync())
+
+    def test_base_revert(self):
+        self.base()
+        self.install_oracle()
+        self.ok(*self.prepare())
+        sent = self.submit(self.sign_item('rent', 'base', 'mainnet'))
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        before = self.balances(TO)
+        self.rpc('anvil_setCode', TO, '0x60006000fd')
+        self.rpc('evm_mine')
+        receipt = self.rpc('eth_getTransactionReceipt', sent.stdout.split()[0].decode())
+        fee = int(receipt['gasUsed'], 16) * int(receipt['effectiveGasPrice'], 16)
+        self.assertEqual(self.balances(TO), [before[0] - fee, before[1]])
+        self.receipt_fields = dict(l1Fee='0x0', operatorFeeScalar='0x0', operatorFeeConstant='0x0')
+        status = self.status()
+        self.assertIn(' failed at ', status)
+        self.assertIn(f'Total fee: {fee} wei.', status)
+
+    def test_base_replacements(self):
+        self.base()
+        self.install_oracle()
+        self.ok(*self.prepare())
+        # An empty block makes the previous balance snapshot too old for a new review.
+        self.rpc('evm_mine')
+        self.assertIn(b'Sync', self.refused('evm-speed-up', 'rent', self.port, 'rush',
+                                           hex(2 * TIP), hex(2 * CAP), hex(2 * CAP * 21000)))
+        self.sync()
+        self.assertIn(b'submitted', self.submit(self.sign_item('rent', 'base', 'mainnet')).stdout)
+        for command, plan, multiple in [('evm-speed-up', 'rush', 2), ('evm-cancel', 'stop', 3)]:
+            args = command, 'rent', self.port, plan, hex(TIP * multiple), hex(CAP * multiple), hex(CAP * multiple * 21000)
+            self.fault = '0x' + 'ff' * 32
+            self.assertIn(b'Insufficient', self.refused(*args))
+            self.fault = f'0x{multiple:064x}'
+            estimate = json.loads(self.ok(*args).splitlines()[-1])
+            self.assertEqual(estimate['dataEstimateWei'], str(multiple))
+            self.assertEqual(estimate['executionMaxWei'], str(CAP * multiple * 21000))
+            self.assertEqual(json.loads(view(*self.args, 'review', plan).stdout)['result']['baseFeeEstimate'], estimate)
+            signed = self.sign_item(plan, 'base', 'mainnet')
+            self.fault = '0x' + 'ff' * 32
+            self.assertIn(b'Insufficient', self.submit(signed, plan=plan).stderr)
+            self.fault = None
+            self.assertIn(b'submitted', self.submit(signed, plan=plan).stdout)
+        self.rpc('evm_mine')
+        self.assertIn('plan stop', self.status())
+        self.assertEqual(self.balances(TO)[1], 0)
+        self.assertTrue(self.plan('stop')['confirmed'])
+        self.assertFalse(self.plan('rent')['confirmed'])
 
     def test_base_batch(self):
         required = 3 * 10**18 + 42000 * CAP + 4 * 21_888_000_081
@@ -1417,6 +1592,16 @@ class Anvil(Node):
         self.assertEqual(totals['totalEstimateWei'], str(42000 * CAP + 2 * 21_888_000_081))
         self.assertEqual(totals['operatorEstimateWei'], '0')
         self.assertFalse(any(data.startswith('0x275aedd2') for data, _ in self.calls))
+        for plan in ('pay-1', 'pay-2'):
+            self.assertIn(b'submitted', self.submit(self.sign_item(plan, 'base', 'mainnet'), plan=plan).stdout)
+        self.rpc('evm_mine')
+        for plan in ('pay-1', 'pay-2'):
+            self.assertIn(b'confirmed', self.ok('evm-status', plan, self.port))
+        report = json.loads(view(*self.args, 'reconcile', 'pay').stdout)
+        self.assertEqual(report, json.loads(self.ok('reconcile', 'pay')))
+        self.assertEqual(report['result']['confirmed'], str(3 * 10**18))
+        self.assertEqual(report['result']['executionMaxWei'], str(42000 * CAP))
+        self.assertEqual([int(self.rpc('eth_getBalance', row[0], 'latest'), 16) for row in rows], [10**18, 2 * 10**18])
 
     def test_base_transfer(self):
         self.base(sepolia=True)
@@ -1429,6 +1614,18 @@ class Anvil(Node):
         output = self.ok('evm-token-prepare', 'alice', self.port, 'rent', 'coin', '0x' + '34' * 20,
                          '0x1', hex(TIP), hex(CAP), hex(100000 * CAP))
         self.base_quote('rent', json.loads(output.splitlines()[-1]), 100000, 0, 27_297_487_973)
+        recipient = '0x' + '34' * 20
+        signed = self.sign_item('rent', 'base', 'sepolia')
+        plan = self.plan('rent')
+        for action, args in [('validate-return', []), ('submit-plan', [self.port])]:
+            result = subprocess.run([BINARY.with_name('sigmoid-wallet'), *self.args, action, '1', 'rent',
+                                     plan['identity'], 'alice', 'sepolia', *args],
+                                    input=signed, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result)
+            self.assertEqual(json.loads(result.stdout)['result']['submitted'], bool(args))
+        self.rpc('evm_mine')
+        self.assertIn(' confirmed at ', self.status())
+        self.assertEqual(self.balances(recipient, True)[1:], [VALUE - 1, 1])
 
     def test_base_allowance(self):
         self.base(sepolia=True)
@@ -1436,6 +1633,16 @@ class Anvil(Node):
         self.approval_token()
         result = json.loads(self.ok(*self.approve('grant', 42)))['result']
         self.base_quote('grant', result['baseFeeEstimate'], 100000, 17, 27_297_487_973)
+        self.confirm_change('grant', self.sign_item('grant', 'base', 'sepolia'), 42, 42)
+        self.sync()
+        self.ok('evm-token', 'alice', self.port, 'usd', TO, '6')
+        self.ok(*self.approve('revoke', 0))
+        signed = self.sign_item('revoke', 'base', 'sepolia')
+        self.assertIn(b'submitted', self.submit(signed, plan='revoke').stdout)
+        faster = self.ok('evm-speed-up', 'revoke', self.port, 'fast', hex(2 * TIP), hex(2 * CAP), hex(200000 * CAP))
+        self.assertEqual(json.loads(faster.splitlines()[-1])['operatorEstimateWei'], '17')
+        self.confirm_change('fast', self.sign_item('fast', 'base', 'sepolia'), 0, 0)
+        self.assertEqual(self.approval_result('revoke')['outcome'], 'replaced')
 
     def test_ethereum(self):
         self.lifecycle('eth', 'sepolia', 11155111)

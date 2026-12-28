@@ -110,7 +110,7 @@ def collect(xs: M.Items, +batch: Batch, +db: U32, sep: String) -> IO(Total):
 
 def show(value: Word(288n)) -> String: R.quote(Int.Int.show(288n, False{}, 10, value))
 
-def report(total: Total, id: String, network: String, price: I.Octets, +cap: String) -> IO(String):
+def report(total: Total, id: String, network: String, price: I.Octets, +cap: String, base: Bool) -> IO(String):
   Total{+a, +b, +c, g, rows} = total
   +fee = Budget.max_fee(g, price)
   sum = Word.add(288n, a, Word.add(288n, b, c))
@@ -118,7 +118,8 @@ def report(total: Total, id: String, network: String, price: I.Octets, +cap: Str
     +limit : Word(256n) <- require(Word(256n), Int.Int.read(256n, False{}, 10, cap))
     cost : Word(256n) <- require(Word(256n), Int.Int.read(256n, False{}, 10, fee))
     check(String.eq(cap, Int.Int.show(256n, False{}, 10, limit)) && Cmp.is_le(Word.cmp(256n, cost, limit)))
-    return "{\"name\":" ++ R.quote(id) ++ ",\"network\":" ++ R.quote(network) ++ ",\"unit\":\"wei\",\"atomic\":false,\"requested\":" ++ show(sum) ++ ",\"confirmed\":" ++ show(a) ++ ",\"pending\":" ++ show(b) ++ ",\"failed\":" ++ show(c) ++ ",\"fee\":" ++ R.quote(fee) ++ ",\"cap\":" ++ R.quote(cap) ++ ",\"rows\":[" ++ rows ++ "]}"
+    fees : String = Bool.pick(String,base,",\"executionMaxWei\":" ++ R.quote(fee) ++ ",\"executionBudgetWei\":",",\"fee\":" ++ R.quote(fee) ++ ",\"cap\":")
+    return "{\"name\":" ++ R.quote(id) ++ ",\"network\":" ++ R.quote(network) ++ ",\"unit\":\"wei\",\"atomic\":false,\"requested\":" ++ show(sum) ++ ",\"confirmed\":" ++ show(a) ++ ",\"pending\":" ++ show(b) ++ ",\"failed\":" ++ show(c) ++ fees ++ R.quote(cap) ++ ",\"rows\":[" ++ rows ++ "]}"
 
 def item_sql(attempts: Bool) -> String:
   state = Bool.pick(String, attempts, "CASE WHEN e.state='prepared' AND EXISTS(SELECT 1 FROM evm_attempts WHERE plan=e.id) THEN 'attempting' ELSE e.state END", "e.state")
@@ -130,7 +131,6 @@ def decode(fields: C.Lines, db: U32, +id: String, csv: String, sql: String) -> I
     case [chain, network_name, chain_id, sender, start, count, tip, maximum, cap]:
       do IO<String>:
         +net : I.Network <- require(I.Network, I.lookup(chain))
-        R.require(Bool.not(I.rollup(net)), "reconcile", "unsupported", I.unsupported())
         R.require(String.eq(Domain.quantity(I.chain(net)), chain_id), "reconcile", "storage", "Invalid chain ID")
         +rows : M.Rows <- accepted(M.Rows, M.parse(C.lines(csv)))
         check(String.eq(count, Nat.show(List.length(&2, M.Row, rows))))
@@ -139,7 +139,7 @@ def decode(fields: C.Lines, db: U32, +id: String, csv: String, sql: String) -> I
         items : M.Items <- require(M.Items, M.assign(rows, first, stop))
         +price : I.Octets <- require(I.Octets, D.hex(maximum))
         total : Total <- collect(items, Batch{id, net, tip, price, sender, sql}, db, "")
-        report(total, id, network_name, price, cap)
+        report(total, id, network_name, price, cap, I.rollup(net))
     case _: R.fail(String, "reconcile", "storage", "Incomplete EVM batch")
 
 def read(+db: U32, +id: String, csv: String) -> IO(String):
