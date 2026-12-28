@@ -85,6 +85,8 @@ pub struct Facts {
     pub allowance: Option<ApprovalReview>,
     pub checks: Vec<Check>,
     pub fee: Fee,
+    #[serde(rename = "baseFeeEstimate")]
+    pub base_fee: Option<BaseFee>,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -119,8 +121,39 @@ pub struct Point {
 }
 
 #[derive(Deserialize, PartialEq)]
-struct EstimatedFee {
-    max: String,
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct BaseFee {
+    block: String,
+    execution_max_wei: String,
+    pub data_estimate_wei: String,
+    pub operator_estimate_wei: String,
+    pub total_estimate_wei: String,
+    balance_margin_wei: String,
+}
+
+impl BaseFee {
+    fn valid(&self, fee: &Fee) -> bool {
+        trusted_block(&self.block)
+            && fee.kind == "execution_maximum"
+            && fee.amount == self.execution_max_wei
+            && fee.cap.as_deref().is_some_and(units256)
+            && [
+                &self.execution_max_wei,
+                &self.data_estimate_wei,
+                &self.operator_estimate_wei,
+                &self.total_estimate_wei,
+                &self.balance_margin_wei,
+            ]
+            .into_iter()
+            .all(|n| units256(n))
+    }
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(untagged, deny_unknown_fields)]
+enum EstimatedFee {
+    Execution { max: String },
+    Base(BaseFee),
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -228,6 +261,10 @@ impl Backend {
             || plan.chain != profile.chain
             || plan.network != profile.network
             || plan.name != name
+            || match &facts.base_fee {
+                Some(estimate) => plan.chain != "base" || !estimate.valid(&facts.fee),
+                None => plan.chain == "base",
+            }
             || plan.identity.len() != 64
             || !plan.identity.bytes().all(|x| x.is_ascii_hexdigit())
             || expected.is_some_and(|x| x != plan.identity)
@@ -255,7 +292,7 @@ impl Backend {
                 || ![&a.nonce, &a.gas, &a.priority, &a.price, &facts.fee.amount]
                     .into_iter()
                     .all(|n| units256(n))
-                || facts.fee.kind != "maximum"
+                || (facts.base_fee.is_none() && facts.fee.kind != "maximum")
                 || !facts.fee.cap.as_deref().is_some_and(units256)
                 || port.is_some()
             {
@@ -328,7 +365,11 @@ impl Backend {
             ("current", Some(r))
                 if r.version == 1
                     && r.plan == name
-                    && r.fee.max == facts.fee.amount
+                    && match (&r.fee, &facts.base_fee) {
+                        (EstimatedFee::Execution { max }, None) => max == &facts.fee.amount,
+                        (EstimatedFee::Base(fee), Some(saved)) => fee == saved,
+                        _ => false,
+                    }
                     && matches!(
                         r.status.as_str(),
                         "complete" | "partial" | "failed" | "unavailable"

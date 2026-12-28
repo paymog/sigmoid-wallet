@@ -423,13 +423,23 @@ impl View {
                     body = body.child(label(("output", i), text).font_medium());
                 }
                 let fee = &r.facts.fee;
-                let kind = if fee.kind == "exact" {
+                let kind = if r.facts.base_fee.is_some() {
+                    "Maximum execution fee"
+                } else if fee.kind == "exact" {
                     "Exact fee"
                 } else {
                     "Maximum fee"
                 };
                 let mut cost = format!("{kind}  {}", native(&fee.amount, r.family, hype));
-                if let Some(cap) = &fee.cap {
+                if let Some(estimate) = &r.facts.base_fee {
+                    cost.push_str(&format!(
+                        "\nExecution budget  {}\nL1 data estimate  {} wei\nOperator estimate  {} wei\nEstimated total  {} wei\nData and operator fees can rise. Only execution is capped.",
+                        native(fee.cap.as_deref().unwrap(), r.family, hype),
+                        estimate.data_estimate_wei,
+                        estimate.operator_estimate_wei,
+                        estimate.total_estimate_wei,
+                    ));
+                } else if let Some(cap) = &fee.cap {
                     cost.push_str(&format!("\nFee cap  {}", native(cap, r.family, hype)));
                 }
                 body = body.child(label("fee", cost));

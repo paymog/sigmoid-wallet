@@ -271,7 +271,7 @@ def run(+token: Maybe<&2,String>, args: List<String>, file: String) -> IO(Unit):
         p : T.Payment = T.Payment{net,nonce,tip,price,encoded,contract,recipient,units}
         simulate(db, node, net, block, call, encoded)
         +unsigned : String <- payload(grant,db,id,asset,scale,prior(req),net,p)
-        size : Nat = Nat.div(Nat.sub(String.length(unsigned),Bool.pick(Nat,grant,10n,8n)),2n)
+        size : Nat = Oracle.size(unsigned)
         oracle : Maybe<&2,Bool> <- Oracle.context(I.rollup(net),db,node,block)
         quote : Fees.Quote <- Oracle.estimate(oracle,db,node,block,id,unsigned,size,gas,price)
         report : String <- Oracle.check(I.rollup(net),db,node,block,quote,[],funds,limit)

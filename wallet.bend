@@ -49,13 +49,13 @@ import ./decoding.bend as Decode
 
 def usage() -> String:
   "Usage: sigmoid-wallet inspect <btc|eth|base|sol|hype> --network NETWORK ADDRESS\n" ++
-  "Base mainnet and sepolia: inspect, create, import, select and list only.\n" ++
+  "Base mainnet and sepolia use the EVM commands for ETH, tokens and allowance changes.\n" ++
   "sigmoid-wallet btc check --network NETWORK --port PORT --cookie FILE\n" ++ Profile.usage() ++
   "\nsigmoid-wallet --db FILE prepare NAME --network NETWORK --port PORT --cookie FILE PLAN (--rate SAT_VB | --blocks TARGET) MAX_FEE_SAT [--only POINTS] (ADDRESS BTC ... | --batch FILE)\nCSV: address,amount,reference (BTC, 128 payments, 24 KiB)\nsigmoid-wallet --db FILE reconcile PLAN" ++
   "\nsigmoid-wallet --db FILE sol-prepare NAME PORT PLAN (RECIPIENT LAMPORTS | --batch FILE) FEE_CAP BLOCKHASH [--compute-unit-limit UNITS --compute-unit-price MICRO_LAMPORTS]\nCSV: address,amount,reference (SOL, up to 9 decimal places, 1232-byte transaction)" ++
   "\nsigmoid-wallet --db FILE evm-allowance NAME PORT ID CONTRACT SPENDER\nsigmoid-wallet --db FILE evm-allowances NAME\n" ++ Allowances.reason() ++
   "\nsigmoid-wallet --db FILE evm-approve NAME PORT PLAN ID CONTRACT SPENDER UNITS PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nUse decimal base units, or 0 to revoke. Fees are hex quantities." ++
-  "\nBase: GAS_BUDGET caps execution only. L1 data and operator fees can rise. A hard total cap is not possible. Reserve twice both estimates. Submission and settlement are unavailable." ++
+  "\nBase: GAS_BUDGET caps execution only. Keep twice the estimated data and operator fees available. The wallet checks again before sending. Confirmation means inclusion in a canonical block, not finality." ++
   "\nsigmoid-wallet --db FILE evm-prepare NAME PORT BATCH --batch FILE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nCSV: address,amount,reference (ETH or HYPE, up to 18 places, 128 payments, 24 KiB). Hex fees in wei. The budget covers all rows.\n" ++ EvmBatch.warning() ++
   "\nsigmoid-wallet --db FILE evm-speed-up ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET" ++
   "\nsigmoid-wallet --db FILE evm-cancel ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET\nBoth commands support pending allowance changes. Balance previews do not."

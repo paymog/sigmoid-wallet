@@ -1,5 +1,7 @@
 import Base
 import ./evm-speed.bend as S
+import ./base-oracle.bend as Oracle
+import ./base-fees.bend as Fees
 import ./evm-family.bend as F
 import ./evm-reserve.bend as Reserve
 import ./evm-pay.bend as Pay
@@ -124,6 +126,16 @@ def replace(cancel: Bool, net: I.Network, node: Core.Node, state: Domain.Tag, +s
         require(S.decide(True{}, B.covers(units, price, [], budget)))
         funded(S.Native{sender, S.cancel(net, addr, saved_nonce(p), tip, price, Pay.gas_bytes(units))}, units, price, funds)
 
+def estimate(base: Bool, +db: U32, +node: Core.Node, +block: String, id: String, +text: String, +p: S.Payment, nonce: String, price: I.Octets, funds: I.Octets, limit: I.Octets) -> IO(String):
+  match base:
+    case False{}: IO.pure(String,"")
+    case True{}:
+      do IO<String>:
+        units : Nat <- gas(p,nonce)
+        oracle : Maybe<&2,Bool> <- Oracle.context(True{},db,node,block)
+        q : Fees.Quote <- Oracle.estimate(oracle,db,node,block,id,text,Oracle.size(text),units,price)
+        Oracle.check(True{},db,node,block,q,Oracle.le(value(p)),funds,limit)
+
 def warning(cancel: Bool, parent: String) -> IO(Unit):
   match cancel:
     case False{}: IO.pure(Unit, Unit{})
@@ -140,7 +152,7 @@ def run(+cancel: Bool, args: List<String>, file: String) -> IO(Unit):
         +db : U32 <- Store.plan(file, parent, "evm_plans")
         domain : String <- Store.scalar(db, "SELECT chain||':'||network FROM evm_plans JOIN profiles USING(name) WHERE id=?", [parent])
         +net : I.Network <- E.network(domain)
-        Input.check(Bool.not(I.rollup(net)), I.unsupported())
+        Oracle.planned(I.rollup(net),db,parent)
         Reserve.migrate(db)
         used : String <- Store.scalar(db, "SELECT CAST(count(*) AS TEXT) FROM evm_plans WHERE id=?", [id])
         Input.check(String.eq(used, "0"), "Choose a new plan name")
@@ -158,17 +170,20 @@ def run(+cancel: Bool, args: List<String>, file: String) -> IO(Unit):
         root : String <- Store.scalar(db, "SELECT genesis FROM evm_plans WHERE id=?", [parent])
         +node : Core.Node <- E.connect(db, net, port, root)
         +block : String <- E.block(node, "latest")
+        synced : String <- Bool.pick(Unit -> IO(String),I.rollup(net),_ => Store.scalar(db,"SELECT tip FROM evm_accounts JOIN evm_plans USING(name,genesis) WHERE id=?",[parent]),_ => IO.pure(String,block))(Unit{})
+        Input.check(String.eq(synced,block),"Sync the Base account before replacing this payment")
         +stateTag : Domain.Tag = Domain.state_tag(net, Some{block})
         current : String <- E.read(node, "eth_getTransactionCount", sender, E.tag(stateTag))
         Input.check(String.eq(current, nonce), "Stale nonce. Check the payment status before you continue")
         balance : Json.Val <- Rpc.get(node, "eth_getBalance", [W.string(sender), E.tag(stateTag)])
         text : String <- E.text(Some{balance})
-        funds : I.Octets <- Pay.number(text)
-        candidate : S.Payment <- replace(cancel, net, node, stateTag, sender, p, originalGas, tip, price, limit, funds)
+        +funds : I.Octets <- Pay.number(text)
+        +candidate : S.Payment <- replace(cancel, net, node, stateTag, sender, p, originalGas, tip, price, limit, funds)
         +unsigned : String <- simulate(db, parent, id, net, node, block, candidate)
+        report : String <- estimate(I.rollup(net),db,node,block,id,unsigned,candidate,nonce,price,funds,limit)
         kind : String = Bool.pick(String, cancel, "cancellation", "speed-up")
         Store.execute(db, "INSERT INTO evm_plans(id,name,genesis,sender,nonce,block,raw,chain_id,original,kind,fee_cap) SELECT ?,name,genesis,sender,nonce,?,?,chain_id,id,?,? FROM evm_plans WHERE id=?", [id, block, unsigned, kind, Amount.decimal(limit), parent])
         Store.finish(db)
         warning(cancel, parent)
-        IO.print(unsigned)
+        IO.print(Oracle.output(unsigned,report))
     case _: IO.die(Unit, 2, "Expected ORIGINAL PORT NEW_PLAN PRIORITY MAX_FEE_PER_GAS GAS_BUDGET")

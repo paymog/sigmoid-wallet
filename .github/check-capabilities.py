@@ -48,14 +48,6 @@ def commands(entry):
 
 
 def operations(chain, kind):
-    if chain == 'base':
-        prepare = 'evm-token-prepare' if kind == 'erc20' else 'evm-prepare'
-        ops = {'inspect': 'inspect', 'import': 'import', 'sync': 'evm-sync', 'prepare': prepare,
-               'export': prepare, 'preview': 'evm-preview'}
-        if kind == 'erc20':
-            ops.update(watch='evm-token', allowance='evm-allowance', approve='evm-approve',
-                       **{'saved-allowances': 'evm-allowances'})
-        return ops
     if chain == 'bitcoin':
         watch = {'hardware': 'import-hardware', 'multisig': 'import-multisig'}.get(kind, 'import-btc')
         ops = {'watch': watch, 'receive': 'receive', 'sync': 'sync', 'prepare': 'prepare',
@@ -85,6 +77,8 @@ def operations(chain, kind):
         ops['preview'] = 'evm-preview'
         ops['replace'] = 'evm-speed-up'
         ops['cancel'] = 'evm-cancel'
+    if chain == 'base':
+        ops.update(inspect='inspect', **{'import': 'import'})
     if chain == 'hyperevm' and kind == 'native':
         ops['deposit'] = 'hyper-deposit'
     return ops
@@ -108,8 +102,6 @@ def safety(mode, chain, kind, claims):
         review = f'{family}/policy-proof.bend:decided_{action}'
     levels = {'offline-review': 'proved', 'spending-policy': 'tested', 'local-signature': 'tested',
               'simulation': 'tested', 'settlement': 'tested', 'recovery': 'tested'}
-    if chain == 'base':
-        levels.update(settlement='none', recovery='none')
     if kind == 'hardware':
         levels.update({'offline-review': 'assumed', 'spending-policy': 'none'})
     if kind in ('erc20', 'spl'):

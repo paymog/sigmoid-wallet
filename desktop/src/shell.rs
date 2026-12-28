@@ -408,6 +408,7 @@ fn chain(code: &str) -> &str {
     match code {
         "btc" => "Bitcoin",
         "eth" => "Ethereum",
+        "base" => "Base",
         "sol" => "Solana",
         "hype" => "Hyperliquid",
         other => other,

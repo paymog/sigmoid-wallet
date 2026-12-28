@@ -6,6 +6,7 @@ import ./evm-domain.bend as Domain
 import ./erc20.bend as ERC
 import ./abi.bend as ABI
 import ./store.bend as Store
+import ./result.bend as R
 import ./core.bend as Core
 import ../input.bend as Input
 import ../evm/intent.bend as I
@@ -54,16 +55,38 @@ def context(base: Bool, db: U32, node: Core.Node, block: String) -> IO(Maybe<&2,
         Store.execute(db,"CREATE TABLE IF NOT EXISTS base_fees(plan TEXT PRIMARY KEY,raw TEXT NOT NULL,block TEXT NOT NULL,data TEXT NOT NULL,operator TEXT NOT NULL)",[])
         return Some{operator}
 
-def estimate(base: Maybe<&2,Bool>, +db: U32, +node: Core.Node, +block: String, id: String, unsigned: String, size: Nat, +gas: Nat, price: I.Octets) -> IO(F.Quote):
+def current(operator: Bool, +node: Core.Node, +block: String, size: Nat, +gas: Nat, price: I.Octets) -> IO(F.Quote):
+  do IO<F.Quote>:
+    # getL1FeeUpperBound adds 68 bytes for parity, r, s and RLP length growth.
+    d : I.Octets <- read_fee(node,block,"0xf1c7a58b",size)
+    o : I.Octets <- Bool.pick(Unit -> IO(I.Octets),operator,_ => read_fee(node,block,"0x275aedd2",gas),_ => IO.pure(I.Octets,A.octets(32n,Word.zero(256n),[])))(Unit{})
+    return F.quote(32n,gas,le(price),le(d),le(o))
+
+def save(+q: F.Quote, db: U32, id: String, unsigned: String, block: String) -> IO(F.Quote):
+  F.Quote{_,d,o} = q
+  do IO<F.Quote>:
+    Store.execute(db,"INSERT INTO base_fees VALUES(?,?,?,?,?)",[id,unsigned,block,"0x" ++ D.hex_encode(le(d)),"0x" ++ D.hex_encode(le(o))])
+    return q
+
+def estimate(base: Maybe<&2,Bool>, db: U32, node: Core.Node, +block: String, id: String, unsigned: String, size: Nat, gas: Nat, price: I.Octets) -> IO(F.Quote):
   match base:
     case None{}: IO.pure(F.Quote,F.Quote{[],[],[]})
     case Some{operator}:
       do IO<F.Quote>:
-        # getL1FeeUpperBound adds 68 bytes for parity, r, s and RLP length growth.
-        +d : I.Octets <- read_fee(node,block,"0xf1c7a58b",size)
-        +o : I.Octets <- Bool.pick(Unit -> IO(I.Octets),operator,_ => read_fee(node,block,"0x275aedd2",gas),_ => IO.pure(I.Octets,A.octets(32n,Word.zero(256n),[])))(Unit{})
-        Store.execute(db,"INSERT INTO base_fees VALUES(?,?,?,?,?)",[id,unsigned,block,"0x" ++ D.hex_encode(d),"0x" ++ D.hex_encode(o)])
-        return F.quote(32n,gas,le(price),le(d),le(o))
+        quote : F.Quote <- current(operator,node,block,size,gas,price)
+        save(quote,db,id,unsigned,block)
+
+def size(+text: String) -> Nat:
+  offset = Bool.pick(Nat,String.starts_with(text,"approve:"),10n,Bool.pick(Nat,String.starts_with(text,"erc20:"),8n,2n))
+  Nat.div(Nat.sub(String.length(text),offset),2n)
+
+def planned(base: Bool, db: U32, id: String) -> IO(Unit):
+  match base:
+    case False{}: IO.pure(Unit,Unit{})
+    case True{}:
+      do IO<Unit>:
+        saved : Bool <- R.present(~Store.get,db,"","base_fees","plan=? AND EXISTS(SELECT 1 FROM evm_plans e WHERE e.id=base_fees.plan AND e.raw=base_fees.raw AND e.block=base_fees.block)",[id])
+        Input.check(saved,"Missing Base fee estimate")
 
 def check(base: Bool, +db: U32, node: Core.Node, +block: String, +q: F.Quote, value: I.Octets, balance: I.Octets, cap: I.Octets) -> IO(String):
   match base:

@@ -516,7 +516,11 @@ Base uses Ethereum’s default path, `m/44'/60'/0'/0/0`. The same key gives the 
 
 **The fee limit covers execution only.** The signature and offline policy cannot limit L1 data or operator fees. Both may rise before inclusion. Do not sign if you need a hard total limit.
 
-Use the EVM commands below with a local Base node to sync, prepare ETH payments (including batches), prepare token transfers or change allowances. Preparation prints the unsigned payload first, then fee estimates. Use only the payload for signing. Allowance changes return the estimate in JSON. Review and preview show the same estimate at the saved block. The wallet cannot submit, replace or track Base transactions. The desktop app hides Base profiles.
+Use the EVM commands below with a local Base node to send ETH (including batches), transfer tokens or change allowances. Preparation, speed-up and cancellation print the unsigned payload first, then fee estimates. Sign only the payload. Allowance changes return the estimate in JSON. Review and preview show the estimate at the saved block. The desktop app shows Base profiles and separates the execution limit from the estimated data and operator fees.
+
+Sync before preparing a speed-up or cancellation so its estimate matches the saved balance. Before sending, the wallet checks that the current balance covers the value, maximum execution cost and twice the sum of the current data and operator estimates. If a reply is lost, check `evm-status` before retrying the same signed bytes.
+
+**Confirmed does not mean final.** The node saw the transaction succeed in a canonical block. A sequencer block can still be replaced. Check status again after a reorganization. The status and payment history show the total charged, including on failure, or “Fee unknown” if fee evidence is incomplete.
 
 ### Ethereum and HyperEVM
 
@@ -745,9 +749,9 @@ For several native payments, use the Bitcoin batch CSV format above (`address,am
 ./sigmoid-view --db public.db plan payroll-1
 ```
 
-The last number caps the sum of maximum execution fees in wei. On Base, each row also needs twice the estimated data and operator fees in available ETH. The wallet refuses a hard total fee cap (`--total-fee-cap`). Reconciliation and submission are unavailable there. The wallet saves all plans and reserves consecutive nonces together, or saves nothing. Each plan has its own fee limit. **This is not atomic on chain.** Earlier payments can land while later ones do not. A missing nonce blocks later payments. Review, approve and submit `payroll-1`, `payroll-2` and so on separately, in order. Ethereum requires the next pending nonce. On HyperEVM, wait for the previous transaction to be mined.
+The last number caps the sum of maximum execution fees in wei. On Base, each row also needs twice the estimated data and operator fees in available ETH. The wallet refuses a hard total fee cap (`--total-fee-cap`). The wallet saves all plans and reserves consecutive nonces together, or saves nothing. Each plan has its own fee limit. **This is not atomic on chain.** Earlier payments can land while later ones do not. A missing nonce blocks later payments. Review, approve and submit `payroll-1`, `payroll-2` and so on separately, in order. Ethereum and Base require the next pending nonce. On HyperEVM, wait for the previous transaction to be mined.
 
-To resume, run `evm-status PLAN PORT` for each attempted payment, then `reconcile payroll`. Retry the same signed transaction if missing, or use `evm-speed-up` or `evm-cancel` on its original plan. Do not prepare a new batch to retry. `reconcile` reads saved states, not the node. It reports requested, confirmed, pending (including unsent or uncertain) and failed (including cancelled) amounts in wei. `fee` and `cap` describe the original batch. Replacements need their own fee approval and can cost more.
+To resume, run `evm-status PLAN PORT` for each attempted payment, then `reconcile payroll`. Retry the same signed transaction if missing, or use `evm-speed-up` or `evm-cancel` on its original plan. Do not prepare a new batch to retry. `reconcile` reads saved states, not the node. It reports requested, confirmed, pending (including unsent or uncertain) and failed (including cancelled) amounts in wei. `fee` and `cap` describe the original batch. Base reports `executionMaxWei` and `executionBudgetWei` instead. Replacements need their own fee approval and can cost more.
 
 For a `hype` profile, use `hyper-deposit NAME PORT PLAN VALUE PRIORITY MAX_FEE_PER_GAS GAS_BUDGET` to [move HYPE to HyperCore](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm/hypercore-less-than-greater-than-hyperevm-transfers). Use the same hex quantities. The wallet sets the destination to `0x2222222222222222222222222222222222222222` and requires contract code there. `evm-prepare` refuses this address on HyperEVM. Other native recipients must have no code.
 
@@ -759,7 +763,7 @@ To preview a saved payment, replacement or cancellation without signing or submi
 ./sigmoid-wallet --db public.db evm-preview rent 8545
 ```
 
-The JSON report shows simulated balance changes in base units at one block. It excludes network fees from each change. `fee.max` is the maximum fee in wei. Token decimals are `null` if you did not track them. A `partial` report lists missing balances. `failed` means the simulated payment failed. `unavailable` means the node could not provide a consistent simulation. Check `status` even when the command exits successfully.
+The JSON report shows simulated balance changes in base units at one block. It excludes network fees from each change. `fee.max` is the maximum fee in wei. Base instead shows the execution maximum and estimates for data, operator and total fees. Token decimals are `null` if you did not track them. A `partial` report lists missing balances. `failed` means the simulated payment failed. `unavailable` means the node could not provide a consistent simulation. Check `status` even when the command exits successfully.
 
 The node must support `eth_simulateV1` with state overrides. The wallet reads balances, not transfer logs. A contract can lie about its balances or behave differently at the simulated gas price of zero. The report does not predict settlement or show a HyperCore spot credit.
 

@@ -1,7 +1,7 @@
 import Base
 
 type Receipt is Data:
-  Receipt{plan: String, hash: String, success: Bool, height: String, block: String}
+  Receipt{plan: String, hash: String, success: Bool, height: String, block: String, document: String}
 
 type Seen is Data:
   Absent{}

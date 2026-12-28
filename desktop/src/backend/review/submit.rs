@@ -77,7 +77,7 @@ impl Outcome {
     pub(super) fn matches(&self, p: &Profile) -> bool {
         self.profile == p.name
             && self.allowance.as_ref().is_none_or(|a| {
-                matches!(p.chain.as_str(), "eth" | "hype") && a.valid(&self.outcome)
+                matches!(p.chain.as_str(), "eth" | "hype" | "base") && a.valid(&self.outcome)
             })
             && self.chain == p.chain
             && self.network == p.network
@@ -222,7 +222,7 @@ impl Backend {
                 ])
                 .arg(self.units("Priority", "evm", "9", &priority)?)
                 .arg(self.units("Maximum price", "evm", "9", &rate)?)
-                .arg(self.units("Maximum total fee", "evm", "18", &cap)?);
+                .arg(self.units(p.fee_limit(), "evm", "18", &cap)?);
             }
             "bump" | "child_fee" => {
                 let child = action == "child_fee";

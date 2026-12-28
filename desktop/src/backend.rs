@@ -731,13 +731,16 @@ mod tests {
     }
 
     #[test]
-    fn offline_only_profiles_do_not_offer_wallet_actions() {
+    fn base_profiles_offer_evm_payments() {
         let json = r#"{"version":1,"ok":true,"command":"list","result":{"profiles":[
             {"name":"base","chain":"base","network":"mainnet","address":"a","path":"p","selected":true,"asset":"base:8453:native"},
             {"name":"eth","chain":"eth","network":"mainnet","address":"a","path":"p","selected":false,"asset":"evm:1:native"}]}}"#;
         let profiles = reply(json).unwrap();
-        assert_eq!(profiles.len(), 1);
-        assert_eq!(profiles[0].name, "eth");
+        let base = profiles.iter().find(|p| p.name == "base").unwrap();
+        for kind in [Kind::Native, Kind::Erc20, Kind::Revoke] {
+            assert!(kind.supported(base, Family::Evm));
+        }
+        assert!(!Kind::Deposit.supported(base, Family::Evm));
     }
 
     #[test]

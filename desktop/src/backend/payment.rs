@@ -31,6 +31,14 @@ static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
 });
 
 impl Profile {
+    pub(super) fn fee_limit(&self) -> &'static str {
+        if self.chain == "base" {
+            "Maximum execution fee"
+        } else {
+            "Maximum total fee"
+        }
+    }
+
     fn catalog_chain(&self, family: Family) -> Option<&'static str> {
         match (self.chain.as_str(), family) {
             ("btc", Family::Bitcoin) => Some("bitcoin"),
@@ -229,6 +237,8 @@ fn line(bytes: &[u8]) -> Option<&str> {
 struct Approval {
     plan: String,
     payload: String,
+    #[serde(rename = "baseFeeEstimate")]
+    base_fee: Option<BaseFee>,
 }
 
 impl Backend {
@@ -382,7 +392,7 @@ impl Backend {
                 }
                 cmd.arg(self.units("Priority", "evm", "9", &priority)?)
                     .arg(self.units("Maximum price", "evm", "9", &price)?)
-                    .arg(self.units("Maximum total fee", "evm", "18", &cap)?);
+                    .arg(self.units(p.fee_limit(), "evm", "18", &cap)?);
             }
             Details::Solana { blockhash, token } => {
                 let scale = match (kind, &token) {
@@ -428,6 +438,7 @@ impl Backend {
             let review = self.review(db, p, &plan, None, None).map_err(|_| lost())?;
             let change = review.facts.allowance.as_ref().ok_or_else(lost)?;
             if reply.plan != plan
+                || reply.base_fee != review.facts.base_fee
                 || change.spender != *to
                 || change.target != "0"
                 || change.asset.id.as_ref() != Some(&contract)
@@ -436,6 +447,24 @@ impl Backend {
                     .map_err(|_| lost())?
                     .payload
                     != reply.payload
+            {
+                return Err(lost());
+            }
+        } else if p.chain == "base" {
+            let text = std::str::from_utf8(&result.stdout).map_err(|_| lost())?;
+            let mut lines = text.lines();
+            let payload = lines.next().ok_or_else(lost)?;
+            if !kind.valid_reply(payload, &p.network, to, amount)
+                || !lines.next().is_some_and(|s| s.starts_with("Base fee estimate (wei)."))
+            {
+                return Err(lost());
+            }
+            let fee: BaseFee =
+                serde_json::from_str(lines.next().ok_or_else(lost)?).map_err(|_| lost())?;
+            let review = self.review(db, p, &plan, None, None).map_err(|_| lost())?;
+            if lines.next().is_some()
+                || review.facts.base_fee.as_ref() != Some(&fee)
+                || self.current(db, &review.facts.plan).map_err(|_| lost())?.payload != payload
             {
                 return Err(lost());
             }

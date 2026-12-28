@@ -101,9 +101,6 @@ def rollup.get(f: Family) -> Bool:
 def rollup(net: Network) -> Bool:
   rollup.get(family(net))
 
-def unsupported() -> String:
-  "Base submission, replacement and settlement are unavailable."
-
 def Parse(-A: Data) -> Data:
   Result<&2, &2, String, A>
 
