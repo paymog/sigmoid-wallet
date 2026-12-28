@@ -197,18 +197,18 @@ def pay(args: List<String>, +net: String, rate: String, cap: String, file: Strin
     Store.finish(db)
     IO.print(encoded)
 
-def split(xs: List<String>, net: String, rate: String, cap: String, file: String, name: String, acc: List<String>) -> IO(Unit):
-  match xs:
-    case Nil{}:
+def split(xs: List<String>, inputs: Bool, net: String, rate: String, cap: String, file: String, name: String, acc: List<String>) -> IO(Unit):
+  match xs inputs acc:
+    case rest True{} Con{_, pairs}:
+      pay(rest, net, rate, cap, file, name, List.reverse(&1, String, pairs))
+    case Nil{} _ _:
       IO.die(Unit, 2, "Expected --inputs and funding records")
-    case Con{"--inputs", rest}:
-      pay(rest, net, rate, cap, file, name, List.reverse(&1, String, acc))
-    case Con{head, tail}:
-      split(tail, net, rate, cap, file, name, head <> acc)
+    case Con{+head, tail} _ pairs:
+      split(tail, String.eq(head, "--inputs"), net, rate, cap, file, name, head <> pairs)
 
 def run(args: List<String>) -> IO(Unit):
   match args:
     case file <> name <> net <> rate <> cap <> rest:
-      split(rest, net, rate, cap, file, name, [])
+      split(rest, False{}, net, rate, cap, file, name, [])
     case _:
       IO.die(Unit, 2, "Expected DB NAME NETWORK RATE CAP ADDRESS BTC ... --inputs RECORD ...")
