@@ -38,6 +38,8 @@ class Capabilities(unittest.TestCase):
 
     def test_unsupported_claims(self):
         for path, value in [
+            ('ethereum-erc20.safety.mainnet-swap-review.evidence', 'evm/policy-proof.bend:decided_token'),
+            ('ethereum-erc20.safety.mainnet-swap-signature.level', 'proved'),
             ('ethereum-native.safety.offline-review.evidence', 'evm/policy-proof.bend:removed'),
             ('ethereum-native.safety.offline-review.evidence', 'test_eth.py:test_sign'),
             ('ethereum-native.safety.spending-policy.evidence', 'test_routes.py:test_missing'),

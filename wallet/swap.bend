@@ -1,4 +1,5 @@
 import Base
+import ../evm/uniswap.bend as U
 import ./abi.bend as ABI
 import ./core.bend as Core
 import ./erc20.bend as ERC
@@ -17,9 +18,6 @@ import ../input.bend as Input
 import ../spend/rules.bend as Rules
 import bend-kit-json@0.7.3.3/json.bend as Json
 
-def router() -> String: "0xe592427a0aece92de3edee1f18e0157c05861564"
-def factory() -> String: "0x1f98431c8ad98523631ae4a59f267346ea31f984"
-def quoter() -> String: "0x61ffe014ba17989e743c5f6cb21bf9697530b21e"
 def zero() -> String: "0x0000000000000000000000000000000000000000"
 
 def bounded(+text: String, limit: Nat, +why: String) -> IO(Nat):
@@ -56,12 +54,12 @@ def pair(a: String, b: String) -> String:
 
 def pool(+node: Core.Node, +state: Domain.Tag, +a: String, +b: String, fee: String) -> IO(String):
   do IO<String>:
-    code(node, state, router())
-    code(node, state, factory())
-    code(node, state, quoter())
-    source : String <- address(node, state, router(), "0xc45a0155")
-    Input.check(String.eq(source, factory()), "Wrong Uniswap router factory")
-    +p : String <- address(node, state, factory(), "0x1698ee82" ++ pair(a, b) ++ fee)
+    code(node, state, U.router())
+    code(node, state, U.factory())
+    code(node, state, U.quoter())
+    source : String <- address(node, state, U.router(), "0xc45a0155")
+    Input.check(String.eq(source, U.factory()), "Wrong Uniswap router factory")
+    +p : String <- address(node, state, U.factory(), "0x1698ee82" ++ pair(a, b) ++ fee)
     Input.check(Bool.not(String.eq(p, zero())), "No Uniswap pool for this pair and fee")
     code(node, state, p)
     +x : String <- address(node, state, p, "0x0dfe1681")
@@ -116,7 +114,7 @@ def save(file: String, +name: String, port: String, +id: String, token_in: Strin
     +p : String <- pool(node, state, a, b, tier)
     +sa : String <- scale(node, state, a)
     +sb : String <- scale(node, state, b)
-    raw : String <- ERC.call(node, state, quoter(), "0xc6a5026a" ++ pair(a, b) ++ D.hex_encode(input) ++ tier ++ String.repeat("0", 64n))
+    raw : String <- ERC.call(node, state, U.quoter(), "0xc6a5026a" ++ pair(a, b) ++ D.hex_encode(input) ++ tier ++ String.repeat("0", 64n))
     +out : D.Octets <- output(raw)
     +quote : String = Amount.decimal(out)
     Input.check(Bool.not(String.eq(quote, "0")), "Zero quoted output")

@@ -1,4 +1,5 @@
 import Base
+import ./swap.bend as Swap
 import ./token.bend as Token
 import ./grant.bend as Grant
 import ../approval.bend as Approval
@@ -54,6 +55,14 @@ def grant(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, +network: 
     raw : Octets <- Keys.unhex(String.drop(text, 10n))
     accepted : Spend.Accepted<Token.Payment> <- Input.accepted(Spend.Accepted<Token.Payment>, Grant.decide(raw, network, signer))
     approve(Token.Payment, mode, signer, key, text, own, network, accepted, Grant.signed)
+
+def swap(mode: Policy.Mode, +signer: String, key: Maybe<&2, Octets>, +network: Intent.Network, +text: String, own: String) -> IO(Unit):
+  do IO<Unit>:
+    Input.check(Nat.is_le(String.length(text), 757n), "Oversize swap request")
+    raw : Octets <- Keys.unhex(String.drop(text, 7n))
+    +s : Octets <- Keys.unhex(String.drop(signer, 2n))
+    request : Swap.Swap <- Input.require(Swap.Swap, Swap.decide(raw, network, s), "Expected an Ethereum mainnet Uniswap v3 exactInputSingle swap to your account with a 32-bit deadline")
+    approve(Swap.Swap, mode, signer, key, text, own, network, Swap.review(signer, s, request), Swap.signed(s))
 
 def deposit(accepted: Spend.Accepted<Intent.Plan>) -> Bool:
   Spend.Accepted{plan, _, _, _, _} = accepted
