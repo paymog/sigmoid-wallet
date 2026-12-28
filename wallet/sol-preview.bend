@@ -206,25 +206,28 @@ def changes(+db: U32, id: String, +max: String, +payer: String, +p: Payment, at:
     net : Maybe<&2, Int.U64> = Net.adjust(a, Net.refund(b, amount(fee), amount(max)), expected)
     return complete(id, max, at, row(a, net, payer, sol(), "sender", "Could not reconcile the payer balance and network fee.", rest))
 
-def decide(status: String, compatible: Bool, db: U32, id: String, max: String, payer: String, p: Payment, at: String, before: String, after: String, fee: String) -> IO(String):
-  match status compatible:
-    case "expired" _: IO.pure(String, unavailable(id, max, "The saved blockhash has expired or is invalid."))
-    case _ False{}: IO.pure(String, unavailable(id, max, "The node returned incompatible slots or the accounts changed."))
-    case "failed" True{}: IO.pure(String, report(id, max, "failed", "\"The payment failed in simulation.\"", "null", "", ""))
-    case "ok" True{}: changes(db, id, max, payer, p, at, before, after, fee)
-    case _ _: IO.pure(String, unavailable(id, max, "The node did not simulate the saved message with the requested accounts."))
+def decide(expired: Bool, compatible: Bool, failed: Bool, ok: Bool, db: U32, id: String, max: String, payer: String, p: Payment, at: String, before: String, after: String, fee: String) -> IO(String):
+  match expired compatible failed ok:
+    case True{} _ _ _: IO.pure(String, unavailable(id, max, "The saved blockhash has expired or is invalid."))
+    case _ False{} _ _: IO.pure(String, unavailable(id, max, "The node returned incompatible slots or the accounts changed."))
+    case _ _ True{} _: IO.pure(String, report(id, max, "failed", "\"The payment failed in simulation.\"", "null", "", ""))
+    case _ _ _ True{}: changes(db, id, max, payer, p, at, before, after, fee)
+    case _ _ _ _: IO.pure(String, unavailable(id, max, "The node did not simulate the saved message with the requested accounts."))
 
 def compatible(a: Maybe<&2, Int.U64>, b: Maybe<&2, Int.U64>, c: Maybe<&2, Int.U64>, d: Maybe<&2, Int.U64>, before: String, again: String) -> Bool:
   match a b c d:
     case Some{i} Some{+j} Some{+k} Some{l}: Int.U64.is_le(i, j) && Int.U64.is_le(j, k) && Int.U64.is_le(k, l) && String.eq(before, again)
     case _ _ _ _: False{}
 
-def finish(height: Maybe<&2, Int.U64>, expiry: Int.U64, at: Maybe<&2, Int.U64>, status: String, ok: Bool, db: U32, id: String, max: String, payer: String, p: Payment, before: String, after: String, fee: String) -> IO(String):
+def finish(height: Maybe<&2, Int.U64>, live: Int.U64 -> Bool, at: Maybe<&2, Int.U64>, status: String, ok: Bool, db: U32, id: String, max: String, payer: String, p: Payment, before: String, after: String, fee: String) -> IO(String):
   match height at:
-    case Some{now} Some{s}: decide(Bool.pick(String, Int.U64.is_le(now, expiry), status, "expired"), ok, db, id, max, payer, p, Int.U64.show(s), before, after, fee)
+    case Some{now} Some{s}:
+      +result = Bool.pick(String, live(now), status, "expired")
+      decide(String.eq(result, "expired"), ok, String.eq(result, "failed"), String.eq(result, "ok"),
+        db, id, max, payer, p, Int.U64.show(s), before, after, fee)
     case _ _: IO.pure(String, unavailable(id, max, "The node did not return the block height and simulation slot."))
 
-def preview(+db: U32, +node: Core.Node, id: String, max: String, +payer: String, +p: Payment, message: String, raw: String, expiry: Int.U64) -> IO(String):
+def preview(+db: U32, +node: Core.Node, id: String, max: String, +payer: String, +p: Payment, message: String, raw: String, live: Int.U64 -> Bool) -> IO(String):
   do IO<String>:
     height : String <- ask(node, "getBlockHeight", [S.finalized()])
     +first : String <- accounts(node, payer, p, None{})
@@ -242,18 +245,18 @@ def preview(+db: U32, +node: Core.Node, id: String, max: String, +payer: String,
     fee : String <- Store.scalar(db, "SELECT coalesce(?1->'value','')", [quote])
     after : String <- Store.scalar(db, "SELECT coalesce(?1->'$.value.accounts','null')", [sim])
     status : String <- Store.scalar(db, "SELECT CASE WHEN coalesce(v->'replacementBlockhash','null')!='null' THEN 'invalid' WHEN v->>'err'='BlockhashNotFound' THEN 'expired' WHEN json_type(v,'$.err') IN ('object','text') THEN 'failed' WHEN v->'err'='null' AND json_array_length(?2)=CAST(?3 AS INTEGER) AND json_array_length(v,'$.accounts')=CAST(?3 AS INTEGER) THEN 'ok' ELSE 'invalid' END FROM (SELECT ?1->'value' v)", [sim,before,count(p)])
-    finish(amount(height), expiry, c, status, compatible(a,b,c,d,before,again), db, id, max, payer, p, before, after, fee)
+    finish(amount(height), live, c, status, compatible(a,b,c,d,before,again), db, id, max, payer, p, before, after, fee)
 
 
 def fee_max(fees: H.Fees) -> String:
   H.Fees{_, _, total} = fees
   Int.Int.show(256n, False{}, 10, total)
 
-def run_plan(plan: Payment & H.Budget, db: U32, node: Core.Node, id: String, payer: String, message: String, raw: String, expiry: Int.U64) -> IO(String):
+def run_plan(plan: Payment & H.Budget, db: U32, node: Core.Node, id: String, payer: String, message: String, raw: String, live: Int.U64 -> Bool) -> IO(String):
   (p, b) = plan
   do IO<String>:
     bill : H.Fees <- Input.require(H.Fees, H.fees(H.Existing{}, b), "Invalid saved fee")
-    preview(db, node, id, fee_max(bill), payer, p, message, raw, expiry)
+    preview(db, node, id, fee_max(bill), payer, p, message, raw, live)
 
 def run(file: String, +id: String, port: String) -> IO(Unit):
   do IO<Unit>:
@@ -264,6 +267,7 @@ def run(file: String, +id: String, port: String) -> IO(Unit):
     +text : String <- Store.scalar(db, "SELECT expiry FROM sol_plans WHERE id=?", [id])
     Input.check(Bool.not(String.is_empty(text)), "Durable nonce plans do not support previews")
     expiry : Int.U64 <- S.amount(text)
+    live : (Int.U64 -> Bool) = now => Int.U64.is_le(now, expiry)
     +saved : String <- Store.scalar(db, "SELECT message FROM sol_plans WHERE id=? AND length(message)<=1648", [id])
     +token : Bool = String.starts_with(saved, "spl:")
     +message : String = String.drop(saved, Bool.pick(Nat, token, 4n, 0n))
@@ -274,7 +278,7 @@ def run(file: String, +id: String, port: String) -> IO(Unit):
     plan : Payment & H.Budget <- payment(token, msg, key)
     snapshot : PreviewStore.Snapshot <- PreviewStore.capture(db, id)
     node : Core.Node <- S.connect(network, port)
-    output : String <- run_plan(plan, db, node, id, payer, message, D.base64_encode(B.unsigned(msg)), expiry)
+    output : String <- run_plan(plan, db, node, id, payer, message, D.base64_encode(B.unsigned(msg)), live)
     PreviewStore.save(db, snapshot, output)
 
 

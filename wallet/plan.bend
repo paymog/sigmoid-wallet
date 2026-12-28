@@ -50,26 +50,29 @@ def families(+tables: String) -> String:
   candidate(has(tables, "sol_plans"), "sol_plans", "solana") ++ candidate(has(tables, "hyper_plans"), "hyper_plans", "hypercore") ++ ")"
 
 # Keep the original names separate so Bend doesn't rebuild them at each failed character match.
-def query(family: String, names: String, +tables: String, command: String, id: String) -> IO(String):
+def query(family: String, +tables: String) -> Maybe<&2, String>:
   match family:
     case "bitcoin":
       +tracked = has(tables, "submissions") && has(tables, "tracked")
       state = Bool.pick(String, tracked, "CASE WHEN depth>0 THEN 'mined' WHEN coalesce(rival,'')<>'' THEN CASE WHEN confirmed THEN 'conflicted' ELSE 'replaced' END WHEN pool=1 AND b.state='attempting' THEN 'pending' ELSE b.state END", "b.state")
       joins = Bool.pick(String, tracked, " LEFT JOIN submissions s ON s.plan=b.id LEFT JOIN tracked t ON t.name=b.name AND t.txid=s.txid", "")
-      IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",b.psbt,'' FROM plans b JOIN profiles p USING(name,network)" ++ joins ++ " WHERE b.id=? AND p.chain='btc'")
+      Some{"SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",b.psbt,'' FROM plans b JOIN profiles p USING(name,network)" ++ joins ++ " WHERE b.id=? AND p.chain='btc'"}
     case "evm":
       state = Bool.pick(String, has(tables, "evm_attempts"), "CASE WHEN state='prepared' AND EXISTS(SELECT 1 FROM evm_attempts WHERE plan=e.id) THEN 'attempting' ELSE state END", "state")
       base = Bool.pick(String, has(tables,"base_fees"), " OR (p.chain='base' AND EXISTS(SELECT 1 FROM base_fees f WHERE f.plan=e.id AND f.raw=e.raw AND f.block=e.block))", "")
-      IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",e.raw,'' FROM evm_plans e JOIN profiles p USING(name) WHERE e.id=? AND (p.chain IN ('eth','hype')" ++ base ++ ") AND lower(p.address)=e.sender")
+      Some{"SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",e.raw,'' FROM evm_plans e JOIN profiles p USING(name) WHERE e.id=? AND (p.chain IN ('eth','hype')" ++ base ++ ") AND lower(p.address)=e.sender"}
     case "solana":
       state = Bool.pick(String, has(tables, "sol_attempts"), "coalesce((SELECT coalesce(state,'attempting') FROM sol_attempts WHERE plan=s.id),'prepared')", "'prepared'")
-      IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",s.message,s.hash FROM sol_plans s JOIN profiles p USING(name,network) WHERE s.id=? AND p.chain='sol' AND p.address=s.payer")
+      Some{"SELECT p.name,p.chain,p.network,p.address,p.path," ++ state ++ ",s.message,s.hash FROM sol_plans s JOIN profiles p USING(name,network) WHERE s.id=? AND p.chain='sol' AND p.address=s.payer"}
     case "hypercore":
-      IO.pure(String, "SELECT p.name,p.chain,p.network,p.address,p.path,h.state,h.action,'' FROM hyper_plans h JOIN profiles p USING(network) WHERE h.id=? AND p.chain='hype' AND lower(p.address)=h.sender")
-    case "":
-      R.no_plan(String, command, id)
-    case _:
-      R.fail(String, command, "usage", "Ambiguous plan name: " ++ names)
+      Some{"SELECT p.name,p.chain,p.network,p.address,p.path,h.state,h.action,'' FROM hyper_plans h JOIN profiles p USING(network) WHERE h.id=? AND p.chain='hype' AND lower(p.address)=h.sender"}
+    case _: None{}
+
+def unique(sql: Maybe<&2, String>, names: String, command: String, id: String) -> IO(String):
+  match sql names:
+    case Some{text} _: IO.pure(String, text)
+    case None{} "": R.no_plan(String, command, id)
+    case None{} other: R.fail(String, command, "usage", "Ambiguous plan name: " ++ other)
 
 type Read is Data:
   Loaded{saved: Saved}
@@ -117,7 +120,7 @@ def fields(found: Bool, +stmt: U32, +command: String, +id: String, +family: Stri
 
 def read(+db: U32, +command: String, +id: String, +family: String, tables: String) -> IO(Read):
   do IO<Read>:
-    sql : String <- query(family, family, tables, command, id)
+    sql : String <- unique(query(family, tables), family, command, id)
     +stmt : U32 <- R.sql(U32, command, SQL.stmt.prepare(db, sql))
     R.bind([id], command, stmt, 1)
     found : Bool <- R.sql(Bool, command, SQL.stmt.step(stmt))

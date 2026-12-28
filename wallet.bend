@@ -75,33 +75,65 @@ def show(result: Maybe<&2, Account.Account>) -> IO(Unit):
     case Some{Account.Account{chain, network, address, kind, payload}}:
       IO.print(chain ++ ":" ++ network ++ " " ++ kind ++ " " ++ address ++ "\n" ++ Decode.hex_encode(payload))
 
-def bitcoin(cmd: String, args: List<String>, file: String, name: String, network: String, port: String, cookie: String) -> IO(Unit):
+type Bitcoin is Data:
+  Broadcast{}
+  Preflight{}
+  Cpfp{}
+  Bump{}
+  Restore{}
+  Prepare{}
+  Sync{}
+  Discover{}
+  Receive{}
+  Change{}
+  Import{}
+  Hardware{}
+  Multisig{}
+
+def bitcoin_command(cmd: String) -> Maybe<&2, Bitcoin>:
+  match cmd:
+    case "broadcast": Some{Broadcast{}}
+    case "preflight": Some{Preflight{}}
+    case "cpfp": Some{Cpfp{}}
+    case "bump": Some{Bump{}}
+    case "restore": Some{Restore{}}
+    case "prepare": Some{Prepare{}}
+    case "sync": Some{Sync{}}
+    case "discover": Some{Discover{}}
+    case "receive": Some{Receive{}}
+    case "change": Some{Change{}}
+    case "import-btc": Some{Import{}}
+    case "import-hardware": Some{Hardware{}}
+    case "import-multisig": Some{Multisig{}}
+    case _: None{}
+
+def bitcoin(cmd: Bitcoin, args: List<String>, file: String, name: String, network: String, port: String, cookie: String) -> IO(Unit):
   match cmd args:
-    case "broadcast" Nil{}:
+    case Broadcast{} Nil{}:
       Broadcast.run(file, name, network, port, cookie)
-    case "preflight" Nil{}:
+    case Preflight{} Nil{}:
       Preflight.run(file, name, network, port, cookie)
-    case "cpfp" tail:
+    case Cpfp{} tail:
       Cpfp.run(tail, file, name, network, port, cookie)
-    case "bump" tail:
+    case Bump{} tail:
       Bump.run(tail, file, name, network, port, cookie)
-    case "restore" tail:
+    case Restore{} tail:
       Restore.run(tail, file, name, network, port, cookie)
-    case "prepare" tail:
+    case Prepare{} tail:
       Prepare.run(tail, file, name, network, port, cookie)
-    case "sync" Con{wallet, Con{birthday, Con{gap, Nil{}}}}:
+    case Sync{} Con{wallet, Con{birthday, Con{gap, Nil{}}}}:
       Sync.run(file, name, network, port, cookie, wallet, birthday, gap)
-    case "discover" Con{wallet, Con{birthday, Con{gap, Nil{}}}}:
+    case Discover{} Con{wallet, Con{birthday, Con{gap, Nil{}}}}:
       Discover.run(file, name, network, port, cookie, wallet, birthday, gap)
-    case "receive" Nil{}:
+    case Receive{} Nil{}:
       Reserve.run(file, name, network, port, cookie, False{})
-    case "change" Nil{}:
+    case Change{} Nil{}:
       Reserve.run(file, name, network, port, cookie, True{})
-    case "import-btc" Con{receive, Con{change, Nil{}}}:
+    case Import{} Con{receive, Con{change, Nil{}}}:
       Descriptors.load(file, name, network, port, cookie, receive, change, None{})
-    case "import-hardware" Con{receive, Con{change, Con{address, Nil{}}}}:
+    case Hardware{} Con{receive, Con{change, Con{address, Nil{}}}}:
       Descriptors.load(file, name, network, port, cookie, receive, change, Some{address})
-    case "import-multisig" Con{receive, Con{change, Nil{}}}:
+    case Multisig{} Con{receive, Con{change, Nil{}}}:
       Multisig.load(file, name, network, port, cookie, receive, change)
     case _ _:
       IO.die(Unit, 2, "Expected import-btc or import-multisig RECEIVE CHANGE, or import-hardware RECEIVE CHANGE ADDRESS")
@@ -113,17 +145,13 @@ def saved(plan: Bool, file: String, +cmd: String, name: String) -> IO(Unit):
     case False{}:
       Report.run(file, cmd, name)
 
-def plan_command(kind: String, file: String, +cmd: String, name: String) -> IO(Unit):
-  match kind:
-    case "reconcile":
-      Reconcile.run(file, name)
-    case "export-device":
-      Device.run(file, name)
-    case "import-signed":
-      Preflight.imported(file, name)
-    case "combine":
-      Combine.run(file, name)
-    case _:
+def plan_command(reconcile: Bool, export: Bool, signed: Bool, combine: Bool, file: String, +cmd: String, name: String) -> IO(Unit):
+  match reconcile export signed combine:
+    case True{} _ _ _: Reconcile.run(file, name)
+    case _ True{} _ _: Device.run(file, name)
+    case _ _ True{} _: Preflight.imported(file, name)
+    case _ _ _ True{}: Combine.run(file, name)
+    case _ _ _ _:
       saved(String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt"), file, cmd, name)
 
 def point_command(status: Bool, file: String, +cmd: String, name: String, id: String) -> IO(Unit):
@@ -144,80 +172,61 @@ def local(report: Bool, args: List<String>, file: String) -> IO(Unit):
         case [+cmd, name, id]:
           point_command(String.eq(cmd, "status"), file, cmd, name, id)
         case [+cmd, name]:
-          plan_command(cmd, file, cmd, name)
+          plan_command(String.eq(cmd, "reconcile"), String.eq(cmd, "export-device"),
+            String.eq(cmd, "import-signed"), String.eq(cmd, "combine"), file, cmd, name)
         case _:
           IO.die(Unit, 2, "Expected profile name")
 
+def approve(args: List<String>, file: String) -> IO(Unit):
+  match args:
+    case [name, port, plan, id, contract, spender, units, tip, cap, budget]:
+      TokenPay.run(Some{contract}, [name,port,plan,id,spender,units,tip,cap,budget], file)
+    case rest: EvmPay.invalid(rest, "Invalid wallet account command or arguments")
 
-def account_cmd(online: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
-  match online:
-    case True{}:
-      match args:
-        case ["hyper-prepare", name, port, id, dest, amount]:
-          HyperPay.run(file, name, port, id, dest, amount)
-        case ["hyper-submit", id, port]:
-          HyperSubmit.run(True{}, file, id, port)
-        case ["hyper-status", id, port]:
-          HyperSubmit.run(False{}, file, id, port)
-        case ["hyper-sync", name, port, start]:
-          Hyper.run(file, name, port, start)
-        case ["hyper-show", name]:
-          Hyper.local(file, name)
-        case ["sol-sync", name, port, limit]:
-          SolSync.run(file, name, port, limit)
-        case Con{"sol-token-prepare", rest}:
-          SplPay.run(rest, file)
-        case Con{"sol-prepare", rest}:
-          SolPay.run(rest, file)
-        case ["sol-preview", id, port]:
-          SolPreview.run(file, id, port)
-        case ["sol-submit", id, port]:
-          SolSubmit.run(True{}, file, id, port)
-        case ["sol-status", id, port]:
-          SolSubmit.run(False{}, file, id, port)
-        case ["sol-token", name, port, id, mint, account]:
-          Spl.run(file, name, port, id, mint, account)
-        case ["sol-token-show", name, id]:
-          Spl.local(file, name, id)
-        case ["sol-show", name]:
-          SolSync.local(file, name)
-        case ["evm-token", name, port, id, contract, scale]:
-          ERC.run(file, name, port, id, contract, scale)
-        case ["evm-allowance", name, port, id, contract, spender]:
-          ERC.allowance(file, name, port, id, contract, spender)
-        case ["evm-allowances", name]:
-          Allowances.local(file, name)
-        case ["evm-token-show", name, id]:
-          ERC.local(file, name, id)
-        case ["evm-sync", name, port, genesis, count]:
-          EvmSync.run(file, name, port, genesis, count)
+# A string pattern copies its fallback at every character. Keep the error outside the match.
+def online(args: List<String>, file: String) -> Maybe<IO(Unit)>:
+  match args:
+    case ["hyper-prepare", name, port, id, dest, amount]: Some{HyperPay.run(file, name, port, id, dest, amount)}
+    case ["hyper-submit", id, port]: Some{HyperSubmit.run(True{}, file, id, port)}
+    case ["hyper-status", id, port]: Some{HyperSubmit.run(False{}, file, id, port)}
+    case ["hyper-sync", name, port, start]: Some{Hyper.run(file, name, port, start)}
+    case ["hyper-show", name]: Some{Hyper.local(file, name)}
+    case ["sol-sync", name, port, limit]: Some{SolSync.run(file, name, port, limit)}
+    case "sol-token-prepare" <> rest: Some{SplPay.run(rest, file)}
+    case "sol-prepare" <> rest: Some{SolPay.run(rest, file)}
+    case ["sol-preview", id, port]: Some{SolPreview.run(file, id, port)}
+    case ["sol-submit", id, port]: Some{SolSubmit.run(True{}, file, id, port)}
+    case ["sol-status", id, port]: Some{SolSubmit.run(False{}, file, id, port)}
+    case ["sol-token", name, port, id, mint, account]: Some{Spl.run(file, name, port, id, mint, account)}
+    case ["sol-token-show", name, id]: Some{Spl.local(file, name, id)}
+    case ["sol-show", name]: Some{SolSync.local(file, name)}
+    case ["evm-token", name, port, id, contract, scale]: Some{ERC.run(file, name, port, id, contract, scale)}
+    case ["evm-allowance", name, port, id, contract, spender]: Some{ERC.allowance(file, name, port, id, contract, spender)}
+    case ["evm-allowances", name]: Some{Allowances.local(file, name)}
+    case ["evm-token-show", name, id]: Some{ERC.local(file, name, id)}
+    case ["evm-sync", name, port, genesis, count]: Some{EvmSync.run(file, name, port, genesis, count)}
+    case "evm-token-prepare" <> rest: Some{TokenPay.run(None{}, rest, file)}
+    case "evm-approve" <> rest: Some{approve(rest, file)}
+    case "hyper-deposit" <> rest: Some{EvmPay.deposit(rest, file)}
+    case "evm-prepare" <> rest: Some{EvmBatch.dispatch(rest, file)}
+    case ["evm-preview", id, port]: Some{EvmPreview.run(file, id, port)}
+    case "evm-speed-up" <> rest: Some{Speed.run(False{}, rest, file)}
+    case "evm-cancel" <> rest: Some{Speed.run(True{}, rest, file)}
+    case ["evm-submit", id, port]: Some{EvmSubmit.run(True{}, file, id, port)}
+    case ["evm-status", id, port]: Some{EvmSubmit.run(False{}, file, id, port)}
+    case ["evm-show", name]: Some{Evm.local(file, name)}
+    case _: None{}
 
-        case Con{"evm-token-prepare", rest}:
-          TokenPay.run(None{}, rest, file)
-        case ["evm-approve", name, port, plan, id, contract, spender, units, tip, cap, budget]:
-          TokenPay.run(Some{contract}, [name,port,plan,id,spender,units,tip,cap,budget], file)
-        case Con{"evm-approve", rest}:
-          EvmPay.invalid(rest,"Invalid wallet account command or arguments")
-        case Con{"hyper-deposit", rest}:
-          EvmPay.deposit(rest, file)
-        case Con{"evm-prepare", rest}:
-          EvmBatch.dispatch(rest, file)
-        case ["evm-preview", id, port]:
-          EvmPreview.run(file, id, port)
-        case Con{"evm-speed-up", rest}:
-          Speed.run(False{}, rest, file)
-        case Con{"evm-cancel", rest}:
-          Speed.run(True{}, rest, file)
-        case ["evm-submit", id, port]:
-          EvmSubmit.run(True{}, file, id, port)
-        case ["evm-status", id, port]:
-          EvmSubmit.run(False{}, file, id, port)
-        case ["evm-show", name]:
-          Evm.local(file, name)
-        case _:
-          IO.die(Unit, 2, "Invalid wallet account command or arguments")
+def execute(action: Maybe<IO(Unit)>, error: Unit -> String) -> IO(Unit):
+  match action:
+    case Some{io}: io
+    case None{}: IO.die(Unit, 2, error(Unit{}))
+
+def account_cmd(remote: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
+  match remote:
+    case True{}: execute(online(cmd <> args, file), _ => "Invalid wallet account command or arguments")
     case False{}:
-      local(String.eq(cmd, "reconcile") || String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "import-signed") || String.eq(cmd, "combine") || String.eq(cmd, "status"), args, file)
+      local(String.eq(cmd, "reconcile") || String.eq(cmd, "freeze") || String.eq(cmd, "unfreeze") || String.eq(cmd, "balance") || String.eq(cmd, "history") || String.eq(cmd, "utxos") || String.eq(cmd, "abandon") || String.eq(cmd, "export-psbt") || String.eq(cmd, "export-device") || String.eq(cmd, "import-signed") || String.eq(cmd, "combine") || String.eq(cmd, "status"), cmd <> args, file)
 
 def nonce_command(+cmd: String) -> Maybe<&2, Nonce.Command>:
   +show = Bool.pick(Maybe<&2, Nonce.Command>, String.eq(cmd, "sol-nonce-show"), Some{Nonce.Show{}}, None{})
@@ -232,7 +241,7 @@ def route(machine: Bool, nonce: Maybe<&2, Nonce.Command>, swap: Bool, +cmd: Stri
       Bool.pick(String -> List<String> -> IO(Unit), String.eq(cmd,"evm-swap-prepare"), SwapPay.run, Swap.run)(file,args)
     case _ None{} False{}:
       Bool.pick(String -> List<String> -> IO(Unit), String.eq(cmd, "evm-vault"), Vault.run,
-        f => xs => account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), cmd <> xs, f, cmd))(file,args)
+        f => xs => account_cmd(String.starts_with(cmd, "evm-") || String.starts_with(cmd, "sol-") || String.starts_with(cmd, "hyper-"), xs, f, cmd))(file,args)
 
 def node_flags(network: String, port: String, cookie: String) -> Bool:
   String.eq(network, "--network") && String.eq(port, "--port") && String.eq(cookie, "--cookie")
@@ -240,15 +249,15 @@ def node_flags(network: String, port: String, cookie: String) -> Bool:
 def node_usage() -> IO(Unit):
   IO.die(Unit, 2, "Expected NAME --network NETWORK --port PORT --cookie FILE")
 
-def database(btc: Bool, args: List<String>, file: String, +cmd: String) -> IO(Unit):
+def database(btc: Maybe<&2, Bitcoin>, args: List<String>, file: String, +cmd: String) -> IO(Unit):
   match btc:
-    case False{}:
+    case None{}:
       route(String.eq(cmd, "validate-return") || String.eq(cmd, "submit-plan") || String.eq(cmd, "cosigners"), nonce_command(cmd), String.eq(cmd, "evm-swap-quote") || String.eq(cmd, "evm-swap-prepare"), cmd, args, file)
-    case True{}:
+    case Some{op}:
       match args:
         case name <> n <> network <> p <> port <> c <> cookie <> rest:
           Bool.pick(Unit -> IO(Unit), node_flags(n, p, c),
-            _ => bitcoin(cmd, rest, file, name, network, port, cookie), _ => node_usage())(Unit{})
+            _ => bitcoin(op, rest, file, name, network, port, cookie), _ => node_usage())(Unit{})
         case _:
           node_usage()
 
@@ -263,28 +272,21 @@ def node(args: List<String>) -> IO(Unit):
     case _:
       IO.die(Unit, 2, usage())
 
-def run(args: List<String>) -> IO(Unit):
+def run(args: List<String>) -> Maybe<IO(Unit)>:
   match args:
-    case Con{_, Con{"build", rest}}:
-      Build.run(rest)
-    case Con{_, Con{"select", rest}}:
-      Choose.run(rest)
-    case Con{_, Con{"units", rest}}:
-      Units.run(rest)
-    case Con{_, Con{"payment", rest}}:
-      Pay.run(rest)
-    case Con{_, Con{"btc", rest}}:
-      node(rest)
-    case Con{_, Con{"--db", Con{file, Con{+cmd, rest}}}}:
-      database(String.eq(cmd, "import-btc") || String.eq(cmd, "import-hardware") || String.eq(cmd, "import-multisig") || String.eq(cmd, "receive") || String.eq(cmd, "change") || String.eq(cmd, "discover") || String.eq(cmd, "sync") || String.eq(cmd, "prepare") || String.eq(cmd, "preflight") || String.eq(cmd, "broadcast") || String.eq(cmd, "restore") || String.eq(cmd, "bump") || String.eq(cmd, "cpfp"), rest, file, cmd)
-    case Con{_, Con{"--help", Nil{}}}:
-      IO.print(usage())
-    case Con{_, Con{"inspect", Con{chain, Con{"--network", Con{net, Con{address, Nil{}}}}}}}:
-      show(Account.inspect(chain, net, address))
-    case _:
-      IO.die(Unit, 2, usage())
+    case _ <> "build" <> rest: Some{Build.run(rest)}
+    case _ <> "select" <> rest: Some{Choose.run(rest)}
+    case _ <> "units" <> rest: Some{Units.run(rest)}
+    case _ <> "payment" <> rest: Some{Pay.run(rest)}
+    case _ <> "btc" <> rest: Some{node(rest)}
+    case _ <> "--db" <> file <> +cmd <> rest:
+      Some{database(bitcoin_command(cmd), rest, file, cmd)}
+    case [_, "--help"]: Some{IO.print(usage())}
+    case [_, "inspect", chain, "--network", net, address]:
+      Some{show(Account.inspect(chain, net, address))}
+    case _: None{}
 
 def main() -> IO(Unit):
   do IO<Unit>:
     args : List<String> <- IO.args()
-    run(args)
+    execute(run(args), _ => usage())

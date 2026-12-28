@@ -18,16 +18,15 @@ import ./multi.bend as M
 import ./multifund.bend as MF
 import ./multikeys.bend as MK
 
-def network(s: String) -> IO(Addr.Network):
+def network.of(s: String) -> Maybe<&2, Addr.Network>:
   match s:
-    case "mainnet":
-      IO.pure(Addr.Network, Addr.Main{})
-    case "signet":
-      IO.pure(Addr.Network, Addr.Signet{})
-    case "regtest":
-      IO.pure(Addr.Network, Addr.Regtest{})
-    case _:
-      IO.die(Addr.Network, 1, "Invalid Bitcoin network")
+    case "mainnet": Some{Addr.Main{}}
+    case "signet": Some{Addr.Signet{}}
+    case "regtest": Some{Addr.Regtest{}}
+    case _: None{}
+
+def network(s: String) -> IO(Addr.Network):
+  Input.require(Addr.Network, network.of(s), "Invalid Bitcoin network")
 
 def origin(net: Addr.Network, parts: List<&2, String>) -> IO(B.Key):
   match parts:
@@ -173,7 +172,7 @@ def plan(source: Source, funds: List<&2, B.Funding>, payment: Payment.Payment, k
         Input.check(MF.supported(k, size), "Unsupported multisig script")
         Input.require(S.Plan, MF.select(F.available(funds), payment, k, size), "Cannot fund payment")
 
-def construct(rules: Control.Rules, +db: U32, +desc: String, net: Addr.Network, +funds: List<&2, B.Funding>, +payment: Payment.Payment, +source: Source) -> IO(String):
+def construct(+payment: Payment.Payment, rules: Control.Rules, +db: U32, +desc: String, net: Addr.Network, +funds: List<&2, B.Funding>, +source: Source) -> IO(String):
   do IO<String>:
     +xpub : String <- Reserve.identity(db, desc)
     +state : Cursor.Cursors <- Reserve.ready(db, xpub)
@@ -193,7 +192,7 @@ def pay(args: List<String>, +net: String, rate: String, cap: String, file: Strin
     +keys : Source <- source(desc, network_id)
     funds : List<&2, B.Funding> <- read(args, network_id, keys)
     rules : Control.Rules <- Coins.rules(db, name, None{})
-    encoded : String <- construct(rules, db, desc, network_id, funds, payment, keys)
+    encoded : String <- construct(payment, rules, db, desc, network_id, funds, keys)
     Store.finish(db)
     IO.print(encoded)
 

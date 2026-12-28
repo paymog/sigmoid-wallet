@@ -42,17 +42,17 @@ def rate(mode: String, +text: String, node: Core.Node) -> IO(Nat):
 type Policy is Data:
   Policy{mempool: Nat, relay: Nat}
 
-def field(name: String, value: Json.Val, mempool: Maybe<&2, Nat>, relay: Maybe<&2, Nat>, next: Maybe<&2, Nat> -> Maybe<&2, Nat> -> IO(Policy)) -> IO(Policy):
-  match name:
-    case "mempoolminfee":
+def field(pool: Bool, minimum: Bool, value: Json.Val, mempool: Maybe<&2, Nat>, relay: Maybe<&2, Nat>, next: Maybe<&2, Nat> -> Maybe<&2, Nat> -> IO(Policy)) -> IO(Policy):
+  match pool minimum:
+    case True{} _:
       do IO<Policy>:
         n : Nat <- amount(value)
         next(Some{n}, relay)
-    case "minrelaytxfee":
+    case _ True{}:
       do IO<Policy>:
         n : Nat <- amount(value)
         next(mempool, Some{n})
-    case _:
+    case _ _:
       next(mempool, relay)
 
 def fields(xs: List<&1, Bytes.Bytes & Json.Val>, mempool: Maybe<&2, Nat>, relay: Maybe<&2, Nat>) -> IO(Policy):
@@ -63,7 +63,8 @@ def fields(xs: List<&1, Bytes.Bytes & Json.Val>, mempool: Maybe<&2, Nat>, relay:
         r : Nat <- Input.require(Nat, relay, "Missing relay minimum")
         return Policy{m, r}
     case Con{(key, value), rest}:
-      field(Bytes.to_string(key), value, mempool, relay, m => r => fields(rest, m, r))
+      +name = Bytes.to_string(key)
+      field(String.eq(name, "mempoolminfee"), String.eq(name, "minrelaytxfee"), value, mempool, relay, m => r => fields(rest, m, r))
 
 def policy(result: Json.Val) -> IO(Policy):
   match result:

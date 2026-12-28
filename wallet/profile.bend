@@ -21,10 +21,10 @@ def name_ok(s: String) -> Bool:
 
 def sol_path(steps: List<&2, Bip.Step>) -> Bool:
   match steps:
-    case Con{Bip.Step{44n, True{}}, Con{Bip.Step{501n, True{}}, Con{Bip.Step{_, True{}}, Nil{}}}}:
-      True{}
-    case Con{Bip.Step{44n, True{}}, Con{Bip.Step{501n, True{}}, Con{Bip.Step{_, True{}}, Con{Bip.Step{_, True{}}, Nil{}}}}}:
-      True{}
+    case [Bip.Step{purpose, True{}}, Bip.Step{coin, True{}}, Bip.Step{_, True{}}]:
+      Nat.is_eq(purpose, 44n) && Nat.is_eq(coin, 501n)
+    case [Bip.Step{purpose, True{}}, Bip.Step{coin, True{}}, Bip.Step{_, True{}}, Bip.Step{_, True{}}]:
+      Nat.is_eq(purpose, 44n) && Nat.is_eq(coin, 501n)
     case _:
       False{}
 
@@ -88,15 +88,19 @@ def list(file: String) -> IO(Unit):
 def usage() -> String:
   "sigmoid-wallet --db FILE list | create NAME CHAIN --network NETWORK ADDRESS --path PATH | import NAME RECORD | select NAME CHAIN --network NETWORK"
 
+def invalid() -> IO(Unit):
+  IO.die(Unit, 2, usage())
+
 def run(args: List<String>, file: String) -> IO(Unit):
   match args:
-    case Con{"list", Nil{}}:
-      list(file)
-    case Con{"create", Con{name, Con{chain, Con{"--network", Con{net, Con{address, Con{"--path", Con{path, Nil{}}}}}}}}}:
-      create(file, name, chain, net, address, path)
-    case Con{"import", Con{name, Con{record, Nil{}}}}:
-      load(String.split(record, ':'), file, name)
-    case Con{"select", Con{name, Con{chain, Con{"--network", Con{net, Nil{}}}}}}:
-      select(file, name, chain, net)
-    case _:
-      IO.die(Unit, 2, usage())
+    case [cmd]:
+      Bool.pick(Unit -> IO(Unit), String.eq(cmd, "list"), _ => list(file), _ => invalid())(Unit{})
+    case [cmd, name, chain, flag, net, address, opt, path]:
+      ok = String.eq(cmd, "create") && String.eq(flag, "--network") && String.eq(opt, "--path")
+      Bool.pick(Unit -> IO(Unit), ok, _ => create(file, name, chain, net, address, path), _ => invalid())(Unit{})
+    case [cmd, name, record]:
+      Bool.pick(Unit -> IO(Unit), String.eq(cmd, "import"), _ => load(String.split(record, ':'), file, name), _ => invalid())(Unit{})
+    case [cmd, name, chain, flag, net]:
+      Bool.pick(Unit -> IO(Unit), String.eq(cmd, "select") && String.eq(flag, "--network"),
+        _ => select(file, name, chain, net), _ => invalid())(Unit{})
+    case _: invalid()
