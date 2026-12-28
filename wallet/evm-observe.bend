@@ -18,10 +18,10 @@ def lookup(+db: U32, node: Core.Node, sender: String, +hash: String) -> IO(O.See
     +found : String <- Store.scalar(db, "SELECT CASE WHEN t='null' THEN 'absent' WHEN t->>'hash'=?2 AND lower(t->>'from')=?3 AND json_type(t,'$.blockHash')='null' THEN 'pending' ELSE 'invalid' END FROM (SELECT ?1 AS t)", [Rpc.json(tx), hash, sender])
     return Bool.pick(O.Seen, String.eq(found, "absent"), O.Absent{}, Bool.pick(O.Seen, String.eq(found, "pending"), O.Pending{hash}, O.Invalid{}))
 
-def receipt(+db: U32, node: Core.Node, sender: String, +hash: String, +doc: String) -> IO(O.Seen):
-  match doc:
-    case "null": lookup(db, node, sender, hash)
-    case _:
+def receipt(missing: Bool, +db: U32, node: Core.Node, sender: String, +hash: String, +doc: String) -> IO(O.Seen):
+  match missing:
+    case True{}: lookup(db, node, sender, hash)
+    case False{}:
       do IO<O.Seen>:
         +height : String <- Store.scalar(db, "SELECT CASE WHEN r->>'transactionHash'=?2 AND lower(r->>'from')=?3 AND r->>'status' IN ('0x0','0x1') AND json_type(r,'$.blockNumber')='text' AND r->>'blockNumber'<>'0x0' THEN r->>'blockNumber' ELSE '' END FROM (SELECT ?1 AS r)", [doc, hash, sender])
         block : String <- Store.scalar(db, "SELECT coalesce(?->>'blockHash','')", [doc])
@@ -35,7 +35,8 @@ def observe(db: U32, +node: Core.Node, sender: String, +hash: String) -> IO(O.Se
     case _:
       do IO<O.Seen>:
         reply : Json.Val <- Rpc.get(node, "eth_getTransactionReceipt", [W.string(hash)])
-        receipt(db, node, sender, hash, Rpc.json(reply))
+        +doc : String = Rpc.json(reply)
+        receipt(String.eq(doc, "null"), db, node, sender, hash, doc)
 
 def siblings(rows: List<&2, String>, +db: U32, +node: Core.Node, +sender: String) -> IO(List<&2, O.Seen>):
   match rows:
